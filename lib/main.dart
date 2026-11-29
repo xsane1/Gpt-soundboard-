@@ -71,6 +71,7 @@ class _BoardState extends State<Board> {
   bool stopping = false;
   bool mix = false;
   int generation = 0;
+  int stopEpoch = 0;
   Future<void> saveQueue = Future<void>.value();
 
   @override
@@ -178,6 +179,7 @@ class _BoardState extends State<Board> {
   Future<void> stopAll() async {
     if (stopping) return;
     generation++;
+    stopEpoch++;
     setState(() { stopping = true; active.clear(); });
     try {
       await Future.wait(List.generate(players.length, halt));
@@ -202,6 +204,7 @@ class _BoardState extends State<Board> {
     }
     if (!mix && busy.isNotEmpty) return;
     final ticket = ++generation;
+    final epoch = stopEpoch;
     setState(() { busy.add(index); active.add(index); });
     try {
       if (!mix) {
@@ -213,7 +216,7 @@ class _BoardState extends State<Board> {
       await player.setFilePath(pathFor(pads[index].file!));
       await player.setLoopMode(pads[index].loop ? LoopMode.one : LoopMode.off);
       await player.seek(Duration.zero);
-      if (stopping || (!mix && ticket != generation) || !mounted) return;
+      if (stopping || epoch != stopEpoch || (!mix && ticket != generation) || !mounted) return;
       unawaited(player.play().catchError((Object e) {
         if (mounted) {
           setState(() => active.remove(index));
@@ -350,20 +353,24 @@ class _BoardState extends State<Board> {
             ),
             child: !ready ? const Center(child: CircularProgressIndicator()) :
               LayoutBuilder(builder: (context, size) {
-                return GridView.builder(
+                final side = ((size.maxWidth - 27) / 4).clamp(1.0, (size.maxHeight - 40) / 4).toDouble();
+                return Center(child: SizedBox(
+                  width: side * 4 + 27,
+                  height: side * 4 + 40,
+                  child: GridView.builder(
                   padding: const EdgeInsets.symmetric(vertical: 2),
                   physics: const NeverScrollableScrollPhysics(),
                   itemCount: pads.length,
                   gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                     crossAxisCount: 4, crossAxisSpacing: 9, mainAxisSpacing: 12,
-                    mainAxisExtent: (size.maxHeight - 40) / 4,
+                    mainAxisExtent: side,
                   ),
                   itemBuilder: (context, i) => FrostPad(
                     number: i + 1, pad: pads[i],
                     lit: active.contains(i) || busy.contains(i) && pads[i].file != null,
                     onTap: () => trigger(i), onHold: () => edit(i),
                   ),
-                );
+                )));
               }),
           )),
           const Padding(padding: EdgeInsets.only(top: 16, bottom: 5),
