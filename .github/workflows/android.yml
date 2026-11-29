@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
 permissions:
-  contents: read
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -30,7 +30,10 @@ jobs:
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
       - name: Build APK
         run: flutter build apk --release
-      - uses: actions/upload-artifact@v4
-        with:
-          name: soundpad-android-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
+      - name: Publish APK to GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp build/app/outputs/flutter-apk/app-release.apk SoundPad.apk
+          tag="build-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          gh release create "$tag" SoundPad.apk --target "$GITHUB_SHA" --title "SoundPad build ${GITHUB_RUN_NUMBER}" --notes "Android APK built from commit ${GITHUB_SHA}." --latest
