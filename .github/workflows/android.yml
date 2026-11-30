@@ -30,8 +30,15 @@ jobs:
         run: flutter build apk --release
       - name: Publish APK to GitHub Releases
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
         run: |
           cp build/app/outputs/flutter-apk/app-release.apk SoundPad.apk
           tag="build-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          gh release create "$tag" SoundPad.apk --target "$GITHUB_SHA" --title "SoundPad build ${GITHUB_RUN_NUMBER}" --notes "Android APK built from commit ${GITHUB_SHA}." --latest
+          # Creating a release for an older workflow commit can require extra token permissions.
+          # Publish only if the built commit is still the default branch tip.
+          head_sha="$(git ls-remote origin refs/heads/main | cut -f1)"
+          if [ "$head_sha" != "$GITHUB_SHA" ]; then
+            echo "::error::This build is not from the current main commit. Start a new manual build on main."
+            exit 1
+          fi
+          gh release create "$tag" SoundPad.apk --repo "$GITHUB_REPOSITORY" --target main --title "SoundPad build ${GITHUB_RUN_NUMBER}" --notes "Android APK built from commit ${GITHUB_SHA}." --latest
