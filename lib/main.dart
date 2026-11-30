@@ -1234,7 +1234,10 @@ class _BoardState extends State<Board> {
         } else if (player.playing) {
           await player.pause().timeout(const Duration(seconds: 4));
         }
-        if (!isCurrent()) return;
+        if (!isCurrent()) {
+          await halt(index);
+          return;
+        }
         if (loaded[index] != file || player.processingState == ProcessingState.idle) {
           final duration = await player.setFilePath(pathFor(file)).timeout(const Duration(seconds: 12));
           if (pad.trimStartMs > 0 || pad.trimEndMs != null) {
@@ -1765,7 +1768,8 @@ class _BoardState extends State<Board> {
                       ),
                       itemBuilder: (context, i) {
                         final index = currentBank.padKey(i);
-                        return RepaintBoundary(key: ValueKey(index), child: FrostPad(
+                        return FrostPad(
+                          key: ValueKey(index),
                           number: i + 1, pad: pads[index]!,
                           lit: !stopping && (mix || soloPad == index) &&
                               (active.contains(index) || pending.containsKey(index)),
@@ -1773,7 +1777,7 @@ class _BoardState extends State<Board> {
                               active.contains(index) && players[index]?.playing == true &&
                               players[index]?.processingState == ProcessingState.ready,
                           onTap: () => trigger(index), onHold: () => edit(index),
-                        ));
+                        );
                       },
                     ),
                     ),
