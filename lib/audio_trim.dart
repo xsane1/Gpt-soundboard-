@@ -99,20 +99,28 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
     );
     return Padding(padding: const EdgeInsets.only(top: 8), child: Column(
       crossAxisAlignment: CrossAxisAlignment.start, children: [
-        LayoutBuilder(builder: (context, constraints) => GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onHorizontalDragStart: busy || playing ? null : (event) =>
-            dragWaveform(event.localPosition.dx, constraints.maxWidth, begin: true),
-          onHorizontalDragUpdate: busy || playing ? null : (event) =>
-            dragWaveform(event.localPosition.dx, constraints.maxWidth),
-          onHorizontalDragEnd: (_) => dragStartHandle = null,
-          onHorizontalDragCancel: () => dragStartHandle = null,
-          child: SizedBox(
-            width: double.infinity, height: 100,
-            child: CustomPaint(painter: _TrimWaveformPainter(
-              waveform, start / total, end / total)),
-          ),
-        )),
+        Builder(builder: (waveContext) {
+          void drag(double x, {bool begin = false}) {
+            final box = waveContext.findRenderObject();
+            if (box is RenderBox && box.hasSize) {
+              dragWaveform(x, box.size.width, begin: begin);
+            }
+          }
+          return GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onHorizontalDragStart: busy || playing ? null : (event) =>
+              drag(event.localPosition.dx, begin: true),
+            onHorizontalDragUpdate: busy || playing ? null : (event) =>
+              drag(event.localPosition.dx),
+            onHorizontalDragEnd: (_) => dragStartHandle = null,
+            onHorizontalDragCancel: () => dragStartHandle = null,
+            child: SizedBox(
+              width: 300, height: 100,
+              child: CustomPaint(painter: _TrimWaveformPainter(
+                waveform, start / total, end / total)),
+            ),
+          );
+        }),
         const SizedBox(height: 5),
         const Text('Drag either purple handle to trim.', style: TextStyle(fontSize: 11)),
       ],
