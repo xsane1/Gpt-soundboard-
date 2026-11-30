@@ -81,6 +81,11 @@ jobs:
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/soundboard-upload.jks"
           echo "PLAY_KEYSTORE_PATH=$RUNNER_TEMP/soundboard-upload.jks" >> "$GITHUB_ENV"
           echo "SOUNDBOARD_PLAY_BUILD=1" >> "$GITHUB_ENV"
+          # Export only the public certificate of the persistent upload key.
+          keytool -exportcert -rfc -keystore "$RUNNER_TEMP/soundboard-upload.jks" \
+            -storepass:env PLAY_KEYSTORE_PASSWORD -alias "$PLAY_KEY_ALIAS" \
+            -file upload_certificate.pem
+          keytool -printcert -file upload_certificate.pem > upload_certificate_fingerprints.txt
       - name: Generate Android platform
         env:
           PLAY_KEYSTORE_PASSWORD: ${{ secrets.PLAY_KEYSTORE_PASSWORD }}
@@ -147,6 +152,26 @@ jobs:
           python3 scripts/check_native_alignment.py "$aab"
           jarsigner -verify "$aab"
           cp "$aab" SoundboardX-Play.aab
+          # Compare the AAB signer's certificate with the exported upload key.
+          python3 - <<'PY'
+          import hashlib, ssl, subprocess
+          from pathlib import Path
+          expected = ssl.PEM_cert_to_DER_cert(Path("upload_certificate.pem").read_text())
+          output = subprocess.check_output(
+              ["keytool", "-printcert", "-rfc", "-jarfile", "SoundboardX-Play.aab"],
+              text=True,
+          )
+          begin = "-----BEGIN CERTIFICATE-----"
+          end = "-----END CERTIFICATE-----"
+          start = output.index(begin)
+          stop = output.index(end, start) + len(end)
+          signer = ssl.PEM_cert_to_DER_cert(output[start:stop])
+          if hashlib.sha256(signer).digest() != hashlib.sha256(expected).digest():
+              raise SystemExit("AAB signer does not match the upload certificate")
+          print("Verified AAB signer matches upload certificate.")
+          PY
+          printf 'Package: com.audioxpert.soundpad\nVersion code: %s\nCommit: %s\n' "$VERSION_CODE" "$GITHUB_SHA" > release-info.txt
+          sha256sum SoundboardX-Play.aab >> release-info.txt
       - name: Verify and preserve R8 mapping
         run: |
           set -euo pipefail
@@ -166,7 +191,7 @@ jobs:
           print("Verified release R8 mapping is embedded in the AAB.")
           PY
           fi
-      - name: Upload signed AAB and R8 mapping
+      - name: Upload signed Play release package
         if: inputs.build_type == 'play-aab'
         uses: actions/upload-artifact@v4
         with:
@@ -174,6 +199,9 @@ jobs:
           path: |
             SoundboardX-Play.aab
             mapping.txt
+            upload_certificate.pem
+            upload_certificate_fingerprints.txt
+            release-info.txt
           retention-days: 3
           if-no-files-found: error
       - name: Clean signing material
