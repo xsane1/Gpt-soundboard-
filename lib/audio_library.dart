@@ -236,7 +236,7 @@ class _AudioLibraryPickerState extends State<AudioLibraryPicker> with WidgetsBin
             child: Column(mainAxisSize: MainAxisSize.min, children: [
               const Icon(Icons.library_music_outlined, size: 42),
               const SizedBox(height: 12),
-              Text(error ?? 'Allow audio access to see songs directly from your phone.',
+              Text(error ?? 'Allow access to audio files and their names, folders and durations to find and preview songs on this device. Audio stays local and is not uploaded by Soundboard X.',
                 textAlign: TextAlign.center),
               const SizedBox(height: 12),
               if (permissionDenied)
