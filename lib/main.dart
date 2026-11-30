@@ -453,6 +453,20 @@ class _BoardState extends State<Board> {
           if (mounted) message('Could not install the starter sounds.');
         }
       }
+      // Rename the original starter bank without changing custom bank names.
+      for (final bank in banks) {
+        if (bank.name != 'Factory Sounds') continue;
+        final originalBank = List.generate(16, (slot) =>
+          pads[bank.padKey(slot)]?.file == 'factory_v1_${bank.id}_$slot.wav').any((match) => match);
+        if (!originalBank) continue;
+        var name = 'Default Sounds';
+        var suffix = 2;
+        while (banks.any((other) => other.id != bank.id &&
+            other.name.toLowerCase() == name.toLowerCase())) {
+          name = 'Default Sounds ${suffix++}';
+        }
+        bank.name = name;
+      }
       // Remove only the original factory assignments retired from P13–P16.
       // User-imported replacements and all other slots remain unchanged.
       final retired = <String>[];
@@ -487,10 +501,10 @@ class _BoardState extends State<Board> {
 
   Future<void> installFactorySounds({required bool select}) async {
     final id = nextBankId;
-    var name = 'Factory Sounds';
+    var name = 'Default Sounds';
     var suffix = 2;
     while (banks.any((bank) => bank.name.toLowerCase() == name.toLowerCase())) {
-      name = 'Factory Sounds ${suffix++}';
+      name = 'Default Sounds ${suffix++}';
     }
     final bank = PadBank(id, name);
     final newPads = <int, Pad>{};
