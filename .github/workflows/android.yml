@@ -85,7 +85,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
         run: |
-          cp build/app/outputs/flutter-apk/app-release.apk SoundPad.apk
+          cp build/app/outputs/flutter-apk/app-release.apk SoundboardX.apk
           tag="build-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           # Creating a release for an older workflow commit can require extra token permissions.
           # Publish only if the built commit is still the default branch tip.
@@ -94,4 +94,4 @@ jobs:
             echo "::error::This build is not from the current main commit. Start a new manual build on main."
             exit 1
           fi
-          gh release create "$tag" SoundPad.apk pubspec.lock pubspec.sha256 --repo "$GITHUB_REPOSITORY" --target main --title "SoundPad build ${GITHUB_RUN_NUMBER}" --notes "Android APK built from commit ${GITHUB_SHA}." --latest
+          gh release create "$tag" SoundboardX.apk pubspec.lock pubspec.sha256 --repo "$GITHUB_REPOSITORY" --target main --title "Soundboard X build ${GITHUB_RUN_NUMBER}" --notes "Android APK built from commit ${GITHUB_SHA}." --latest
