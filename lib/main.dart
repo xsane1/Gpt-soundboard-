@@ -8,6 +8,7 @@ import 'package:google_mobile_ads/google_mobile_ads.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'factory_sounds.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -105,6 +106,7 @@ class _BoardState extends State<Board> {
   final loaded = <int, String?>{};
   int currentBankId = 0;
   int nextBankId = 1;
+  bool factorySoundsInstalled = false;
   int get bankIndex => banks.indexWhere((bank) => bank.id == currentBankId);
   PadBank get currentBank => banks[bankIndex];
   final playerSubscriptions = <int, StreamSubscription<PlayerState>>{};
@@ -260,6 +262,7 @@ class _BoardState extends State<Board> {
       final bankData = prefs!.getString('soundpad_banks_v1');
       if (bankData != null) {
         final data = jsonDecode(bankData) as Map<String, dynamic>;
+        factorySoundsInstalled = data['factorySoundsInstalled'] == true;
         final entries = data['banks'] as List<dynamic>;
         if (entries.isNotEmpty) {
           banks.clear();
@@ -293,6 +296,14 @@ class _BoardState extends State<Board> {
         }
       }
       mix = prefs!.getBool('mix') ?? false;
+      if (!factorySoundsInstalled) {
+        try {
+          await installFactorySounds(select: bankData == null && prefs!.getString('pads_v1') == null);
+        } catch (_) {
+          // Keep the user's board usable even if there is not enough storage.
+          if (mounted) message('Could not install the starter sounds.');
+        }
+      }
       if (mounted) setState(() => ready = true);
       await save();
     } catch (e) {
@@ -300,10 +311,47 @@ class _BoardState extends State<Board> {
     }
   }
 
+  Future<void> installFactorySounds({required bool select}) async {
+    final id = nextBankId;
+    var name = 'Factory Sounds';
+    var suffix = 2;
+    while (banks.any((bank) => bank.name.toLowerCase() == name.toLowerCase())) {
+      name = 'Factory Sounds ${suffix++}';
+    }
+    final bank = PadBank(id, name);
+    final newPads = <int, Pad>{};
+    final written = <String>[];
+    try {
+      for (var slot = 0; slot < 24; slot++) {
+        final pad = Pad(padPalette[slot]);
+        if (slot < factorySoundNames.length) {
+          final filename = 'factory_v1_${id}_$slot.wav';
+          written.add(filename);
+          await File(pathFor(filename)).writeAsBytes(factorySoundWav(slot), flush: true);
+          pad.file = filename;
+          pad.name = factorySoundNames[slot];
+          pad.volume = .8;
+        }
+        newPads[bank.padKey(slot)] = pad;
+      }
+    } catch (_) {
+      for (final filename in written) {
+        await deleteAudio(filename);
+      }
+      rethrow;
+    }
+    nextBankId++;
+    banks.add(bank);
+    pads.addAll(newPads);
+    factorySoundsInstalled = true;
+    if (select) currentBankId = id;
+  }
+
   Future<void> save() {
     final encoded = jsonEncode({
       'selected': currentBankId,
       'nextId': nextBankId,
+      'factorySoundsInstalled': factorySoundsInstalled,
       'banks': banks.map((bank) => {
         'id': bank.id,
         'name': bank.name,
