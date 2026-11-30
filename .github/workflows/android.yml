@@ -1,6 +1,18 @@
 name: Android APK
 on:
   workflow_dispatch:
+    inputs:
+      build_type:
+        description: Build test APK or signed Google Play AAB
+        type: choice
+        options:
+          - test-apk
+          - play-aab
+        default: test-apk
+      version_code:
+        description: For Play AAB, unused version code higher than the last uploaded release
+        type: string
+        required: false
 permissions:
   contents: write
 jobs:
@@ -44,7 +56,37 @@ jobs:
           echo "Using SDK manager: $manager"
           "$manager" --sdk_root="$sdk_root" --version
           "$manager" --sdk_root="$sdk_root" 'platforms;android-36' 'build-tools;35.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
+      - name: Prepare Play upload signing
+        if: inputs.build_type == 'play-aab'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.PLAY_KEYSTORE_BASE64 }}
+          PLAY_KEYSTORE_PASSWORD: ${{ secrets.PLAY_KEYSTORE_PASSWORD }}
+          PLAY_KEY_ALIAS: ${{ secrets.PLAY_KEY_ALIAS }}
+          PLAY_KEY_PASSWORD: ${{ secrets.PLAY_KEY_PASSWORD }}
+          ADMOB_APP_ID: ${{ vars.ADMOB_APP_ID }}
+          ADMOB_BANNER_ID: ${{ vars.ADMOB_BANNER_ID }}
+          VERSION_CODE: ${{ inputs.version_code }}
+        run: |
+          set -euo pipefail
+          for key in KEYSTORE_BASE64 PLAY_KEYSTORE_PASSWORD PLAY_KEY_ALIAS PLAY_KEY_PASSWORD ADMOB_APP_ID ADMOB_BANNER_ID VERSION_CODE; do
+            if [ -z "${!key:-}" ]; then
+              echo "::error::Missing $key for signed Play build"
+              exit 1
+            fi
+          done
+          [[ "$VERSION_CODE" =~ ^[1-9][0-9]{0,9}$ ]] && (( VERSION_CODE > 2 && VERSION_CODE <= 2100000000 )) || { echo "::error::Supply a new valid version code greater than 2"; exit 1; }
+          [[ "$ADMOB_APP_ID" =~ ^ca-app-pub-[0-9]{16}~[0-9]{10}$ ]] && [[ "$ADMOB_APP_ID" != ca-app-pub-3940256099942544~* ]] || { echo "::error::Set a production AdMob app ID"; exit 1; }
+          [[ "$ADMOB_BANNER_ID" =~ ^ca-app-pub-[0-9]{16}/[0-9]{10}$ ]] && [[ "$ADMOB_BANNER_ID" != ca-app-pub-3940256099942544/* ]] || { echo "::error::Set a production banner ad unit ID"; exit 1; }
+          umask 077
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/soundboard-upload.jks"
+          echo "PLAY_KEYSTORE_PATH=$RUNNER_TEMP/soundboard-upload.jks" >> "$GITHUB_ENV"
+          echo "SOUNDBOARD_PLAY_BUILD=1" >> "$GITHUB_ENV"
       - name: Generate Android platform
+        env:
+          PLAY_KEYSTORE_PASSWORD: ${{ secrets.PLAY_KEYSTORE_PASSWORD }}
+          PLAY_KEY_ALIAS: ${{ secrets.PLAY_KEY_ALIAS }}
+          PLAY_KEY_PASSWORD: ${{ secrets.PLAY_KEY_PASSWORD }}
+          ADMOB_APP_ID: ${{ vars.ADMOB_APP_ID }}
         run: |
           cp lib/main.dart /tmp/soundpad-main.dart
           cp pubspec.yaml /tmp/soundpad-pubspec.yaml
@@ -78,10 +120,46 @@ jobs:
       - name: Analyze
         run: flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings
       - name: Build APK
+        if: inputs.build_type != 'play-aab'
         env:
           LINT_PRINT_STACKTRACE: 'true'
         run: flutter build apk --release --no-pub
+      - name: Verify test APK native alignment and manifest
+        if: inputs.build_type != 'play-aab'
+        run: |
+          apk=build/app/outputs/flutter-apk/app-release.apk
+          python3 scripts/check_native_alignment.py "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 -v 4 "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > /tmp/soundboard-badging.txt
+          grep -F "targetSdkVersion:'36'" /tmp/soundboard-badging.txt
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump permissions "$apk"
+      - name: Build signed Google Play App Bundle
+        if: inputs.build_type == 'play-aab'
+        env:
+          PLAY_KEYSTORE_PASSWORD: ${{ secrets.PLAY_KEYSTORE_PASSWORD }}
+          PLAY_KEY_ALIAS: ${{ secrets.PLAY_KEY_ALIAS }}
+          PLAY_KEY_PASSWORD: ${{ secrets.PLAY_KEY_PASSWORD }}
+          ADMOB_BANNER_ID: ${{ vars.ADMOB_BANNER_ID }}
+          VERSION_CODE: ${{ inputs.version_code }}
+        run: |
+          flutter build appbundle --release --no-pub --build-number="$VERSION_CODE" --dart-define="ADMOB_BANNER_ID=$ADMOB_BANNER_ID"
+          aab=build/app/outputs/bundle/release/app-release.aab
+          python3 scripts/check_native_alignment.py "$aab"
+          jarsigner -verify "$aab"
+          cp "$aab" SoundboardX-Play.aab
+      - name: Upload signed AAB
+        if: inputs.build_type == 'play-aab'
+        uses: actions/upload-artifact@v4
+        with:
+          name: SoundboardX-Play
+          path: SoundboardX-Play.aab
+          retention-days: 3
+          if-no-files-found: error
+      - name: Clean signing material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/soundboard-upload.jks"
       - name: Publish APK to GitHub Releases
+        if: inputs.build_type != 'play-aab'
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
         run: |
