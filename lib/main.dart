@@ -834,16 +834,15 @@ class _BoardState extends State<Board> {
                     fontSize: 19, fontWeight: FontWeight.w800,
                     fontStyle: FontStyle.italic, letterSpacing: 1.7)))),
                 const SizedBox(width: 8),
-                _PhysicalBankKey(
-                  icon: Icons.stop_rounded,
+                _UtilityKey(
+                  text: 'STOP',
                   label: 'Stop all sounds',
-                  faceSize: 30,
                   onTap: ready && !stopping ? stopAll : null,
                 ),
-                _PhysicalBankKey(
-                  icon: Icons.settings_outlined,
+                const SizedBox(width: 4),
+                _UtilityKey(
+                  text: 'SET',
                   label: 'Setup',
-                  faceSize: 30,
                   onTap: ready && !editing && !stopping ? openSetup : null,
                 ),
               ]),
@@ -1142,6 +1141,120 @@ class _FrostPadState extends State<FrostPad> with SingleTickerProviderStateMixin
 
 // Paint a solid, shallow translucent key cap. All illumination is clipped
 // to the cap silhouette; no glow, coloured shadow or blur outside the pad.
+class _UtilityKey extends StatefulWidget {
+  const _UtilityKey({required this.text, required this.label, this.onTap});
+  final String text;
+  final String label;
+  final VoidCallback? onTap;
+
+  @override
+  State<_UtilityKey> createState() => _UtilityKeyState();
+}
+
+class _UtilityKeyState extends State<_UtilityKey> {
+  bool pressed = false;
+
+  void setPressed(bool value) {
+    if (mounted && pressed != value) setState(() => pressed = value);
+  }
+
+  @override
+  void didUpdateWidget(covariant _UtilityKey oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.onTap == null) pressed = false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = widget.onTap != null;
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      label: widget.label,
+      excludeSemantics: true,
+      onTap: widget.onTap,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: enabled ? (_) => setPressed(true) : null,
+        onTapUp: enabled ? (_) => setPressed(false) : null,
+        onTapCancel: enabled ? () => setPressed(false) : null,
+        onTap: widget.onTap,
+        child: SizedBox(
+          width: 48,
+          height: 44,
+          child: Center(
+            child: SizedBox(
+              width: 43,
+              height: 25,
+              child: TweenAnimationBuilder<double>(
+                tween: Tween<double>(end: pressed ? 1.0 : 0.0),
+                duration: Duration(milliseconds: pressed ? 35 : 90),
+                curve: Curves.easeOut,
+                builder: (context, travel, _) => Stack(
+                  clipBehavior: Clip.hardEdge,
+                  children: [
+                    Positioned.fill(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: const Color(0xff9690a8),
+                          borderRadius: BorderRadius.circular(3),
+                          border: Border.all(color: const Color(0xff81758f), width: .7),
+                        ),
+                      ),
+                    ),
+                    Positioned(
+                      left: 1,
+                      right: 1,
+                      top: 1 + 3 * travel,
+                      height: 21,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(2.5),
+                          color: enabled
+                              ? Color.lerp(const Color(0xffb29be7), const Color(0xffad65ff), travel)
+                              : const Color(0xffaaa2bb),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.all(2),
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(1.3),
+                              gradient: const LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                colors: [Color(0xff494653), Color(0xff252330)],
+                              ),
+                            ),
+                            child: Center(
+                              child: Text(
+                                widget.text,
+                                maxLines: 1,
+                                textScaler: TextScaler.noScaling,
+                                style: TextStyle(
+                                  fontSize: 9,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: .25,
+                                  color: enabled
+                                      ? Color.lerp(const Color(0xffd9c7ff), const Color(0xfff4dfff), travel)
+                                      : const Color(0xffa6a0b2),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _PhysicalBankKey extends StatefulWidget {
   const _PhysicalBankKey({required this.icon, required this.label, this.onTap, this.size = 44, this.faceSize});
   final IconData icon;
