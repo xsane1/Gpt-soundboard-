@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'factory_sounds.dart';
 import 'privacy_policy.dart';
 import 'audio_trim.dart';
+import 'audio_library.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -869,20 +870,47 @@ class _BoardState extends State<Board> {
     setState(() { editing = true; busy.add(index); });
     String? copied;
     try {
-      final result = await FilePicker.platform.pickFiles(
-        type: FileType.custom,
-        allowedExtensions: supportedAudioExtensions,
-        allowMultiple: false,
-      );
-      if (result == null || result.files.single.path == null) return;
-      final picked = result.files.single;
-      final ext = (picked.extension ?? '').toLowerCase();
+      final AudioPickerChoice? choice;
+      if (Platform.isAndroid) {
+        choice = await Navigator.of(context).push<AudioPickerChoice>(
+          MaterialPageRoute(builder: (_) => AudioLibraryPicker(beforePreview: stopAll)),
+        );
+        if (choice == null || !mounted) return;
+      } else {
+        choice = const AudioPickerChoice.folder();
+      }
+      final libraryAudio = choice.audio;
+      String pickedName;
+      String ext;
+      String? sourcePath;
+      if (libraryAudio != null) {
+        pickedName = libraryAudio.name;
+        ext = pickedName.split('.').last.toLowerCase();
+      } else {
+        final result = await FilePicker.platform.pickFiles(
+          type: FileType.custom,
+          allowedExtensions: supportedAudioExtensions,
+          allowMultiple: false,
+        );
+        if (result == null || result.files.single.path == null) return;
+        final picked = result.files.single;
+        pickedName = picked.name;
+        ext = (picked.extension ?? '').toLowerCase();
+        sourcePath = picked.path;
+      }
       if (!supportedAudioExtensions.contains(ext)) {
         message('Select an audio file, not an image or video.');
         return;
       }
       copied = 'pad_${index}_${DateTime.now().microsecondsSinceEpoch}.$ext';
-      await File(picked.path!).copy(pathFor(copied));
+      if (libraryAudio != null) {
+        final success = await _supportChannel.invokeMethod<bool>('copyLibraryAudio', {
+          'uri': libraryAudio.uri, 'destination': pathFor(copied),
+        });
+        if (success != true) throw StateError('Unable to copy audio.');
+      } else {
+        await File(sourcePath!).copy(pathFor(copied));
+      }
       if (!await validateAudioFile(copied)) {
         message('Invalid or unsupported audio file. Your existing sound has not changed.');
         return;
@@ -900,7 +928,7 @@ class _BoardState extends State<Board> {
       final oldName = pad.name;
       final oldStart = pad.trimStartMs;
       final oldEnd = pad.trimEndMs;
-      final name = picked.name.replaceFirst(RegExp(r'\.[^.]+$'), '');
+      final name = pickedName.replaceFirst(RegExp(r'\.[^.]+$'), '');
       setState(() {
         pad.file = copied;
         pad.name = name;
