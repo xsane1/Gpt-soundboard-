@@ -59,11 +59,21 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    private val backup by lazy { SoundboardBackup(this) }
+
+    @Deprecated("Legacy document picker callback")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (!backup.onResult(requestCode, resultCode, data)) {
+            super.onActivityResult(requestCode, resultCode, data)
+        }
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "audioxpert/soundboard_support")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "backupCreate", "backupRestore" -> backup.start(call.method, call.arguments as? Map<*, *>, result)
                     "version" -> {
                         @Suppress("DEPRECATION")
                         val info = packageManager.getPackageInfo(packageName, 0)
@@ -99,3 +109,7 @@ class MainActivity : FlutterActivity() {
 }
 """, encoding="utf-8")
 print("Support links and installed app version channel configured.")
+
+backup_source = Path("scripts/SoundboardBackup.kt").read_text(encoding="utf-8")
+backup_source = re.sub(r"(?m)^package\s+[\w.]+", "package " + package.group(1), backup_source, count=1)
+activity.with_name("SoundboardBackup.kt").write_text(backup_source, encoding="utf-8")
