@@ -165,6 +165,121 @@ class _BoardState extends State<Board> {
   bool privacyRequired = false;
   int stopEpoch = 0;
   Future<void> saveQueue = Future<void>.value();
+  String? _committedBoard;
+  String? _previousBoard;
+  bool _repairBoard = false;
+  bool _storageError = false;
+
+  File get _boardFile => File('${audioDirectory!.parent.path}/soundboard_state.json');
+  File get _previousFile => File('${audioDirectory!.parent.path}/soundboard_state.previous.json');
+
+  // Parse the entire snapshot before changing any live state.
+  Map<String, dynamic> _decodeBoard(String encoded) {
+    final data = jsonDecode(encoded) as Map<String, dynamic>;
+    final entries = data['banks'] as List<dynamic>;
+    if (entries.isEmpty) throw const FormatException('Empty board');
+    final ids = <int>{};
+    for (final entry in entries) {
+      final item = Map<String, dynamic>.from(entry as Map);
+      final id = item['id'] as int;
+      if (id < 0 || id >= 1000000000 || !ids.add(id) ||
+          (item['name'] as String).trim().isEmpty) {
+        throw const FormatException('Invalid bank');
+      }
+      final list = item['pads'] as List<dynamic>;
+      if (list.length != legacyPadsPerBank && list.length != padsPerBank) {
+        throw const FormatException('Invalid pad count');
+      }
+      for (final value in list) {
+        final pad = Pad.fromJson(Map<String, dynamic>.from(value as Map));
+        if (pad.file != null && !validBackupName(pad.file!)) {
+          throw const FormatException('Invalid audio path');
+        }
+      }
+    }
+    if (data['nextId'] != null && data['nextId'] is! int ||
+        data['selected'] != null && data['selected'] is! int ||
+        data['mix'] != null && data['mix'] is! bool) {
+      throw const FormatException('Invalid board settings');
+    }
+    return data;
+  }
+
+  void _applyBoard(Map<String, dynamic> data) {
+    final nextBanks = <PadBank>[];
+    final nextPads = <int, Pad>{};
+    var next = 1;
+    for (final entry in data['banks'] as List<dynamic>) {
+      final item = Map<String, dynamic>.from(entry as Map);
+      final bank = PadBank(item['id'] as int, item['name'] as String);
+      nextBanks.add(bank);
+      final saved = item['pads'] as List<dynamic>;
+      for (var slot = 0; slot < padsPerBank; slot++) {
+        nextPads[bank.padKey(slot)] = slot < saved.length
+            ? Pad.fromJson(Map<String, dynamic>.from(saved[slot] as Map))
+            : Pad(padPalette[slot % padPalette.length]);
+      }
+      if (next <= bank.id) next = bank.id + 1;
+    }
+    final storedNext = data['nextId'] as int?;
+    if (storedNext != null && storedNext > next) next = storedNext;
+    final selected = data['selected'] as int?;
+    banks..clear()..addAll(nextBanks);
+    pads..clear()..addAll(nextPads);
+    nextBankId = next;
+    currentBankId = nextBanks.any((bank) => bank.id == selected)
+        ? selected! : nextBanks.first.id;
+    factorySoundsInstalled = data['factorySoundsInstalled'] == true;
+    mix = (data['mix'] as bool?) ?? prefs?.getBool('mix') ?? false;
+  }
+
+  Set<String> _snapshotFiles(String? encoded) {
+    if (encoded == null) return <String>{};
+    final data = _decodeBoard(encoded);
+    return {
+      for (final bank in data['banks'] as List<dynamic>)
+        for (final pad in (bank as Map)['pads'] as List<dynamic>)
+          if ((pad as Map)['file'] is String) pad['file'] as String,
+    };
+  }
+
+  Future<void> _atomicWrite(File target, String encoded) async {
+    final temp = File('${target.path}.tmp');
+    // The temporary file is on the same filesystem; Android rename replaces
+    // the destination atomically. The old state remains until that point.
+    await temp.writeAsString(encoded, flush: true);
+    await temp.rename(target.path);
+  }
+
+  Future<void> _commitBoard(String encoded) async {
+    _decodeBoard(encoded);
+    if (!_repairBoard && encoded == _committedBoard) return;
+    final old = _committedBoard;
+    final expired = _snapshotFiles(_previousBoard);
+    if (old != null) {
+      await _atomicWrite(_previousFile, old);
+      _previousBoard = old;
+    } else {
+      // On first save, a valid recovery copy also exists before publication.
+      await _atomicWrite(_previousFile, encoded);
+      _previousBoard = encoded;
+    }
+    await _atomicWrite(_boardFile, encoded);
+    _committedBoard = encoded;
+    _repairBoard = false;
+    // Keep files referenced by either recovery generation. Only expired
+    // references are reclaimed, never arbitrary unrecognized files.
+    for (final name in expired) {
+      await deleteAudio(name);
+    }
+  }
+
+  void _rollbackBoard() {
+    final encoded = _committedBoard;
+    if (encoded != null && mounted) {
+      setState(() => _applyBoard(_decodeBoard(encoded)));
+    }
+  }
 
   @override
   void initState() {
@@ -339,7 +454,10 @@ class _BoardState extends State<Board> {
         await stopAll();
         if (!mounted) return;
         setState(() => mix = action == 'mix-on');
-        await save();
+        try { await save(); } catch (_) {
+          _rollbackBoard();
+          rethrow;
+        }
       } else if (action == 'bulk-import') {
         await bulkImport();
       } else if (action == 'backup-create') {
@@ -392,48 +510,72 @@ class _BoardState extends State<Board> {
       prefs = await SharedPreferences.getInstance();
       final root = await getApplicationDocumentsDirectory();
       audioDirectory = await Directory('${root.path}/soundpad_audio').create(recursive: true);
-      final bankData = prefs!.getString('soundpad_banks_v1');
-      bool? storedMix;
-      if (bankData != null) {
-        final data = jsonDecode(bankData) as Map<String, dynamic>;
-        factorySoundsInstalled = data['factorySoundsInstalled'] == true;
-        storedMix = data['mix'] as bool?;
-        final entries = data['banks'] as List<dynamic>;
-        if (entries.isNotEmpty) {
-          banks.clear();
-          pads.clear();
-          for (final entry in entries) {
-            final item = Map<String, dynamic>.from(entry as Map);
-            final bank = PadBank(item['id'] as int, item['name'] as String);
-            banks.add(bank);
-            final saved = item['pads'] as List<dynamic>;
-            for (var slot = 0; slot < padsPerBank; slot++) {
-              pads[bank.padKey(slot)] = slot < saved.length
-                ? Pad.fromJson(Map<String, dynamic>.from(saved[slot] as Map))
-                : Pad(padPalette[slot % padPalette.length]);
-            }
-            if (nextBankId <= bank.id) nextBankId = bank.id + 1;
-          }
-          final next = data['nextId'] as int?;
-          if (next != null && next > nextBankId) nextBankId = next;
-          final selected = data['selected'] as int?;
-          currentBankId = banks.any((bank) => bank.id == selected)
-              ? selected! : banks.first.id;
+      final primaryExists = await _boardFile.exists();
+      final previousExists = await _previousFile.exists();
+      final legacy = prefs!.getString('soundpad_banks_v1');
+      final rawPads = prefs!.getString('pads_v1');
+      String? bankData;
+      _committedBoard = null;
+      _previousBoard = null;
+      _repairBoard = false;
+      if (previousExists) {
+        try {
+          final value = await _previousFile.readAsString();
+          _decodeBoard(value);
+          _previousBoard = value;
+        } catch (_) {}
+      }
+      if (primaryExists) {
+        try {
+          final value = await _boardFile.readAsString();
+          _decodeBoard(value);
+          bankData = value;
+        } catch (_) {}
+      }
+      if (bankData == null && (primaryExists || previousExists)) {
+        bankData = _previousBoard;
+        if (bankData == null) {
+          throw const FormatException('Saved board needs recovery');
         }
+        _repairBoard = true;
+        if (mounted) message('Recovered the previous saved board.');
+      }
+      if (bankData != null) {
+        _applyBoard(_decodeBoard(bankData));
+        _committedBoard = bankData;
+      } else if (legacy != null) {
+        _applyBoard(_decodeBoard(legacy));
+        _committedBoard = legacy;
+        _repairBoard = true;
       } else {
-        // Preserve existing installations: migrate the original board to Main.
-        final raw = prefs!.getString('pads_v1');
-        if (raw != null) {
-          final saved = jsonDecode(raw) as List<dynamic>;
+        banks..clear()..add(PadBank(0, 'Main'));
+        pads..clear()..addAll({
+          for (var i = 0; i < padsPerBank; i++) i: Pad(padPalette[i % padPalette.length]),
+        });
+        nextBankId = 1;
+        currentBankId = 0;
+        factorySoundsInstalled = false;
+        mix = prefs!.getBool('mix') ?? false;
+        if (rawPads != null) {
+          final saved = jsonDecode(rawPads) as List<dynamic>;
           for (var i = 0; i < legacyPadsPerBank && i < saved.length; i++) {
-            pads[i] = Pad.fromJson(Map<String, dynamic>.from(saved[i] as Map));
+            final pad = Pad.fromJson(Map<String, dynamic>.from(saved[i] as Map));
+            if (pad.file != null && !validBackupName(pad.file!)) {
+              throw const FormatException('Invalid legacy audio path');
+            }
+            pads[i] = pad;
           }
+          _committedBoard = jsonEncode(boardSnapshot());
+          _repairBoard = true;
         }
       }
-      mix = storedMix ?? prefs!.getBool('mix') ?? false;
+      // Persist the original migrated state before optional starter installation.
+      if (_committedBoard != null && _repairBoard) {
+        await _commitBoard(_committedBoard!);
+      }
       if (!factorySoundsInstalled) {
         try {
-          await installFactorySounds(select: bankData == null && prefs!.getString('pads_v1') == null);
+          await installFactorySounds(select: bankData == null && legacy == null && rawPads == null);
         } catch (_) {
           // Keep the user's board usable even if there is not enough storage.
           if (mounted) message('Could not install the starter sounds.');
@@ -478,10 +620,13 @@ class _BoardState extends State<Board> {
           }
         }
       }
-      if (mounted) setState(() => ready = true);
       await save();
-    } catch (e) {
-      if (mounted) message('Could not open saved sounds: $e');
+      if (mounted) setState(() { ready = true; _storageError = false; });
+    } catch (_) {
+      if (mounted) {
+        setState(() { ready = false; _storageError = true; });
+        message('Saved sounds could not be opened safely. No reset was performed.');
+      }
     }
   }
 
@@ -500,6 +645,17 @@ class _BoardState extends State<Board> {
         final pad = Pad(padPalette[slot % padPalette.length]);
         if (slot < 12 && slot < factorySoundNames.length) {
           final filename = 'factory_v1_${id}_$slot.wav';
+          if (await File(pathFor(filename)).exists()) {
+            // Never overwrite an existing file from an interrupted migration.
+            if (!await validateAudioFile(filename)) {
+              throw StateError('Existing starter sound requires recovery.');
+            }
+            pad.file = filename;
+            pad.name = factorySoundNames[slot];
+            pad.volume = .8;
+            newPads[bank.padKey(slot)] = pad;
+            continue;
+          }
           written.add(filename);
           final bytes = await compute(factorySoundWav, slot);
           await File(pathFor(filename)).writeAsBytes(bytes, flush: true);
@@ -536,20 +692,15 @@ class _BoardState extends State<Board> {
 
   Future<void> save() {
     final encoded = jsonEncode(boardSnapshot());
-    final mode = mix;
-    saveQueue = saveQueue.catchError((Object _) {}).then((_) async {
-      final saved = await prefs?.setString('soundpad_banks_v1', encoded);
-      if (saved != true) throw StateError('Unable to save board settings.');
-      // Mix is also included in the board snapshot; the old key is legacy.
-      try { await prefs?.setBool('mix', mode); } catch (_) {}
-    });
+    saveQueue = saveQueue.catchError((Object _) {}).then((_) => _commitBoard(encoded));
     return saveQueue;
   }
 
   // Backup contains only user-selected audio and the board state, not advertising data.
   Future<void> createBackup() async {
     try {
-      await saveQueue;
+      await saveQueue.catchError((Object _) {});
+      await save();
       final names = pads.values.map((pad) => pad.file).whereType<String>().toSet().toList();
       final date = DateTime.now().toIso8601String().substring(0, 10);
       final exported = await _supportChannel.invokeMethod<bool>('backupCreate', {
@@ -713,7 +864,7 @@ class _BoardState extends State<Board> {
       playTickets.clear();
       soloPad = null;
       busy.clear();
-      await saveQueue;
+      await saveQueue.catchError((Object _) {});
       final oldFiles = pads.values.map((pad) => pad.file).whereType<String>().toSet();
       final restored = jsonEncode({
         'selected': selected,
@@ -728,8 +879,7 @@ class _BoardState extends State<Board> {
       });
       if (!mounted) return;
       verifiedAudioFiles.clear();
-      final saved = await prefs!.setString('soundpad_banks_v1', restored);
-      if (!saved) throw StateError('Unable to save restored settings.');
+      await _commitBoard(restored);
       committed = true;
       if (mounted) {
         setState(() {
@@ -771,7 +921,10 @@ class _BoardState extends State<Board> {
   String pathFor(String filename) => '${audioDirectory!.path}/$filename';
 
   Future<void> deleteAudio(String? filename) async {
-    if (filename == null) return;
+    if (filename == null || !validBackupName(filename)) return;
+    // A failed mutation or a retained recovery generation must not lose audio.
+    if (_snapshotFiles(_committedBoard).contains(filename) ||
+        _snapshotFiles(_previousBoard).contains(filename)) return;
     verifiedAudioFiles.remove(filename);
     try {
       final f = File(pathFor(filename));
@@ -1444,7 +1597,11 @@ class _BoardState extends State<Board> {
           await player.setVolume(volume);
         }
         await save();
-      } catch (_) { message('Could not save pad settings.'); }
+      } catch (_) {
+        _rollbackBoard();
+        await enqueuePlayback(() => halt(index));
+        message('Could not save pad settings. Previous settings kept.');
+      }
       finally { if (mounted) setState(() => editing = false); }
     } else if (action == 'remove') {
       try {
@@ -1455,7 +1612,10 @@ class _BoardState extends State<Board> {
         setState(() { pad.file = null; pad.name = ''; pad.loop = false; pad.volume = 1.0; pad.trimStartMs = 0; pad.trimEndMs = null; });
         await save();
         await deleteAudio(old);
-      } catch (_) { message('Could not remove sound.'); }
+      } catch (_) {
+        _rollbackBoard();
+        message('Could not remove sound. Previous sound kept.');
+      }
       finally { if (mounted) setState(() => editing = false); }
     } else {
       setState(() => editing = false);
@@ -1465,7 +1625,10 @@ class _BoardState extends State<Board> {
   Future<void> selectBank(int id) async {
     if (!ready || editing || stopping || !banks.any((bank) => bank.id == id)) return;
     setState(() => currentBankId = id);
-    try { await save(); } catch (_) { message('Could not save bank selection.'); }
+    try { await save(); } catch (_) {
+      if (currentBankId == id) _rollbackBoard();
+      message('Could not save bank selection.');
+    }
   }
 
   Future<void> stepBank(int direction) async {
@@ -1601,7 +1764,8 @@ class _BoardState extends State<Board> {
       }
       await save();
     } catch (_) {
-      message('Could not complete bank changes.');
+      _rollbackBoard();
+      message('Could not complete bank changes. Previous settings kept.');
     } finally {
       if (mounted) setState(() => editing = false);
     }
@@ -1751,7 +1915,16 @@ class _BoardState extends State<Board> {
                       colors: [Color(0xffd1d7e4), Color(0xffe9edf5), Color(0xffcdd4e2)]),
                     border: Border.all(color: Colors.white.withValues(alpha: .92), width: border),
                   ),
-                  child: !ready ? const Center(child: CircularProgressIndicator()) :
+                  child: !ready ? Center(child: _storageError
+                    ? SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+                        const Text('Saved board could not be opened.', textAlign: TextAlign.center),
+                        const Text('Your files have not been reset.', textAlign: TextAlign.center),
+                        TextButton(onPressed: () {
+                          setState(() => _storageError = false);
+                          unawaited(initialize());
+                        }, child: const Text('Retry')),
+                      ]))
+                    : const CircularProgressIndicator()) :
                     ScrollConfiguration(
                       behavior: ScrollConfiguration.of(context).copyWith(
                         scrollbars: false, overscroll: false,
