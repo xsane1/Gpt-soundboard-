@@ -5,7 +5,7 @@ permissions:
   contents: write
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -21,24 +21,48 @@ jobs:
           flutter config --jdk-dir="$JAVA_HOME"
           java -version
           flutter --version
+          dart --version
+          flutter doctor -v
+      - name: Install pinned Android SDK components
+        run: |
+          sdkmanager 'platforms;android-36' 'build-tools;35.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
       - name: Generate Android platform
         run: |
           cp lib/main.dart /tmp/soundpad-main.dart
           cp pubspec.yaml /tmp/soundpad-pubspec.yaml
-          flutter create --platforms=android --org com.audioxpert --project-name soundpad .
+          flutter create --no-pub --platforms=android --org com.audioxpert --project-name soundpad .
           cp /tmp/soundpad-main.dart lib/main.dart
           cp /tmp/soundpad-pubspec.yaml pubspec.yaml
           rm -f test/widget_test.dart
           python3 scripts/configure_android_ads.py
           printf '\norg.gradle.java.home=%s\n' "$JAVA_HOME" >> android/gradle.properties
-          flutter pub get
           (cd android && ./gradlew --version)
+      - name: Resolve and record dependencies
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          mkdir -p /tmp/soundpad-deps
+          if [ ! -f pubspec.lock ]; then
+            if gh release download --repo "$GITHUB_REPOSITORY" --pattern pubspec.lock --pattern pubspec.sha256 --dir /tmp/soundpad-deps && sha256sum --check /tmp/soundpad-deps/pubspec.sha256; then
+              cp /tmp/soundpad-deps/pubspec.lock pubspec.lock
+            fi
+          fi
+          if [ -f pubspec.lock ]; then
+            flutter pub get --enforce-lockfile
+          else
+            flutter pub get
+          fi
+          sha256sum pubspec.yaml > pubspec.sha256
+          flutter pub deps --style=compact
+          grep -nE 'com.android.application|org.jetbrains.kotlin.android' android/settings.gradle.kts
+          cat android/gradle/wrapper/gradle-wrapper.properties
       - name: Analyze
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
       - name: Build APK
         env:
           LINT_PRINT_STACKTRACE: 'true'
-        run: flutter build apk --release
+        run: flutter build apk --release --no-pub
       - name: Publish APK to GitHub Releases
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
@@ -52,4 +76,4 @@ jobs:
             echo "::error::This build is not from the current main commit. Start a new manual build on main."
             exit 1
           fi
-          gh release create "$tag" SoundPad.apk --repo "$GITHUB_REPOSITORY" --target main --title "SoundPad build ${GITHUB_RUN_NUMBER}" --notes "Android APK built from commit ${GITHUB_SHA}." --latest
+          gh release create "$tag" SoundPad.apk pubspec.lock pubspec.sha256 --repo "$GITHUB_REPOSITORY" --target main --title "SoundPad build ${GITHUB_RUN_NUMBER}" --notes "Android APK built from commit ${GITHUB_SHA}." --latest
