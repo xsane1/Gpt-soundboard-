@@ -126,6 +126,8 @@ class _BoardState extends State<Board> {
   bool editing = false;
   bool stopping = false;
   bool mix = false;
+  bool adsAllowed = false;
+  bool privacyRequired = false;
   int stopEpoch = 0;
   Future<void> saveQueue = Future<void>.value();
 
@@ -133,6 +135,115 @@ class _BoardState extends State<Board> {
   void initState() {
     super.initState();
     initialize();
+    if (Platform.isAndroid) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(refreshAdConsent());
+      });
+    }
+  }
+
+  Future<void> readAdConsent() async {
+    try {
+      final info = ConsentInformation.instance;
+      final allowed = await info.canRequestAds();
+      final required = await info.getPrivacyOptionsRequirementStatus() ==
+          PrivacyOptionsRequirementStatus.required;
+      if (mounted) setState(() {
+        adsAllowed = allowed;
+        privacyRequired = required;
+      });
+    } catch (_) {
+      if (mounted) setState(() => adsAllowed = false);
+    }
+  }
+
+  Future<void> refreshAdConsent() async {
+    try {
+      final updated = Completer<bool>();
+      ConsentInformation.instance.requestConsentInfoUpdate(
+        ConsentRequestParameters(),
+        () { if (!updated.isCompleted) updated.complete(true); },
+        (error) { if (!updated.isCompleted) updated.complete(false); },
+      );
+      final ok = await updated.future.timeout(const Duration(seconds: 30), onTimeout: () => false);
+      if (!mounted) return;
+      if (ok) {
+        final dismissed = Completer<void>();
+        await ConsentForm.loadAndShowConsentFormIfRequired((error) {
+          if (!dismissed.isCompleted) dismissed.complete();
+        });
+        await dismissed.future;
+      }
+      await readAdConsent();
+    } catch (_) {
+      await readAdConsent();
+    }
+  }
+
+  Future<void> openSetup() async {
+    if (!ready || editing || stopping) return;
+    setState(() => editing = true);
+    try {
+      final action = await showModalBottomSheet<String>(
+        context: context,
+        showDragHandle: true,
+        isScrollControlled: true,
+        backgroundColor: const Color(0xffeef0f5),
+        builder: (sheetContext) => SafeArea(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const Padding(padding: EdgeInsets.all(12), child: Text('SETUP',
+              style: TextStyle(fontWeight: FontWeight.w700, letterSpacing: 2))),
+            ListTile(leading: const Icon(Icons.shield_outlined),
+              title: const Text('Privacy information'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.pop(sheetContext, 'privacy')),
+            if (privacyRequired)
+              ListTile(leading: const Icon(Icons.tune),
+                title: const Text('Privacy choices'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.pop(sheetContext, 'choices')),
+            ListTile(leading: const Icon(Icons.info_outline),
+              title: const Text('About SoundPad'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.pop(sheetContext, 'about')),
+          ]),
+        ),
+      );
+      if (!mounted) return;
+      if (action == 'privacy') {
+        await showDialog<void>(context: context, builder: (dialogContext) => AlertDialog(
+          title: const Text('Privacy information'),
+          content: const SingleChildScrollView(child: Text(
+            'Imported audio and pad settings are stored on this device. '
+            'This test build uses Google Mobile Ads for banner advertising. '
+            'Google may process device, advertising and interaction information according to its policies. '
+            'Where required, Google privacy choices are available in Setup. '
+            'This information is for the test build; a published app privacy policy is required before production release.',
+          )),
+          actions: [TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Close'))],
+        ));
+      } else if (action == 'choices') {
+        if (!Platform.isAndroid) return;
+        setState(() => adsAllowed = false);
+        final dismissed = Completer<void>();
+        await ConsentForm.showPrivacyOptionsForm((error) {
+          if (!dismissed.isCompleted) dismissed.complete();
+        });
+        await dismissed.future;
+        await readAdConsent();
+      } else if (action == 'about') {
+        await showDialog<void>(context: context, builder: (dialogContext) => AlertDialog(
+          title: const Text('SoundPad'),
+          content: const Text('24 sound pads per bank. Import and play local audio. Tap to restart a sound; hold a pad to edit.'),
+          actions: [TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Close'))],
+        ));
+      }
+    } catch (_) {
+      message('Could not open settings.');
+      await readAdConsent();
+    } finally {
+      if (mounted) setState(() => editing = false);
+    }
   }
 
   Future<void> initialize() async {
@@ -684,6 +795,13 @@ class _BoardState extends State<Board> {
                       child: const Icon(Icons.stop_rounded, color: Color(0xff3d4659), size: 25),
                     ),
                   )),
+                const SizedBox(width: 5),
+                _PhysicalBankKey(
+                  icon: Icons.settings_outlined,
+                  label: 'Setup',
+                  size: 44,
+                  onTap: ready && !editing && !stopping ? openSetup : null,
+                ),
               ]),
             ),
             bankPanel(),
@@ -736,7 +854,7 @@ class _BoardState extends State<Board> {
                 ),
               );
             })),
-            const _BankBannerPlacement(),
+            if (adsAllowed) const _BankBannerPlacement(),
           ]),
         ),
         ),
@@ -981,10 +1099,11 @@ class _FrostPadState extends State<FrostPad> with SingleTickerProviderStateMixin
 // Paint a solid, shallow translucent key cap. All illumination is clipped
 // to the cap silhouette; no glow, coloured shadow or blur outside the pad.
 class _PhysicalBankKey extends StatefulWidget {
-  const _PhysicalBankKey({required this.icon, required this.label, this.onTap});
+  const _PhysicalBankKey({required this.icon, required this.label, this.onTap, this.size = 44});
   final IconData icon;
   final String label;
   final VoidCallback? onTap;
+  final double size;
 
   @override
   State<_PhysicalBankKey> createState() => _PhysicalBankKeyState();
@@ -1017,8 +1136,8 @@ class _PhysicalBankKeyState extends State<_PhysicalBankKey> {
         onTapCancel: enabled ? () => setPressed(false) : null,
         onTap: widget.onTap,
         child: SizedBox(
-          width: 44,
-          height: 44,
+          width: widget.size,
+          height: widget.size,
           child: TweenAnimationBuilder<double>(
             tween: Tween<double>(end: pressed ? 1.0 : 0.0),
             duration: Duration(milliseconds: pressed ? 32 : 85),
