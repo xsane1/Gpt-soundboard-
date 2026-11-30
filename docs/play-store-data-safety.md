@@ -72,3 +72,7 @@ Before release, test:
 - External ZIP backups are still necessary for uninstall, clear data, device loss and filesystem failure.
 
 These fault-injection checks require a built app and test device; they have not been executed.
+
+## R8 release optimization and deobfuscation
+
+The generated release configuration explicitly enables minification and resource shrinking with Android's optimized default ProGuard rules and `scripts/proguard-rules.pro`. The app's targeted keep rule preserves Flutter plugin registration; dependency consumer rules remain enabled. No broad keep-all or dontwarn rule is added. The release build must produce a nonempty `mapping.txt`. The Play AAB workflow verifies the embedded mapping matches that file and includes both in its download artifact. Download and securely archive the matching mapping for each published version before the artifact expires. Play normally reads the mapping embedded in the AAB; use the matching file if manual deobfuscation upload is needed. This mapping applies to Android Java/Kotlin code, not Dart symbols. Test actual minified release playback, audio import, trim, backup/restore, AdMob, consent and external links before production upload. No R8 build or device validation was run as part of this source change.
