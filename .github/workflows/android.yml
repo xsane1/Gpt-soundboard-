@@ -25,7 +25,25 @@ jobs:
           flutter doctor -v || true
       - name: Install pinned Android SDK components
         run: |
-          sdkmanager 'platforms;android-36' 'build-tools;35.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
+          set -euo pipefail
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          manager="$sdk_root/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$manager" ]; then
+            manager="$(find "$sdk_root/cmdline-tools" -type f -name sdkmanager -executable 2>/dev/null | sort -V | tail -n 1 || true)"
+          fi
+          if [ -z "$manager" ] || [ ! -x "$manager" ]; then
+            manager="$(command -v sdkmanager || true)"
+          fi
+          if [ -z "$manager" ] || [ ! -x "$manager" ]; then
+            echo "::error::Android SDK command-line tools not found under $sdk_root"
+            exit 1
+          fi
+          echo "ANDROID_HOME=$sdk_root" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk_root" >> "$GITHUB_ENV"
+          dirname "$manager" >> "$GITHUB_PATH"
+          echo "Using SDK manager: $manager"
+          "$manager" --sdk_root="$sdk_root" --version
+          "$manager" --sdk_root="$sdk_root" 'platforms;android-36' 'build-tools;35.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
       - name: Generate Android platform
         run: |
           cp lib/main.dart /tmp/soundpad-main.dart
