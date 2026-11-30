@@ -78,6 +78,13 @@ class Pad {
   );
 }
 
+class PadBank {
+  PadBank(this.id, this.name);
+  final int id;
+  String name;
+  int padKey(int slot) => id * 24 + slot;
+}
+
 class Board extends StatefulWidget {
   const Board({super.key});
   @override
@@ -85,12 +92,31 @@ class Board extends StatefulWidget {
 }
 
 class _BoardState extends State<Board> {
-  final pads = List.generate(24, (i) => Pad(padPalette[i]));
-  final players = List.generate(24, (_) => AudioPlayer());
-  final loaded = List<String?>.filled(24, null);
+  final banks = <PadBank>[PadBank(0, 'Main')];
+  final pads = <int, Pad>{for (var i = 0; i < 24; i++) i: Pad(padPalette[i])};
+  final players = <int, AudioPlayer>{};
+  final loaded = <int, String?>{};
+  int currentBankId = 0;
+  int nextBankId = 1;
+  int get bankIndex => banks.indexWhere((bank) => bank.id == currentBankId);
+  PadBank get currentBank => banks[bankIndex];
+  final playerSubscriptions = <int, StreamSubscription<PlayerState>>{};
+
+  AudioPlayer playerFor(int index) => players.putIfAbsent(index, () {
+    final player = AudioPlayer();
+    playerSubscriptions[index] = player.playerStateStream.listen((state) {
+      if (!mounted || !pads.containsKey(index)) return;
+      if (!state.playing || state.processingState == ProcessingState.completed) {
+        active.remove(index);
+      } else {
+        active.add(index);
+      }
+      setState(() {});
+    });
+    return player;
+  });
   final pending = <int, int>{};
   Future<void> playbackQueue = Future<void>.value();
-  final subscriptions = <StreamSubscription<PlayerState>>[];
   final busy = <int>{};
   final active = <int>{};
   SharedPreferences? prefs;
@@ -105,20 +131,6 @@ class _BoardState extends State<Board> {
   @override
   void initState() {
     super.initState();
-    for (var i = 0; i < players.length; i++) {
-      final index = i;
-      subscriptions.add(players[i].playerStateStream.listen((state) {
-        if (!mounted) return;
-        if (state.processingState == ProcessingState.completed) {
-          active.remove(index);
-        } else if (state.playing) {
-          active.add(index);
-        } else {
-          active.remove(index);
-        }
-        setState(() {});
-      }));
-    }
     initialize();
   }
 
@@ -127,25 +139,62 @@ class _BoardState extends State<Board> {
       prefs = await SharedPreferences.getInstance();
       final root = await getApplicationDocumentsDirectory();
       audioDirectory = await Directory('${root.path}/soundpad_audio').create(recursive: true);
-      final raw = prefs!.getString('pads_v1');
-      if (raw != null) {
-        final saved = jsonDecode(raw) as List<dynamic>;
-        for (var i = 0; i < pads.length && i < saved.length; i++) {
-          pads[i] = Pad.fromJson(Map<String, dynamic>.from(saved[i] as Map));
+      final bankData = prefs!.getString('soundpad_banks_v1');
+      if (bankData != null) {
+        final data = jsonDecode(bankData) as Map<String, dynamic>;
+        final entries = data['banks'] as List<dynamic>;
+        if (entries.isNotEmpty) {
+          banks.clear();
+          pads.clear();
+          for (final entry in entries) {
+            final item = Map<String, dynamic>.from(entry as Map);
+            final bank = PadBank(item['id'] as int, item['name'] as String);
+            banks.add(bank);
+            final saved = item['pads'] as List<dynamic>;
+            for (var slot = 0; slot < 24; slot++) {
+              pads[bank.padKey(slot)] = slot < saved.length
+                ? Pad.fromJson(Map<String, dynamic>.from(saved[slot] as Map))
+                : Pad(padPalette[slot]);
+            }
+            if (nextBankId <= bank.id) nextBankId = bank.id + 1;
+          }
+          final next = data['nextId'] as int?;
+          if (next != null && next > nextBankId) nextBankId = next;
+          final selected = data['selected'] as int?;
+          currentBankId = banks.any((bank) => bank.id == selected)
+              ? selected! : banks.first.id;
+        }
+      } else {
+        // Preserve existing installations: migrate the original board to Main.
+        final raw = prefs!.getString('pads_v1');
+        if (raw != null) {
+          final saved = jsonDecode(raw) as List<dynamic>;
+          for (var i = 0; i < 24 && i < saved.length; i++) {
+            pads[i] = Pad.fromJson(Map<String, dynamic>.from(saved[i] as Map));
+          }
         }
       }
       mix = prefs!.getBool('mix') ?? false;
       if (mounted) setState(() => ready = true);
+      await save();
     } catch (e) {
       if (mounted) message('Could not open saved sounds: $e');
     }
   }
 
   Future<void> save() {
-    final encoded = jsonEncode(pads.map((p) => p.toJson()).toList());
+    final encoded = jsonEncode({
+      'selected': currentBankId,
+      'nextId': nextBankId,
+      'banks': banks.map((bank) => {
+        'id': bank.id,
+        'name': bank.name,
+        'pads': List.generate(24, (slot) => pads[bank.padKey(slot)]!.toJson()),
+      }).toList(),
+    });
     final mode = mix;
     saveQueue = saveQueue.catchError((Object _) {}).then((_) async {
-      await prefs?.setString('pads_v1', encoded);
+      await prefs?.setString('soundpad_banks_v1', encoded);
       await prefs?.setBool('mix', mode);
     });
     return saveQueue;
@@ -177,18 +226,18 @@ class _BoardState extends State<Board> {
       final ext = (picked.extension ?? 'audio').replaceAll(RegExp(r'[^a-zA-Z0-9]'), '');
       copied = 'pad_${index}_${DateTime.now().microsecondsSinceEpoch}.$ext';
       await File(picked.path!).copy(pathFor(copied));
-      await players[index].pause();
-      final old = pads[index].file;
+      await playerFor(index).pause();
+      final old = pads[index]!.file;
       loaded[index] = null;
-      await players[index].setFilePath(pathFor(copied));
+      await playerFor(index).setFilePath(pathFor(copied));
       loaded[index] = copied;
-      await players[index].setLoopMode(pads[index].loop ? LoopMode.one : LoopMode.off);
-      await players[index].setVolume(pads[index].volume);
+      await playerFor(index).setLoopMode(pads[index]!.loop ? LoopMode.one : LoopMode.off);
+      await playerFor(index).setVolume(pads[index]!.volume);
       final name = picked.name.replaceFirst(RegExp(r'\.[^.]+$'), '');
       if (!mounted) return;
       setState(() {
-        pads[index].file = copied;
-        pads[index].name = name;
+        pads[index]!.file = copied;
+        pads[index]!.name = name;
       });
       copied = null;
       await save();
@@ -204,7 +253,8 @@ class _BoardState extends State<Board> {
 
   // Keep loaded audio sources ready. Repeated taps only seek to zero.
   Future<void> halt(int index) async {
-    if (players[index].playing) await players[index].pause();
+    final player = players[index];
+    if (player != null && player.playing) await player.pause();
     if (mounted) setState(() => active.remove(index));
   }
 
@@ -221,7 +271,7 @@ class _BoardState extends State<Board> {
     setState(() { stopping = true; active.clear(); });
     try {
       await enqueuePlayback(() async {
-        await Future.wait(List.generate(players.length, halt));
+        await Future.wait(players.keys.toList().map(halt));
       });
     } catch (_) {
       message('Could not stop one of the sounds.');
@@ -232,7 +282,7 @@ class _BoardState extends State<Board> {
 
   Future<void> trigger(int index) async {
     if (!ready || stopping || editing) return;
-    if (pads[index].file == null) {
+    if (pads[index]!.file == null) {
       await assign(index);
       return;
     }
@@ -241,13 +291,13 @@ class _BoardState extends State<Board> {
     try {
       await enqueuePlayback(() async {
         if (epoch != stopEpoch || stopping) return;
-        final pad = pads[index];
+        final pad = pads[index]!;
         final file = pad.file;
         if (file == null) return;
-        final player = players[index];
+        final player = playerFor(index);
         if (!mix) {
-          for (var other = 0; other < players.length; other++) {
-            if (other != index && players[other].playing) await halt(other);
+          for (final other in players.keys.toList()) {
+            if (other != index && players[other]!.playing) await halt(other);
           }
         }
         if (loaded[index] != file) {
@@ -286,7 +336,7 @@ class _BoardState extends State<Board> {
 
   Future<void> edit(int index) async {
     if (!ready || editing || stopping || busy.contains(index) || pending.containsKey(index)) return;
-    final pad = pads[index];
+    final pad = pads[index]!;
     final controller = TextEditingController(text: pad.name);
     var selected = pad.colorIndex;
     var loop = pad.loop;
@@ -303,7 +353,7 @@ class _BoardState extends State<Board> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('Pad ${(index + 1).toString().padLeft(2, '0')}', style: Theme.of(context).textTheme.titleLarge),
+              Text('Pad ${(index % 24 + 1).toString().padLeft(2, '0')}', style: Theme.of(context).textTheme.titleLarge),
               const SizedBox(height: 16),
               TextField(controller: controller, decoration: const InputDecoration(labelText: 'Sound name'), maxLength: 36),
               const SizedBox(height: 8),
@@ -353,15 +403,15 @@ class _BoardState extends State<Board> {
         pad.volume = volume;
       });
       try {
-        await players[index].setLoopMode(loop ? LoopMode.one : LoopMode.off);
-        await players[index].setVolume(volume);
+        await playerFor(index).setLoopMode(loop ? LoopMode.one : LoopMode.off);
+        await playerFor(index).setVolume(volume);
         await save();
       } catch (_) { message('Could not save pad settings.'); }
       finally { if (mounted) setState(() => editing = false); }
     } else if (action == 'remove') {
       try {
         await halt(index);
-        await players[index].stop();
+        await playerFor(index).stop();
         loaded[index] = null;
         final old = pad.file;
         if (!mounted) return;
@@ -375,10 +425,210 @@ class _BoardState extends State<Board> {
     }
   }
 
+  Future<void> selectBank(int id) async {
+    if (!ready || editing || stopping || !banks.any((bank) => bank.id == id)) return;
+    setState(() => currentBankId = id);
+    try { await save(); } catch (_) { message('Could not save bank selection.'); }
+  }
+
+  Future<void> stepBank(int direction) async {
+    if (!ready || editing || stopping || banks.length < 2) return;
+    final next = (bankIndex + direction + banks.length) % banks.length;
+    await selectBank(banks[next].id);
+  }
+
+  Future<String?> askBankName({String initial = ''}) async {
+    final controller = TextEditingController(text: initial);
+    final result = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(initial.isEmpty ? 'New bank' : 'Rename bank'),
+        content: TextField(
+          controller: controller, autofocus: true, maxLength: 32,
+          textCapitalization: TextCapitalization.words,
+          decoration: const InputDecoration(labelText: 'Bank name'),
+          onSubmitted: (value) => Navigator.pop(dialogContext, value.trim()),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(dialogContext, controller.text.trim()),
+            child: const Text('Save')),
+        ],
+      ),
+    );
+    controller.dispose();
+    return result;
+  }
+
+  Future<void> manageBanks() async {
+    if (!ready || editing || stopping) return;
+    setState(() => editing = true);
+    try {
+      final action = await showModalBottomSheet<String>(
+        context: context, showDragHandle: true, isScrollControlled: true,
+        builder: (sheetContext) => SafeArea(child: SizedBox(
+          height: MediaQuery.sizeOf(sheetContext).height * .64,
+          child: Column(children: [
+            const Padding(padding: EdgeInsets.all(12),
+              child: Text('PAD BANKS', style: TextStyle(fontWeight: FontWeight.w700, letterSpacing: 1.5))),
+            Expanded(child: ListView.builder(
+              itemCount: banks.length,
+              itemBuilder: (context, i) {
+                final bank = banks[i];
+                final count = List.generate(24, (slot) => pads[bank.padKey(slot)]!)
+                    .where((pad) => pad.file != null).length;
+                return ListTile(
+                  leading: Icon(bank.id == currentBankId ? Icons.radio_button_checked : Icons.radio_button_off),
+                  title: Text(bank.name),
+                  subtitle: Text('$count / 24 sounds'),
+                  onTap: () => Navigator.pop(sheetContext, 'select:${bank.id}'),
+                );
+              },
+            )),
+            const Divider(height: 1),
+            ListTile(leading: const Icon(Icons.add), title: const Text('Add bank'),
+              onTap: () => Navigator.pop(sheetContext, 'add')),
+            ListTile(leading: const Icon(Icons.edit_outlined), title: const Text('Rename current bank'),
+              onTap: () => Navigator.pop(sheetContext, 'rename')),
+            ListTile(leading: const Icon(Icons.delete_outline), title: const Text('Delete current bank'),
+              enabled: banks.length > 1,
+              onTap: banks.length > 1 ? () => Navigator.pop(sheetContext, 'delete') : null),
+          ]),
+        )),
+      );
+      if (!mounted || action == null) return;
+      if (action.startsWith('select:')) {
+        final id = int.parse(action.substring(7));
+        if (banks.any((bank) => bank.id == id)) setState(() => currentBankId = id);
+      } else if (action == 'add' || action == 'rename') {
+        final name = await askBankName(initial: action == 'rename' ? currentBank.name : '');
+        if (!mounted || name == null || name.isEmpty) return;
+        if (banks.any((bank) => bank.name.toLowerCase() == name.toLowerCase()
+            && (action == 'add' || bank.id != currentBankId))) {
+          message('A bank with this name already exists.');
+          return;
+        }
+        setState(() {
+          if (action == 'add') {
+            final bank = PadBank(nextBankId++, name);
+            banks.add(bank);
+            for (var slot = 0; slot < 24; slot++) {
+              pads[bank.padKey(slot)] = Pad(padPalette[slot]);
+            }
+            currentBankId = bank.id;
+          } else {
+            currentBank.name = name;
+          }
+        });
+      } else if (action == 'delete' && banks.length > 1) {
+        final bank = currentBank;
+        final confirm = await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: Text('Delete ${bank.name}?'),
+            content: const Text('All 24 pad assignments in this bank will be removed. Other banks will not change.'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancel')),
+              FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Delete')),
+            ],
+          ),
+        );
+        if (!mounted || confirm != true) return;
+        final files = <String>[];
+        await enqueuePlayback(() async {
+          for (var slot = 0; slot < 24; slot++) {
+            final index = bank.padKey(slot);
+            final file = pads[index]?.file;
+            if (file != null) files.add(file);
+            await halt(index);
+            await playerSubscriptions.remove(index)?.cancel();
+            await players.remove(index)?.dispose();
+            loaded.remove(index);
+            pending.remove(index);
+            active.remove(index);
+          }
+          if (!mounted) return;
+          setState(() {
+            banks.remove(bank);
+            for (var slot = 0; slot < 24; slot++) {
+              pads.remove(bank.padKey(slot));
+            }
+            currentBankId = banks.first.id;
+          });
+        });
+        await save();
+        for (final file in files) { await deleteAudio(file); }
+      }
+      await save();
+    } catch (_) {
+      message('Could not complete bank changes.');
+    } finally {
+      if (mounted) setState(() => editing = false);
+    }
+  }
+
+  Widget bankKey(IconData icon, String label, VoidCallback? onTap) {
+    return Semantics(button: true, label: label,
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          width: 44, height: 44,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(6),
+            gradient: const LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
+              colors: [Color(0xfffafbfc), Color(0xffcbd1dd)]),
+            border: Border.all(color: Colors.white, width: 1.2),
+          ),
+          child: Icon(icon, size: 23, color: onTap == null
+              ? const Color(0xffa2a8b0) : const Color(0xff46505d)),
+        ),
+      ),
+    );
+  }
+
+  Widget bankPanel() {
+    final enabled = ready && !editing && !stopping;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(5, 0, 5, 8),
+      child: Row(children: [
+        bankKey(Icons.chevron_left, 'Previous bank',
+          enabled && banks.length > 1 ? () => stepBank(-1) : null),
+        const SizedBox(width: 6),
+        Expanded(child: GestureDetector(
+          onTap: enabled ? manageBanks : null,
+          onLongPress: enabled ? manageBanks : null,
+          child: Container(
+            height: 44,
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+            decoration: BoxDecoration(
+              color: const Color(0xffc9d4ce),
+              borderRadius: BorderRadius.circular(5),
+              border: Border.all(color: const Color(0xff84938b), width: 1.1),
+              gradient: const LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
+                colors: [Color(0xffb7c4be), Color(0xffd6e0d7)]),
+            ),
+            child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+              Text('BANK ${(bankIndex + 1).toString().padLeft(2, '0')} / ${banks.length.toString().padLeft(2, '0')}',
+                maxLines: 1, style: const TextStyle(fontSize: 9, height: 1.1,
+                  fontWeight: FontWeight.w600, letterSpacing: .7, color: Color(0xff4c5b51))),
+              const SizedBox(height: 2),
+              Text(currentBank.name.toUpperCase(), maxLines: 1, overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontFamily: 'monospace', fontSize: 13, height: 1.1,
+                  fontWeight: FontWeight.w700, color: Color(0xff293e34))),
+            ]),
+          ),
+        )),
+        const SizedBox(width: 6),
+        bankKey(Icons.chevron_right, 'Next bank',
+          enabled && banks.length > 1 ? () => stepBank(1) : null),
+      ]),
+    );
+  }
+
   @override
   void dispose() {
-    for (final sub in subscriptions) { unawaited(sub.cancel()); }
-    for (final player in players) { unawaited(player.dispose()); }
+    for (final sub in playerSubscriptions.values) { unawaited(sub.cancel()); }
+    for (final player in players.values) { unawaited(player.dispose()); }
     super.dispose();
   }
 
@@ -450,6 +700,7 @@ class _BoardState extends State<Board> {
                   )),
               ]),
             ),
+            bankPanel(),
             Expanded(child: LayoutBuilder(builder: (context, size) {
               const gap = 4.0;
               const inset = 5.0;
@@ -479,16 +730,20 @@ class _BoardState extends State<Board> {
                     GridView.builder(
                       padding: EdgeInsets.zero,
                       physics: const NeverScrollableScrollPhysics(),
-                      itemCount: pads.length,
+                      itemCount: 24,
                       gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                         crossAxisCount: 4, crossAxisSpacing: gap,
                         mainAxisSpacing: gap, childAspectRatio: 1,
                       ),
-                      itemBuilder: (context, i) => FrostPad(
-                        number: i + 1, pad: pads[i],
-                        lit: !stopping && (active.contains(i) || pending.containsKey(i)),
-                        onTap: () => trigger(i), onHold: () => edit(i),
-                      ),
+                      itemBuilder: (context, i) {
+                        final index = currentBank.padKey(i);
+                        return FrostPad(
+                          key: ValueKey(index),
+                          number: i + 1, pad: pads[index]!,
+                          lit: !stopping && (active.contains(index) || pending.containsKey(index)),
+                          onTap: () => trigger(index), onHold: () => edit(index),
+                        );
+                      },
                     ),
                 ),
               );
