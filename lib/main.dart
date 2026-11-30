@@ -9,6 +9,7 @@ import 'package:just_audio/just_audio.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'factory_sounds.dart';
+import 'privacy_policy.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -188,17 +189,67 @@ class _BoardState extends State<Board> {
     }
   }
 
+  static const _supportChannel = MethodChannel('audioxpert/soundboard_support');
+
+  Future<void> openSupportLink(String target) async {
+    try {
+      final opened = await _supportChannel.invokeMethod<bool>('open', {'target': target});
+      if (opened != true) message('No app available to open this link.');
+    } catch (_) {
+      message('Unable to open this link.');
+    }
+  }
+
+  Widget connectRow(IconData icon, String title, String detail, Color color, String target) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Material(
+        color: const Color(0xfff5f6fa),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(8),
+          side: const BorderSide(color: Color(0xffd8dbe6)),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => openSupportLink(target),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+            child: Row(children: [
+              Icon(icon, color: color, size: 22),
+              const SizedBox(width: 12),
+              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(title, style: const TextStyle(fontWeight: FontWeight.w700, color: _headerInk)),
+                const SizedBox(height: 3),
+                Text(detail, style: TextStyle(fontSize: 12, color: color)),
+              ])),
+              Icon(Icons.open_in_new, size: 16, color: color),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+
   Future<void> openSetup() async {
     if (!ready || editing || stopping) return;
     setState(() => editing = true);
     try {
+      String? version;
+      try {
+        version = await _supportChannel.invokeMethod<String>('version');
+      } catch (_) {}
+      if (!mounted) return;
       final action = await showModalBottomSheet<String>(
         context: context,
         showDragHandle: true,
         isScrollControlled: true,
         backgroundColor: const Color(0xffeef0f5),
         builder: (sheetContext) => SafeArea(
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(sheetContext).height * .78),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 18),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
             const Padding(padding: EdgeInsets.all(12), child: Text('SETUP',
               style: TextStyle(fontWeight: FontWeight.w700, letterSpacing: 2))),
             SwitchListTile(
@@ -209,7 +260,7 @@ class _BoardState extends State<Board> {
               onChanged: (value) => Navigator.pop(sheetContext, value ? 'mix-on' : 'mix-off'),
             ),
             ListTile(leading: const Icon(Icons.shield_outlined),
-              title: const Text('Privacy information'),
+              title: const Text('Privacy Policy'),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => Navigator.pop(sheetContext, 'privacy')),
             if (privacyRequired)
@@ -221,7 +272,37 @@ class _BoardState extends State<Board> {
               title: const Text('About Soundboard X'),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => Navigator.pop(sheetContext, 'about')),
+            const SizedBox(height: 12),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: const Color(0xfffbfbfd),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xffd8dbe6)),
+              ),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                const Text('Connect', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: _headerInk)),
+                const SizedBox(height: 4),
+                const Text('Follow official AudioXpert channels', style: TextStyle(fontSize: 12, color: Color(0xff657085))),
+                connectRow(Icons.camera_alt_outlined, 'Instagram', '@audio_xpert', const Color(0xffbc376e), 'instagram'),
+                connectRow(Icons.ondemand_video, 'YouTube', '@audioxpertt', const Color(0xffc83b42), 'youtube'),
+                connectRow(Icons.mail_outline, 'Email', 'audioxpert123@gmail.com', const Color(0xff365fba), 'email'),
+              ]),
+            ),
+            const SizedBox(height: 20),
+            const Text.rich(TextSpan(
+              text: 'Developed by ',
+              style: TextStyle(fontWeight: FontWeight.w700, color: _headerInk),
+              children: [TextSpan(text: 'AudioXpert', style: TextStyle(color: Color(0xff6153a7)))],
+            )),
+            const SizedBox(height: 5),
+            Text('Soundboard X • Audio & Lighting Tools' + (version == null ? '' : ' • v$version'),
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 11, color: Color(0xff657085))),
           ]),
+            ),
+          ),
         ),
       );
       if (!mounted) return;
@@ -232,13 +313,24 @@ class _BoardState extends State<Board> {
         await save();
       } else if (action == 'privacy') {
         await showDialog<void>(context: context, builder: (dialogContext) => AlertDialog(
-          title: const Text('Privacy information'),
-          content: const SingleChildScrollView(child: Text(
-            'Imported audio and pad settings are stored on this device. '
-            'This test build uses Google Mobile Ads for banner advertising. '
-            'Google may process device, advertising and interaction information according to its policies. '
-            'Where required, Google privacy choices are available in Setup. '
-            'This information is for the test build; a published app privacy policy is required before production release.',
+          title: const Text('Privacy Policy'),
+          content: SingleChildScrollView(child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('Soundboard X • AudioXpert', style: TextStyle(fontWeight: FontWeight.w700)),
+              const Text('Updated 30 November 2026', style: TextStyle(fontSize: 12)),
+              for (final section in privacySections) ...[
+                const SizedBox(height: 16),
+                Text(section.$1, style: const TextStyle(fontWeight: FontWeight.w700)),
+                const SizedBox(height: 5),
+                Text(section.$2),
+              ],
+              const SizedBox(height: 12),
+              TextButton(onPressed: () => openSupportLink('google-privacy'), child: const Text('Google Privacy Policy')),
+              TextButton(onPressed: () => openSupportLink('google-partners'), child: const Text('Google partner data practices')),
+              TextButton(onPressed: () => openSupportLink('email'), child: const Text('Contact AudioXpert')),
+            ],
           )),
           actions: [TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Close'))],
         ));
