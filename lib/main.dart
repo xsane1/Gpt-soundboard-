@@ -38,6 +38,12 @@ const idleColors = <Color>[
   Color(0xffb7e7ee), Color(0xffb1e9d7), Color(0xffd9ecc1),
   Color(0xfff2dfba), Color(0xfff4c8d5),
 ];
+// A single ice-lavender hardware finish for every header control.
+const _headerTint = Color(0xffc9c3e5);
+const _headerLight = Color(0xff9483df);
+const _headerInk = Color(0xff45435b);
+const _headerDisabledInk = Color(0xff9692a7);
+
 const padPalette = [0,1,2,3,4,2,1,0,6,4,0,1,3,1,6,4,2,0,0,1,4,3,2,6];
 
 class SoundPadApp extends StatelessWidget {
@@ -698,20 +704,24 @@ class _BoardState extends State<Board> {
             height: 44,
             padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
             decoration: BoxDecoration(
-              color: const Color(0xffc9d4ce),
               borderRadius: BorderRadius.circular(5),
-              border: Border.all(color: const Color(0xff84938b), width: 1.1),
-              gradient: const LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
-                colors: [Color(0xffb7c4be), Color(0xffd6e0d7)]),
+              border: Border.all(color: const Color(0xffa8a2c0), width: 1.1),
+              gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
+                colors: [Color.lerp(_headerTint, const Color(0xff89849e), .22)!,
+                  Color.lerp(_headerTint, const Color(0xfff5f6fb), .64)!,
+                  Color.lerp(_headerTint, const Color(0xfff5f6fb), .46)!],
+                stops: const [0, .48, 1]),
+              boxShadow: const [BoxShadow(color: Color(0x80ffffff),
+                offset: Offset(0, 1), blurRadius: 0)],
             ),
             child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
               Text('BANK ${(bankIndex + 1).toString().padLeft(2, '0')} / ${banks.length.toString().padLeft(2, '0')}',
                 maxLines: 1, style: const TextStyle(fontSize: 9, height: 1.1,
-                  fontWeight: FontWeight.w600, letterSpacing: .7, color: Color(0xff4c5b51))),
+                  fontWeight: FontWeight.w600, letterSpacing: .7, color: _headerInk)),
               const SizedBox(height: 2),
               Text(currentBank.name.toUpperCase(), maxLines: 1, overflow: TextOverflow.ellipsis,
                 style: const TextStyle(fontFamily: 'monospace', fontSize: 13, height: 1.1,
-                  fontWeight: FontWeight.w700, color: Color(0xff293e34))),
+                  fontWeight: FontWeight.w700, color: _headerInk)),
             ]),
           ),
         )),
@@ -765,7 +775,7 @@ class _BoardState extends State<Board> {
                     fontStyle: FontStyle.italic, letterSpacing: 1.7)))),
                 const SizedBox(width: 7),
                 const Text('MIX', style: TextStyle(fontSize: 11,
-                  fontWeight: FontWeight.w700, color: Color(0xff4a5368))),
+                  fontWeight: FontWeight.w700, color: _headerInk)),
                 SizedBox(width: 48, height: 38,
                   child: FittedBox(fit: BoxFit.contain, child: Switch(
                     value: mix,
@@ -775,26 +785,19 @@ class _BoardState extends State<Board> {
                       setState(() => mix = value);
                       await save();
                     },
-                    activeThumbColor: Colors.white,
-                    activeTrackColor: const Color(0xff7776f6),
+                    activeThumbColor: const Color(0xfff5f6fb),
+                    activeTrackColor: _headerLight,
+                    inactiveThumbColor: const Color(0xfff5f6fb),
+                    inactiveTrackColor: _headerTint,
+                    trackOutlineColor: WidgetStateProperty.all(const Color(0xffa8a2c0)),
                   ))),
                 const SizedBox(width: 9),
-                Semantics(button: true, label: 'Stop all sounds',
-                  child: GestureDetector(
-                    onTap: ready ? stopAll : null,
-                    child: Container(width: 38, height: 38,
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(11),
-                        gradient: const LinearGradient(
-                          begin: Alignment.topLeft, end: Alignment.bottomRight,
-                          colors: [Color(0xffffffff), Color(0xffdce0f0)]),
-                        border: Border.all(color: Colors.white, width: 1.5),
-                        boxShadow: const [BoxShadow(color: Color(0xffa9afc4),
-                          offset: Offset(0,3), blurRadius: 5)],
-                      ),
-                      child: const Icon(Icons.stop_rounded, color: Color(0xff3d4659), size: 25),
-                    ),
-                  )),
+                _PhysicalBankKey(
+                  icon: Icons.stop_rounded,
+                  label: 'Stop all sounds',
+                  size: 44,
+                  onTap: ready && !stopping ? stopAll : null,
+                ),
                 const SizedBox(width: 5),
                 _PhysicalBankKey(
                   icon: Icons.settings_outlined,
@@ -1145,8 +1148,8 @@ class _PhysicalBankKeyState extends State<_PhysicalBankKey> {
             builder: (context, travel, child) => ClipRect(
               child: CustomPaint(
                 painter: _PhysicalPadPainter(
-                  light: const Color(0xff8a79fa),
-                  tint: const Color(0xffdce1eb),
+                  light: _headerLight,
+                  tint: _headerTint,
                   lit: enabled && pressed,
                   travel: travel,
                 ),
@@ -1157,7 +1160,7 @@ class _PhysicalBankKeyState extends State<_PhysicalBankKey> {
               ),
             ),
             child: Icon(widget.icon, size: 23, color: enabled
-              ? const Color(0xff46505d) : const Color(0xffa2a8b0)),
+              ? _headerInk : _headerDisabledInk),
           ),
         ),
       ),
