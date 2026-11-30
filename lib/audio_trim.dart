@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart';
 
 class TrimRange {
@@ -36,6 +37,9 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
   bool busy = true;
   bool playing = false;
   String? error;
+  List<double> waveform = const [];
+  bool waveformLoading = true;
+  bool? dragStartHandle;
   int get minimum => total < 100 ? total : 100;
 
   @override
@@ -50,6 +54,69 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
       }
     });
     unawaited(load());
+    unawaited(loadWaveform());
+  }
+
+  Future<void> loadWaveform() async {
+    try {
+      final values = await const MethodChannel('audioxpert/soundboard_support')
+          .invokeListMethod<num>('readWaveform', {'path': widget.path})
+          .timeout(const Duration(seconds: 95));
+      if (!mounted) return;
+      setState(() => waveform = (values ?? []).map((v) => v.toDouble().clamp(0.0, 1.0).toDouble()).toList());
+    } catch (_) {
+      // Manual trim remains available when a codec cannot be analyzed.
+    } finally {
+      if (mounted) setState(() => waveformLoading = false);
+    }
+  }
+
+  void dragWaveform(double x, double width, {bool begin = false}) {
+    if (busy || playing || total <= 0 || width <= 0) return;
+    final ms = (x / width * total).round().clamp(0, total).toInt();
+    if (begin || dragStartHandle == null) {
+      dragStartHandle = (ms - start).abs() <= (ms - end).abs();
+    }
+    setState(() {
+      if (dragStartHandle == true) {
+        start = ms.clamp(0, end - minimum).toInt();
+      } else {
+        end = ms.clamp(start + minimum, total).toInt();
+      }
+    });
+  }
+
+  Widget waveformView() {
+    if (waveformLoading) return const Padding(
+      padding: EdgeInsets.symmetric(vertical: 8),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('Analyzing audio waveform…'), SizedBox(height: 8), LinearProgressIndicator(),
+      ]),
+    );
+    if (waveform.isEmpty) return const Padding(
+      padding: EdgeInsets.symmetric(vertical: 8),
+      child: Text('Waveform unavailable. Use the trim slider below.'),
+    );
+    return Padding(padding: const EdgeInsets.only(top: 8), child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start, children: [
+        LayoutBuilder(builder: (context, constraints) => GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onHorizontalDragStart: busy || playing ? null : (event) =>
+            dragWaveform(event.localPosition.dx, constraints.maxWidth, begin: true),
+          onHorizontalDragUpdate: busy || playing ? null : (event) =>
+            dragWaveform(event.localPosition.dx, constraints.maxWidth),
+          onHorizontalDragEnd: (_) => dragStartHandle = null,
+          onHorizontalDragCancel: () => dragStartHandle = null,
+          child: SizedBox(
+            width: double.infinity, height: 100,
+            child: CustomPaint(painter: _TrimWaveformPainter(
+              waveform, start / total, end / total)),
+          ),
+        )),
+        const SizedBox(height: 5),
+        const Text('Drag either purple handle to trim.', style: TextStyle(fontSize: 11)),
+      ],
+    ));
   }
 
   Future<void> load() async {
@@ -146,6 +213,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
         if (total > 0) ...[
           const SizedBox(height: 16),
           Text('Original duration: ${trimTime(total)}'),
+          waveformView(),
           RangeSlider(
             values: RangeValues(start.toDouble(), end.toDouble()),
             max: total.toDouble(),
@@ -184,4 +252,49 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
       ),
     ],
   );
+}
+
+class _TrimWaveformPainter extends CustomPainter {
+  const _TrimWaveformPainter(this.peaks, this.start, this.end);
+  final List<double> peaks;
+  final double start;
+  final double end;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (peaks.isEmpty || size.width <= 0) return;
+    final area = Offset.zero & size;
+    final background = RRect.fromRectAndRadius(area, const Radius.circular(6));
+    canvas.save();
+    canvas.clipRRect(background);
+    canvas.drawRect(area, Paint()..color = const Color(0xff282532));
+    final left = size.width * start;
+    final right = size.width * end;
+    canvas.drawRect(Rect.fromLTRB(left, 0, right, size.height),
+      Paint()..color = const Color(0xff3c3350));
+    final center = size.height / 2;
+    final barWidth = size.width / peaks.length;
+    final paint = Paint()..strokeWidth = barWidth.clamp(.5, 2.0).toDouble()
+      ..strokeCap = StrokeCap.round;
+    for (var i = 0; i < peaks.length; i++) {
+      final x = (i + .5) * barWidth;
+      final height = (peaks[i] * (center - 9)).clamp(.5, center - 9).toDouble();
+      paint.color = x >= left && x <= right
+        ? const Color(0xffc6afff) : const Color(0xff666070);
+      canvas.drawLine(Offset(x, center - height), Offset(x, center + height), paint);
+    }
+    final handle = Paint()..color = const Color(0xffe1caff)..strokeWidth = 2;
+    for (final x in [left, right]) {
+      final safeX = x.clamp(2.0, size.width > 4 ? size.width - 2 : 2.0).toDouble();
+      canvas.drawLine(Offset(safeX, 0), Offset(safeX, size.height), handle);
+      canvas.drawRRect(RRect.fromRectAndRadius(
+        Rect.fromCenter(center: Offset(safeX, center), width: 7, height: 22),
+        const Radius.circular(3)), handle);
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _TrimWaveformPainter oldDelegate) =>
+    oldDelegate.peaks != peaks || oldDelegate.start != start || oldDelegate.end != end;
 }
