@@ -18,6 +18,16 @@ if not any(e.get(attr("name")) == "android.permission.INTERNET"
     root.insert(0, ET.Element("uses-permission", {
         attr("name"): "android.permission.INTERNET"
     }))
+# Read shared audio only for the optional All Audio picker.
+for permission_name, max_sdk in [("android.permission.READ_MEDIA_AUDIO", None),
+                                 ("android.permission.READ_EXTERNAL_STORAGE", "32")]:
+    existing = next((e for e in root.findall("uses-permission")
+                     if e.get(attr("name")) == permission_name), None)
+    if existing is None:
+        existing = ET.Element("uses-permission", {attr("name"): permission_name})
+        root.insert(0, existing)
+    if max_sdk is not None:
+        existing.set(attr("maxSdkVersion"), max_sdk)
 meta = next((e for e in app.findall("meta-data")
              if e.get(attr("name")) == "com.google.android.gms.ads.APPLICATION_ID"), None)
 if meta is None:
@@ -62,6 +72,13 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     private val backup by lazy { SoundboardBackup(this) }
+    private val audioLibrary by lazy { SoundboardAudioLibrary(this) }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        if (!audioLibrary.onPermissions(requestCode, grantResults)) {
+            super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        }
+    }
 
     @Deprecated("Legacy document picker callback")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -76,6 +93,8 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "backupCreate", "backupRestore" -> backup.start(call.method, call.arguments as? Map<*, *>, result)
+                    "listAudio" -> audioLibrary.list(call.argument<Boolean>("requestPermission") == true, result)
+                    "copyLibraryAudio" -> audioLibrary.copy(call.argument<String>("uri"), call.argument<String>("destination"), result)
                     "validateAudio" -> {
                         val path = call.argument<String>("path")
                         if (path.isNullOrEmpty()) {
@@ -147,3 +166,7 @@ print("Support links and installed app version channel configured.")
 backup_source = Path("scripts/SoundboardBackup.kt").read_text(encoding="utf-8")
 backup_source = re.sub(r"(?m)^package\s+[\w.]+", "package " + package.group(1), backup_source, count=1)
 activity.with_name("SoundboardBackup.kt").write_text(backup_source, encoding="utf-8")
+
+library_source = Path("scripts/SoundboardAudioLibrary.kt").read_text(encoding="utf-8")
+library_source = re.sub(r"(?m)^package\s+[\w.]+", "package " + package.group(1), library_source, count=1)
+activity.with_name("SoundboardAudioLibrary.kt").write_text(library_source, encoding="utf-8")
