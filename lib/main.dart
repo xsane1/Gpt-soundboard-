@@ -505,8 +505,10 @@ class _BoardState extends State<Board> {
     final encoded = jsonEncode(boardSnapshot());
     final mode = mix;
     saveQueue = saveQueue.catchError((Object _) {}).then((_) async {
-      await prefs?.setString('soundpad_banks_v1', encoded);
-      await prefs?.setBool('mix', mode);
+      final saved = await prefs?.setString('soundpad_banks_v1', encoded);
+      if (saved != true) throw StateError('Unable to save board settings.');
+      // Mix is also included in the board snapshot; the old key is legacy.
+      try { await prefs?.setBool('mix', mode); } catch (_) {}
     });
     return saveQueue;
   }
@@ -680,6 +682,7 @@ class _BoardState extends State<Board> {
         }).toList(),
       });
       if (!mounted) return;
+      verifiedAudioFiles.clear();
       final saved = await prefs!.setString('soundpad_banks_v1', restored);
       if (!saved) throw StateError('Unable to save restored settings.');
       committed = true;
@@ -724,10 +727,30 @@ class _BoardState extends State<Board> {
 
   Future<void> deleteAudio(String? filename) async {
     if (filename == null) return;
+    verifiedAudioFiles.remove(filename);
     try {
       final f = File(pathFor(filename));
       if (await f.exists()) await f.delete();
     } catch (_) {}
+  }
+
+  static const supportedAudioExtensions = <String>[
+    'mp3', 'wav', 'm4a', 'aac', 'flac', 'ogg', 'opus', 'amr',
+  ];
+  final verifiedAudioFiles = <String>{};
+
+  Future<bool> validateAudioFile(String filename) async {
+    final file = File(pathFor(filename));
+    if (!await file.exists() || await file.length() == 0) return false;
+    final dot = filename.lastIndexOf('.');
+    if (dot < 0 || !supportedAudioExtensions.contains(
+        filename.substring(dot + 1).toLowerCase())) return false;
+    if (verifiedAudioFiles.contains(filename)) return true;
+    final valid = await _supportChannel.invokeMethod<bool>(
+      'validateAudio', {'path': file.path},
+    ).timeout(const Duration(seconds: 10));
+    if (valid == true) verifiedAudioFiles.add(filename);
+    return valid == true;
   }
 
   Future<void> assign(int index) async {
@@ -735,36 +758,51 @@ class _BoardState extends State<Board> {
     setState(() { editing = true; busy.add(index); });
     String? copied;
     try {
-      await playbackQueue.catchError((Object _) {});
-      if (!mounted) return;
-      final result = await FilePicker.platform.pickFiles(type: FileType.audio, allowMultiple: false);
+      final result = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: supportedAudioExtensions,
+        allowMultiple: false,
+      );
       if (result == null || result.files.single.path == null) return;
       final picked = result.files.single;
-      final ext = (picked.extension ?? 'audio').replaceAll(RegExp(r'[^a-zA-Z0-9]'), '');
+      final ext = (picked.extension ?? '').toLowerCase();
+      if (!supportedAudioExtensions.contains(ext)) {
+        message('Select an audio file, not an image or video.');
+        return;
+      }
       copied = 'pad_${index}_${DateTime.now().microsecondsSinceEpoch}.$ext';
       await File(picked.path!).copy(pathFor(copied));
-      await halt(index);
-      final old = pads[index]!.file;
-      loaded[index] = null;
-      await playerFor(index).setFilePath(pathFor(copied));
-      loaded[index] = copied;
-      await playerFor(index).setLoopMode(pads[index]!.loop ? LoopMode.one : LoopMode.off);
-      await playerFor(index).setVolume(pads[index]!.volume);
-      await halt(index);
-      final name = picked.name.replaceFirst(RegExp(r'\.[^.]+$'), '');
+      if (!await validateAudioFile(copied)) {
+        message('Invalid or unsupported audio file. Your existing sound has not changed.');
+        return;
+      }
       if (!mounted) return;
+      // Only a verified audio file can replace the previous assignment.
+      // Import does not load or play a source in just_audio.
+      await playbackQueue.catchError((Object _) {});
+      if (!mounted) return;
+      await enqueuePlayback(() => halt(index));
+      if (!mounted) return;
+      final pad = pads[index]!;
+      final oldFile = pad.file;
+      final oldName = pad.name;
+      final name = picked.name.replaceFirst(RegExp(r'\.[^.]+$'), '');
       setState(() {
-        pads[index]!.file = copied;
-        pads[index]!.name = name;
+        pad.file = copied;
+        pad.name = name;
       });
+      try {
+        await save();
+      } catch (_) {
+        if (mounted) setState(() { pad.file = oldFile; pad.name = oldName; });
+        rethrow;
+      }
       copied = null;
-      await save();
-      await deleteAudio(old);
-    } catch (e) {
-      loaded[index] = null;
-      await deleteAudio(copied);
-      message('Unable to import this audio file.');
+      await deleteAudio(oldFile);
+    } catch (_) {
+      message('Unable to import this audio file. Select a supported audio format.');
     } finally {
+      await deleteAudio(copied);
       if (mounted) setState(() { editing = false; busy.remove(index); });
     }
   }
@@ -779,12 +817,24 @@ class _BoardState extends State<Board> {
     if (player == null) return;
     if (!player.playing && player.processingState == ProcessingState.idle) return;
     try {
-      await player.stop();
+      await player.stop().timeout(const Duration(seconds: 4));
     } catch (_) {
-      await playerSubscriptions.remove(index)?.cancel();
-      players.remove(index);
-      await player.dispose();
+      await discardPlayer(index, player);
     }
+  }
+
+  Future<void> discardPlayer(int index, AudioPlayer player) async {
+    if (!identical(players[index], player)) return;
+    players.remove(index);
+    loaded.remove(index);
+    playTickets.remove(index);
+    if (mounted && active.contains(index)) setState(() => active.remove(index));
+    try {
+      await playerSubscriptions.remove(index)?.cancel().timeout(const Duration(seconds: 2));
+    } catch (_) {}
+    try {
+      await player.dispose().timeout(const Duration(seconds: 3));
+    } catch (_) {}
   }
 
   Future<void> enqueuePlayback(Future<void> Function() command) {
@@ -850,6 +900,15 @@ class _BoardState extends State<Board> {
         final pad = pads[index]!;
         final file = pad.file;
         if (file == null) return;
+        if (!await validateAudioFile(file)) {
+          if (isCurrent()) message('Invalid audio on this pad. Hold the pad to replace or remove it.');
+          // Existing bad files cannot be sent to the decoder.
+          if (isCurrent() && !mix) {
+            for (final other in players.keys.toList()) { await halt(other); }
+          }
+          return;
+        }
+        if (!isCurrent()) return;
 
         if (!mix) {
           for (final other in players.keys.toList()) {
@@ -861,22 +920,23 @@ class _BoardState extends State<Board> {
         // Pause before seeking; explicitly start again even when the same
         // pad is tapped repeatedly or its last playback has completed.
         var player = playerFor(index);
+        try {
         playTickets.remove(index);
         if (player.processingState == ProcessingState.completed) {
           await halt(index);
           player = playerFor(index);
         } else if (player.playing) {
-          await player.pause();
+          await player.pause().timeout(const Duration(seconds: 4));
         }
         if (!isCurrent()) return;
         if (loaded[index] != file || player.processingState == ProcessingState.idle) {
-          await player.setFilePath(pathFor(file));
+          await player.setFilePath(pathFor(file)).timeout(const Duration(seconds: 12));
           loaded[index] = file;
         }
         if (!isCurrent()) return;
-        await player.setLoopMode(pad.loop ? LoopMode.one : LoopMode.off);
-        await player.setVolume(pad.volume);
-        await player.seek(Duration.zero);
+        await player.setLoopMode(pad.loop ? LoopMode.one : LoopMode.off).timeout(const Duration(seconds: 4));
+        await player.setVolume(pad.volume).timeout(const Duration(seconds: 4));
+        await player.seek(Duration.zero).timeout(const Duration(seconds: 4));
         if (!isCurrent()) return;
 
         playTickets[index] = ticket;
@@ -897,6 +957,10 @@ class _BoardState extends State<Board> {
           }).catchError((Object _) {}));
           message('Unable to play sound.');
         }));
+        } catch (_) {
+          await discardPlayer(index, player);
+          rethrow;
+        }
       });
     } catch (_) {
       if (isCurrent()) {
