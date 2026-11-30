@@ -261,6 +261,7 @@ class _BoardState extends State<Board> {
     try {
       final action = await showModalBottomSheet<String>(
         context: context,
+        useSafeArea: true,
         showDragHandle: true,
         isScrollControlled: true,
         backgroundColor: const Color(0xffeef0f5),
@@ -1313,6 +1314,7 @@ class _BoardState extends State<Board> {
     var openingTrim = false;
     final action = await showModalBottomSheet<String>(
       context: context,
+      useSafeArea: true,
       isScrollControlled: true,
       showDragHandle: true,
       builder: (context) => StatefulBuilder(builder: (context, update) {
@@ -1432,9 +1434,8 @@ class _BoardState extends State<Board> {
       finally { if (mounted) setState(() => editing = false); }
     } else if (action == 'remove') {
       try {
-        await halt(index);
-        await playerFor(index).stop();
-        loaded[index] = null;
+        await enqueuePlayback(() => halt(index));
+        loaded.remove(index);
         final old = pad.file;
         if (!mounted) return;
         setState(() { pad.file = null; pad.name = ''; pad.loop = false; pad.volume = 1.0; pad.trimStartMs = 0; pad.trimEndMs = null; });
@@ -1487,7 +1488,8 @@ class _BoardState extends State<Board> {
     setState(() => editing = true);
     try {
       final action = await showModalBottomSheet<String>(
-        context: context, showDragHandle: true, isScrollControlled: true,
+        context: context,
+        useSafeArea: true, showDragHandle: true, isScrollControlled: true,
         builder: (sheetContext) => SafeArea(child: SizedBox(
           height: MediaQuery.sizeOf(sheetContext).height * .64,
           child: Column(children: [
@@ -1610,11 +1612,11 @@ class _BoardState extends State<Board> {
           wide: true,
           content: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
             Text('BANK ${(bankIndex + 1).toString().padLeft(2, '0')} / ${banks.length.toString().padLeft(2, '0')}  ·  50 PADS',
-              maxLines: 1, overflow: TextOverflow.ellipsis,
+              maxLines: 1, overflow: TextOverflow.ellipsis, textScaler: TextScaler.noScaling,
               style: const TextStyle(fontSize: 9, height: 1.1,
                 fontWeight: FontWeight.w600, letterSpacing: .7)),
             const SizedBox(height: 2),
-            Text(currentBank.name.toUpperCase(), maxLines: 1, overflow: TextOverflow.ellipsis,
+            Text(currentBank.name.toUpperCase(), maxLines: 1, overflow: TextOverflow.ellipsis, textScaler: TextScaler.noScaling,
               style: const TextStyle(fontFamily: 'monospace', fontSize: 13, height: 1.1,
                 fontWeight: FontWeight.w700)),
           ]),
@@ -1641,7 +1643,15 @@ class _BoardState extends State<Board> {
         bottom: true,
         maintainBottomViewPadding: true,
         minimum: const EdgeInsets.all(6),
-        child: Padding(
+        child: LayoutBuilder(builder: (context, viewport) {
+          // Keep the existing board proportions on normal phones. In very
+          // short split-screen windows allow vertical scrolling of the frame.
+          final shortWindow = viewport.maxHeight < 300;
+          final boardHeight = shortWindow ? 300.0 : viewport.maxHeight;
+          final board = SizedBox(
+            height: boardHeight,
+            width: viewport.maxWidth.clamp(0.0, 620.0).toDouble(),
+            child: Padding(
           padding: const EdgeInsets.only(bottom: 4),
           child: Container(
           padding: const EdgeInsets.fromLTRB(7, 4, 7, 8),
@@ -1701,12 +1711,18 @@ class _BoardState extends State<Board> {
               const inset = 5.0;
               const border = 1.4;
               const frameSpace = 2 * (inset + border);
-              final widthSide = (size.maxWidth - frameSpace - 3 * gap) / 4;
+              final columns = size.maxWidth >= 224 ? 4 :
+                  (size.maxWidth >= 168 ? 3 : 2);
+              final widthSide = (size.maxWidth - frameSpace - (columns - 1) * gap) / columns;
               final heightSide = (size.maxHeight - frameSpace - 5 * gap) / 6;
-              final side = (widthSide < heightSide ? widthSide : heightSide)
+              // Short displays show fewer rows, instead of shrinking buttons
+              // until their labels or touch targets no longer fit.
+              final usableHeightSide = heightSide.clamp(48.0, double.infinity).toDouble();
+              final side = (widthSide < usableHeightSide ? widthSide : usableHeightSide)
                   .clamp(1.0, double.infinity).toDouble();
-              final gridWidth = 4 * side + 3 * gap;
-              final gridHeight = 6 * side + 5 * gap;
+              final gridWidth = columns * side + (columns - 1) * gap;
+              final gridHeight = (6 * side + 5 * gap)
+                  .clamp(0.0, (size.maxHeight - frameSpace).clamp(0.0, double.infinity)).toDouble();
               // Keep every inter-pad gap identical, regardless of screen ratio.
               return Align(
                 alignment: Alignment.topCenter,
@@ -1732,8 +1748,8 @@ class _BoardState extends State<Board> {
                       padding: EdgeInsets.zero,
                       physics: const ClampingScrollPhysics(),
                       itemCount: padsPerBank,
-                      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                        crossAxisCount: 4, crossAxisSpacing: gap,
+                      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: columns, crossAxisSpacing: gap,
                         mainAxisSpacing: gap, childAspectRatio: 1,
                       ),
                       itemBuilder: (context, i) {
@@ -1754,10 +1770,16 @@ class _BoardState extends State<Board> {
                 ),
               );
             })),
-            if (adsAllowed) const _BankBannerPlacement(),
+            // Keep ads out of cramped windows so pads and STOP stay usable.
+            if (adsAllowed && viewport.maxHeight >= 320) const _BankBannerPlacement(),
           ]),
         ),
         ),
+          );
+          return shortWindow
+              ? SingleChildScrollView(child: Center(child: board))
+              : Center(child: board);
+        }),
       ),
     );
   }
@@ -1790,7 +1812,8 @@ class _TestBankBanner extends StatefulWidget {
 }
 
 class _TestBankBannerState extends State<_TestBankBanner> with WidgetsBindingObserver {
-  // Google sample IDs: these request test creatives, never production ads.
+  // Production IDs are supplied only by the signed Play build workflow.
+  static const _productionBannerId = String.fromEnvironment('ADMOB_BANNER_ID');
   static const _fixedTestId = 'ca-app-pub-3940256099942544/6300978111';
   static const _adaptiveTestId = 'ca-app-pub-3940256099942544/9214589741';
   BannerAd? _banner;
@@ -1865,7 +1888,8 @@ class _TestBankBannerState extends State<_TestBankBanner> with WidgetsBindingObs
       if (size == null) { _failed(null); return; }
       setState(() => _size = size);
       final banner = BannerAd(
-        adUnitId: fixed ? _fixedTestId : _adaptiveTestId,
+        adUnitId: _productionBannerId.isNotEmpty ? _productionBannerId :
+            (fixed ? _fixedTestId : _adaptiveTestId),
         size: size,
         request: const AdRequest(),
         listener: BannerAdListener(
@@ -2012,6 +2036,7 @@ class _FrostPadState extends State<FrostPad> with SingleTickerProviderStateMixin
                   ),
                   child: Padding(
                     padding: EdgeInsets.fromLTRB(7, 6 + 3 * travel, 7, 6),
+                    child: MediaQuery.withNoTextScaling(
                     child: Stack(
                       fit: StackFit.expand,
                       children: [
@@ -2019,7 +2044,7 @@ class _FrostPadState extends State<FrostPad> with SingleTickerProviderStateMixin
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text('P${widget.number.toString().padLeft(2, '0')}',
-                              maxLines: 1,
+                              maxLines: 1, textScaler: TextScaler.noScaling,
                               style: const TextStyle(fontFamily: 'Roboto', fontSize: 9,
                                 height: 1.1, letterSpacing: .45,
                                 fontWeight: FontWeight.w600, color: labelColor)),
@@ -2038,6 +2063,7 @@ class _FrostPadState extends State<FrostPad> with SingleTickerProviderStateMixin
                           const Align(alignment: Alignment.bottomRight,
                             child: Icon(Icons.repeat, size: 10, color: labelColor)),
                       ],
+                    ),
                     ),
                   ),
                 ),
