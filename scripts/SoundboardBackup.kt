@@ -21,7 +21,7 @@ class SoundboardBackup(private val activity: Activity) {
     private val maxTotal = 2L * 1024 * 1024 * 1024
     private val maxAudio = 512L * 1024 * 1024
     private val maxManifest = 4L * 1024 * 1024
-    private val maxEntries = 256 * 24 + 1
+    private val maxEntries = 256 * 50 + 1
     private val safeName = Regex("[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}")
 
     fun start(method: String, arguments: Map<*, *>?, result: MethodChannel.Result) {
