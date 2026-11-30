@@ -15,10 +15,16 @@ Future<void> main() async {
 }
 
 const colors = <Color>[
-  Color(0xffee91e5), Color(0xffb7a2ff), Color(0xff8dbbff),
-  Color(0xff8de5ec), Color(0xff78e7bd), Color(0xffbce992),
-  Color(0xffffdc85), Color(0xffffa6a1),
+  Color(0xffff55d8), Color(0xff9775ff), Color(0xff328aff),
+  Color(0xff34d8ee), Color(0xff24e1a9), Color(0xffa7e96c),
+  Color(0xffffcf66), Color(0xffff8296),
 ];
+const idleColors = <Color>[
+  Color(0xfff2b6e8), Color(0xffd7c8f5), Color(0xffb5d2f6),
+  Color(0xffb7e7ee), Color(0xffb1e9d7), Color(0xffd9ecc1),
+  Color(0xfff2dfba), Color(0xfff4c8d5),
+];
+const padPalette = [0,1,2,3,4,2,1,0,6,4,0,1,3,1,6,4,2,0,0,1,4,3,2,6];
 
 class SoundPadApp extends StatelessWidget {
   const SoundPadApp({super.key});
@@ -28,8 +34,9 @@ class SoundPadApp extends StatelessWidget {
     title: 'SoundPad',
     theme: ThemeData(
       useMaterial3: true,
+      fontFamily: 'sans-serif',
       colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff8794b1)),
-      scaffoldBackgroundColor: const Color(0xffeef0f3),
+      scaffoldBackgroundColor: const Color(0xffe2e6ef),
     ),
     home: const Board(),
   );
@@ -59,8 +66,11 @@ class Board extends StatefulWidget {
 }
 
 class _BoardState extends State<Board> {
-  final pads = List.generate(16, (i) => Pad((i ~/ 4 * 2 + i % 4) % colors.length));
-  final players = List.generate(16, (_) => AudioPlayer());
+  final pads = List.generate(24, (i) => Pad(padPalette[i]));
+  final players = List.generate(24, (_) => AudioPlayer());
+  final loaded = List<String?>.filled(24, null);
+  final pending = <int, int>{};
+  Future<void> playbackQueue = Future<void>.value();
   final subscriptions = <StreamSubscription<PlayerState>>[];
   final busy = <int>{};
   final active = <int>{};
@@ -70,7 +80,6 @@ class _BoardState extends State<Board> {
   bool editing = false;
   bool stopping = false;
   bool mix = false;
-  int generation = 0;
   int stopEpoch = 0;
   Future<void> saveQueue = Future<void>.value();
 
@@ -149,11 +158,12 @@ class _BoardState extends State<Board> {
       final ext = (picked.extension ?? 'audio').replaceAll(RegExp(r'[^a-zA-Z0-9]'), '');
       copied = 'pad_${index}_${DateTime.now().microsecondsSinceEpoch}.$ext';
       await File(picked.path!).copy(pathFor(copied));
-      await players[index].stop();
+      await players[index].pause();
       final old = pads[index].file;
-      // Check decoding before replacing the previous assignment.
+      loaded[index] = null;
       await players[index].setFilePath(pathFor(copied));
-      await players[index].stop();
+      loaded[index] = copied;
+      await players[index].setLoopMode(pads[index].loop ? LoopMode.one : LoopMode.off);
       final name = picked.name.replaceFirst(RegExp(r'\.[^.]+$'), '');
       if (!mounted) return;
       setState(() {
@@ -164,6 +174,7 @@ class _BoardState extends State<Board> {
       await save();
       await deleteAudio(old);
     } catch (e) {
+      loaded[index] = null;
       await deleteAudio(copied);
       message('Unable to import this audio file.');
     } finally {
@@ -171,18 +182,27 @@ class _BoardState extends State<Board> {
     }
   }
 
+  // Keep loaded audio sources ready. Repeated taps only seek to zero.
   Future<void> halt(int index) async {
-    await players[index].stop();
+    if (players[index].playing) await players[index].pause();
     if (mounted) setState(() => active.remove(index));
+  }
+
+  Future<void> enqueuePlayback(Future<void> Function() command) {
+    playbackQueue = playbackQueue.catchError((Object _) {}).then((_) async {
+      if (mounted) await command();
+    });
+    return playbackQueue;
   }
 
   Future<void> stopAll() async {
     if (stopping) return;
-    generation++;
     stopEpoch++;
     setState(() { stopping = true; active.clear(); });
     try {
-      await Future.wait(List.generate(players.length, halt));
+      await enqueuePlayback(() async {
+        await Future.wait(List.generate(players.length, halt));
+      });
     } catch (_) {
       message('Could not stop one of the sounds.');
     } finally {
@@ -191,50 +211,60 @@ class _BoardState extends State<Board> {
   }
 
   Future<void> trigger(int index) async {
-    if (!ready || stopping || editing || busy.contains(index)) return;
+    if (!ready || stopping || editing) return;
     if (pads[index].file == null) {
       await assign(index);
       return;
     }
-    HapticFeedback.selectionClick();
-    if (active.contains(index) || (players[index].playing &&
-        players[index].processingState != ProcessingState.completed)) {
-      try { await halt(index); } catch (_) { message('Unable to stop sound.'); }
-      return;
-    }
-    if (!mix && busy.isNotEmpty) return;
-    final ticket = ++generation;
     final epoch = stopEpoch;
-    setState(() { busy.add(index); active.add(index); });
+    setState(() => pending[index] = (pending[index] ?? 0) + 1);
     try {
-      if (!mix) {
-        await Future.wait(List.generate(players.length, (i) async {
-          if (i != index) await halt(i);
-        }));
-      }
-      final player = players[index];
-      await player.setFilePath(pathFor(pads[index].file!));
-      await player.setLoopMode(pads[index].loop ? LoopMode.one : LoopMode.off);
-      await player.seek(Duration.zero);
-      if (stopping || epoch != stopEpoch || (!mix && ticket != generation) || !mounted) return;
-      unawaited(player.play().catchError((Object e) {
-        if (mounted) {
-          setState(() => active.remove(index));
-          message('Unable to play sound.');
+      await enqueuePlayback(() async {
+        if (epoch != stopEpoch || stopping) return;
+        final pad = pads[index];
+        final file = pad.file;
+        if (file == null) return;
+        final player = players[index];
+        if (!mix) {
+          for (final other in active.toList()) {
+            if (other != index) await halt(other);
+          }
         }
-      }));
+        if (loaded[index] != file) {
+          await player.setFilePath(pathFor(file));
+          loaded[index] = file;
+          await player.setLoopMode(pad.loop ? LoopMode.one : LoopMode.off);
+        }
+        if (epoch != stopEpoch || stopping || !mounted) return;
+        await player.seek(Duration.zero);
+        if (epoch != stopEpoch || stopping || !mounted) return;
+        if (!player.playing) {
+          unawaited(player.play().catchError((Object e) {
+            if (mounted) {
+              setState(() => active.remove(index));
+              message('Unable to play sound.');
+            }
+          }));
+        }
+        if (mounted) setState(() => active.add(index));
+      });
     } catch (_) {
+      loaded[index] = null;
       message('Unable to play sound. Try replacing the file.');
     } finally {
       if (mounted) setState(() {
-        busy.remove(index);
-        if (!players[index].playing) active.remove(index);
+        final count = (pending[index] ?? 1) - 1;
+        if (count <= 0) {
+          pending.remove(index);
+        } else {
+          pending[index] = count;
+        }
       });
     }
   }
 
   Future<void> edit(int index) async {
-    if (!ready || editing || stopping || busy.contains(index)) return;
+    if (!ready || editing || stopping || busy.contains(index) || pending.containsKey(index)) return;
     final pad = pads[index];
     final controller = TextEditingController(text: pad.name);
     var selected = pad.colorIndex;
@@ -296,6 +326,8 @@ class _BoardState extends State<Board> {
       await save();
     } else if (action == 'remove') {
       await halt(index);
+      await players[index].stop();
+      loaded[index] = null;
       final old = pad.file;
       setState(() { pad.file = null; pad.name = ''; pad.loop = false; });
       await save();
@@ -312,73 +344,98 @@ class _BoardState extends State<Board> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(body: SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(8, 12, 8, 12),
-            child: Row(children: [
-              const Expanded(child: Text('SOUND PAD', style: TextStyle(
-                color: Color(0xff454952), fontWeight: FontWeight.w800, fontSize: 21, letterSpacing: 2.4))),
-              TextButton(
-                onPressed: !ready || stopping ? null : () async {
-                  await stopAll();
-                  if (!mounted) return;
-                  setState(() => mix = !mix);
-                  await save();
-                },
-                child: Text(mix ? 'MIX ON' : 'MIX OFF', style: const TextStyle(fontSize: 11, letterSpacing: .5)),
-              ),
-              const SizedBox(width: 4),
-              IconButton.filledTonal(
-                tooltip: 'Stop all',
-                onPressed: ready ? stopAll : null,
-                icon: const Icon(Icons.stop_rounded),
-              ),
-            ]),
+    return Scaffold(
+      body: SafeArea(
+        minimum: const EdgeInsets.all(6),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(7, 4, 7, 8),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(24),
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft, end: Alignment.bottomRight,
+              colors: [Color(0xfff7f8fc), Color(0xffdce1ec), Color(0xfff0f2f8)]),
+            border: Border.all(color: Colors.white, width: 1.8),
+            boxShadow: const [
+              BoxShadow(color: Color(0xffaeb7c9), offset: Offset(0, 4), blurRadius: 12),
+              BoxShadow(color: Colors.white, offset: Offset(0, -2), blurRadius: 5),
+            ],
           ),
-          Expanded(child: Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(22),
-              gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
-                colors: [Color(0xffffffff), Color(0xffe6e8ed), Color(0xfff4f5f7)]),
-              border: Border.all(color: Colors.white, width: 1.5),
-              boxShadow: const [
-                BoxShadow(color: Color(0xffc0c5ce), offset: Offset(0, 6), blurRadius: 18),
-                BoxShadow(color: Colors.white, offset: Offset(0, -3), blurRadius: 8),
-              ],
+          child: Column(children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(9, 7, 5, 9),
+              child: Row(children: [
+                Expanded(child: Text('SOUND PAD',
+                  maxLines: 1, overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: Color(0xff363e50),
+                    fontSize: 19, fontWeight: FontWeight.w800,
+                    fontStyle: FontStyle.italic, letterSpacing: 2))),
+                const Text('MIX', style: TextStyle(fontSize: 11,
+                  fontWeight: FontWeight.w700, color: Color(0xff4a5368))),
+                SizedBox(width: 48, height: 38,
+                  child: FittedBox(fit: BoxFit.contain, child: Switch(
+                    value: mix,
+                    onChanged: !ready || stopping || editing ? null : (value) async {
+                      await stopAll();
+                      if (!mounted) return;
+                      setState(() => mix = value);
+                      await save();
+                    },
+                    activeThumbColor: Colors.white,
+                    activeTrackColor: const Color(0xff7776f6),
+                  ))),
+                const SizedBox(width: 9),
+                Semantics(button: true, label: 'Stop all sounds',
+                  child: GestureDetector(
+                    onTap: ready ? stopAll : null,
+                    child: Container(width: 38, height: 38,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(11),
+                        gradient: const LinearGradient(
+                          begin: Alignment.topLeft, end: Alignment.bottomRight,
+                          colors: [Color(0xffffffff), Color(0xffdce0f0)]),
+                        border: Border.all(color: Colors.white, width: 1.5),
+                        boxShadow: const [BoxShadow(color: Color(0xffa9afc4),
+                          offset: Offset(0,3), blurRadius: 5)],
+                      ),
+                      child: const Icon(Icons.stop_rounded, color: Color(0xff3d4659), size: 25),
+                    ),
+                  )),
+              ]),
             ),
-            child: !ready ? const Center(child: CircularProgressIndicator()) :
-              LayoutBuilder(builder: (context, size) {
-                final side = ((size.maxWidth - 27) / 4).clamp(1.0, (size.maxHeight - 40) / 4).toDouble();
-                return Center(child: SizedBox(
-                  width: side * 4 + 27,
-                  height: side * 4 + 40,
-                  child: GridView.builder(
-                  padding: const EdgeInsets.symmetric(vertical: 2),
-                  physics: const NeverScrollableScrollPhysics(),
-                  itemCount: pads.length,
-                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: 4, crossAxisSpacing: 9, mainAxisSpacing: 12,
-                    mainAxisExtent: side,
-                  ),
-                  itemBuilder: (context, i) => FrostPad(
-                    number: i + 1, pad: pads[i],
-                    lit: active.contains(i) || busy.contains(i) && pads[i].file != null,
-                    onTap: () => trigger(i), onHold: () => edit(i),
-                  ),
-                )));
-              }),
-          )),
-          const Padding(padding: EdgeInsets.only(top: 16, bottom: 5),
-            child: Text('TAP TO PLAY  ·  HOLD TO EDIT', style: TextStyle(
-              fontSize: 10, letterSpacing: 1.5, color: Color(0xff777e89), fontWeight: FontWeight.w600))),
-        ]),
+            Expanded(child: Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(19),
+                gradient: const LinearGradient(
+                  begin: Alignment.topLeft, end: Alignment.bottomRight,
+                  colors: [Color(0xffd1d7e4), Color(0xffe9edf5), Color(0xffcdd4e2)]),
+                border: Border.all(color: Colors.white.withValues(alpha: .92), width: 1.4),
+              ),
+              child: !ready ? const Center(child: CircularProgressIndicator()) :
+                LayoutBuilder(builder: (context, size) {
+                  const gap = 7.0;
+                  final height = ((size.maxHeight - 5 * gap - 4) / 6).clamp(1.0, double.infinity).toDouble();
+                  return GridView.builder(
+                    padding: const EdgeInsets.symmetric(vertical: 2),
+                    physics: const NeverScrollableScrollPhysics(),
+                    itemCount: pads.length,
+                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: 4, crossAxisSpacing: gap,
+                      mainAxisSpacing: gap, mainAxisExtent: height,
+                    ),
+                    itemBuilder: (context, i) => FrostPad(
+                      number: i + 1, pad: pads[i],
+                      lit: !stopping && (active.contains(i) || pending.containsKey(i)),
+                      onTap: () => trigger(i), onHold: () => edit(i),
+                    ),
+                  );
+                }),
+            )),
+          ]),
+        ),
       ),
-    ));
+    );
   }
 }
 
@@ -400,9 +457,11 @@ class _FrostPadState extends State<FrostPad> {
   Widget build(BuildContext context) {
     final pad = widget.pad;
     final led = colors[pad.colorIndex];
+    final tint = idleColors[pad.colorIndex];
     final on = widget.lit || pressed;
     return Semantics(
-      button: true, label: 'Pad ${widget.number}, ${pad.file == null ? 'add audio' : pad.name}',
+      button: true,
+      label: 'Pad ${widget.number}, ${pad.file == null ? 'add audio' : pad.name}',
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTapDown: (_) => setState(() => pressed = true),
@@ -411,54 +470,74 @@ class _FrostPadState extends State<FrostPad> {
         onLongPress: () { setState(() => pressed = false); widget.onHold(); },
         onTap: widget.onTap,
         child: AnimatedScale(
-          scale: pressed ? .96 : 1,
-          duration: const Duration(milliseconds: 100),
+          scale: pressed ? .965 : 1,
+          duration: const Duration(milliseconds: 45),
           child: AnimatedContainer(
-            duration: const Duration(milliseconds: 160),
-            curve: Curves.easeOut,
+            duration: Duration(milliseconds: on ? 35 : 110),
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(9),
-              gradient: LinearGradient(
-                begin: Alignment.topLeft, end: Alignment.bottomRight,
-                colors: [Colors.white, on ? Color.lerp(Colors.white, led, .28)! : const Color(0xfff1f2f5),
-                  on ? Color.lerp(const Color(0xffdfe3eb), led, .45)! : const Color(0xffd7dbe3)],
-              ),
-              border: Border.all(color: Colors.white.withValues(alpha: .88), width: 1.2),
+              borderRadius: BorderRadius.circular(10),
+              color: on ? led : tint,
+              border: Border.all(color: on ? Color.lerp(led, Colors.white, .70)! : const Color(0xfff8faff), width: 1.3),
               boxShadow: [
-                BoxShadow(color: on ? led.withValues(alpha: .45) : const Color(0xffb7bdc9),
-                  blurRadius: on ? 13 : 5, offset: Offset(0, pressed ? 1 : 4)),
-                const BoxShadow(color: Colors.white, blurRadius: 4, offset: Offset(-1, -2)),
+                BoxShadow(color: on ? led.withValues(alpha: .68) : const Color(0xff9da8be),
+                  blurRadius: on ? 11 : 5, offset: Offset(0, pressed ? 1 : 3)),
+                BoxShadow(color: Colors.white.withValues(alpha: .9),
+                  blurRadius: 3, offset: const Offset(-1,-2)),
               ],
             ),
             child: ClipRRect(
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: BorderRadius.circular(9),
               child: Stack(fit: StackFit.expand, children: [
-                AnimatedOpacity(
-                  duration: const Duration(milliseconds: 150),
-                  opacity: on ? 1 : .22,
-                  child: DecoratedBox(decoration: BoxDecoration(
-                    gradient: RadialGradient(
-                      center: const Alignment(0, .12), radius: .76,
-                      colors: [led, led.withValues(alpha: .70), led.withValues(alpha: .16), Colors.transparent],
-                      stops: const [0, .34, .72, 1],
+                AnimatedContainer(
+                  duration: Duration(milliseconds: on ? 35 : 110),
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft, end: Alignment.bottomRight,
+                      colors: on
+                        ? [Color.lerp(led, Colors.white, .46)!, led, Color.lerp(led, const Color(0xff3545a8), .16)!]
+                        : [Color.lerp(tint, Colors.white, .58)!, tint, Color.lerp(tint, const Color(0xffb9c4d8), .25)!],
+                      stops: const [0, .47, 1],
                     ),
-                  )),
+                  ),
                 ),
+                DecoratedBox(decoration: BoxDecoration(
+                  gradient: RadialGradient(
+                    center: const Alignment(.12, .96), radius: .78,
+                    colors: [Colors.white.withValues(alpha: on ? .83 : .58),
+                      Colors.white.withValues(alpha: on ? .20 : .17), Colors.transparent],
+                    stops: const [0, .38, 1],
+                  ),
+                )),
                 const DecoratedBox(decoration: BoxDecoration(
                   gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
-                    colors: [Color(0x99ffffff), Color(0x05ffffff), Color(0x26ffffff)],
-                    stops: [0, .28, 1]),
+                    colors: [Color(0x88ffffff), Color(0x05ffffff), Color(0x12ffffff)],
+                    stops: [0, .23, 1]),
                 )),
+                Positioned.fill(child: IgnorePointer(child: Padding(
+                  padding: const EdgeInsets.all(2),
+                  child: DecoratedBox(decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(7),
+                    border: Border.all(color: Colors.white.withValues(alpha: on ? .72 : .48), width: .8),
+                  )),
+                ))),
                 Padding(
-                  padding: const EdgeInsets.all(6),
+                  padding: const EdgeInsets.fromLTRB(7, 6, 7, 5),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text('PAD ${widget.number.toString().padLeft(2, '0')}',
-                      style: const TextStyle(fontSize: 9, letterSpacing: .5, color: Color(0xff555c67), fontWeight: FontWeight.w600)),
-                    Expanded(child: Center(child: pad.file == null
-                      ? const Icon(Icons.add_rounded, size: 25, color: Color(0xff9097a4))
-                      : Text(pad.name.isEmpty ? 'Audio' : pad.name, maxLines: 3, overflow: TextOverflow.ellipsis,
-                        textAlign: TextAlign.center, style: const TextStyle(fontSize: 12, color: Color(0xff353b45), fontWeight: FontWeight.w600)))),
-                    if (pad.loop) const Align(alignment: Alignment.bottomRight, child: Icon(Icons.repeat, size: 13, color: Color(0xff59616e))),
+                    Text('P${widget.number.toString().padLeft(2, '0')}',
+                      maxLines: 1,
+                      style: TextStyle(fontSize: 10, letterSpacing: .4,
+                        color: on ? const Color(0xff303a59) : const Color(0xff566178),
+                        fontWeight: FontWeight.w600, fontStyle: FontStyle.italic)),
+                    Expanded(child: Center(
+                      child: pad.file == null ? const SizedBox.shrink() :
+                        Text(pad.name.isEmpty ? 'Audio' : pad.name,
+                          maxLines: 2, overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(fontSize: 12, height: 1.13,
+                            color: Color(0xff30394c), fontWeight: FontWeight.w800)),
+                    )),
+                    if (pad.loop) const Align(alignment: Alignment.bottomRight,
+                      child: Icon(Icons.repeat, size: 11, color: Color(0xff46546b))),
                   ]),
                 ),
               ]),
