@@ -11,8 +11,21 @@ import 'package:shared_preferences/shared_preferences.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+  await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  SystemChrome.setSystemUIOverlayStyle(_systemBars);
   runApp(const SoundPadApp());
 }
+
+// Keep the Android system bars separate from the playable surface.
+const _systemBars = SystemUiOverlayStyle(
+  statusBarColor: Colors.transparent,
+  statusBarIconBrightness: Brightness.dark,
+  statusBarBrightness: Brightness.light,
+  systemNavigationBarColor: Colors.transparent,
+  systemNavigationBarDividerColor: Colors.transparent,
+  systemNavigationBarIconBrightness: Brightness.dark,
+  systemNavigationBarContrastEnforced: false,
+);
 
 const colors = <Color>[
   Color(0xffff55d8), Color(0xff9775ff), Color(0xff328aff),
@@ -37,6 +50,10 @@ class SoundPadApp extends StatelessWidget {
       fontFamily: 'Roboto',
       colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff8794b1)),
       scaffoldBackgroundColor: const Color(0xffe2e6ef),
+    ),
+    builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
+      value: _systemBars,
+      child: child ?? const SizedBox.shrink(),
     ),
     home: const Board(),
   );
@@ -369,8 +386,13 @@ class _BoardState extends State<Board> {
   Widget build(BuildContext context) {
     return Scaffold(
       body: SafeArea(
+        top: true,
+        bottom: true,
+        maintainBottomViewPadding: true,
         minimum: const EdgeInsets.all(6),
-        child: Container(
+        child: Padding(
+          padding: const EdgeInsets.only(bottom: 4),
+          child: Container(
           padding: const EdgeInsets.fromLTRB(7, 4, 7, 8),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(24),
@@ -474,6 +496,7 @@ class _BoardState extends State<Board> {
                 }),
             )),
           ]),
+        ),
         ),
       ),
     );
