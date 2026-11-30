@@ -40,3 +40,62 @@ else:
                     r"\g<1>Math.max(flutter.minSdkVersion, 23)", source)
 gradle.write_text(source)
 print("AdMob sample app ID and internet permission configured.")
+
+# Keep external support links and installed version available without adding
+# another Flutter plugin or changing the Android package ID.
+activities = list(Path("android/app/src/main/kotlin").rglob("MainActivity.kt"))
+if len(activities) != 1:
+    raise RuntimeError("Expected one generated Kotlin MainActivity")
+activity = activities[0]
+package = re.search(r"(?m)^package\s+([\w.]+)", activity.read_text())
+if package is None:
+    raise RuntimeError("Cannot determine MainActivity package")
+activity.write_text("package " + package.group(1) + "\n" + r"""
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
+import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+
+class MainActivity : FlutterActivity() {
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "audioxpert/soundboard_support")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "version" -> {
+                        @Suppress("DEPRECATION")
+                        val info = packageManager.getPackageInfo(packageName, 0)
+                        result.success(info.versionName)
+                    }
+                    "open" -> {
+                        val uri = when (call.argument<String>("target")) {
+                            "instagram" -> "https://www.instagram.com/audio_xpert/"
+                            "youtube" -> "https://www.youtube.com/@audioxpertt"
+                            "email" -> "mailto:audioxpert123@gmail.com"
+                            "google-privacy" -> "https://policies.google.com/privacy"
+                            "google-partners" -> "https://policies.google.com/technologies/partner-sites"
+                            else -> null
+                        }
+                        if (uri == null) {
+                            result.error("unknown_target", "Unknown support link", null)
+                        } else {
+                            try {
+                                val action = if (uri.startsWith("mailto:")) Intent.ACTION_SENDTO else Intent.ACTION_VIEW
+                                startActivity(Intent(action, Uri.parse(uri)))
+                                result.success(true)
+                            } catch (e: ActivityNotFoundException) {
+                                result.success(false)
+                            } catch (e: SecurityException) {
+                                result.success(false)
+                            }
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+}
+""", encoding="utf-8")
+print("Support links and installed app version channel configured.")
