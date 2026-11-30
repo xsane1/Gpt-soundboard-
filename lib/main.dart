@@ -167,6 +167,8 @@ class _BoardState extends State<Board> {
   Future<void> saveQueue = Future<void>.value();
   String? _committedBoard;
   String? _previousBoard;
+  Set<String> _committedFiles = <String>{};
+  Set<String> _previousFiles = <String>{};
   bool _repairBoard = false;
   bool _storageError = false;
 
@@ -255,17 +257,21 @@ class _BoardState extends State<Board> {
     _decodeBoard(encoded);
     if (!_repairBoard && encoded == _committedBoard) return;
     final old = _committedBoard;
-    final expired = _snapshotFiles(_previousBoard);
+    final expired = _previousFiles;
+    final nextFiles = _snapshotFiles(encoded);
     if (old != null) {
       await _atomicWrite(_previousFile, old);
       _previousBoard = old;
+      _previousFiles = _committedFiles;
     } else {
       // On first save, a valid recovery copy also exists before publication.
       await _atomicWrite(_previousFile, encoded);
       _previousBoard = encoded;
+      _previousFiles = nextFiles;
     }
     await _atomicWrite(_boardFile, encoded);
     _committedBoard = encoded;
+    _committedFiles = nextFiles;
     _repairBoard = false;
     // Keep files referenced by either recovery generation. Only expired
     // references are reclaimed, never arbitrary unrecognized files.
@@ -517,12 +523,15 @@ class _BoardState extends State<Board> {
       String? bankData;
       _committedBoard = null;
       _previousBoard = null;
+      _committedFiles = <String>{};
+      _previousFiles = <String>{};
       _repairBoard = false;
       if (previousExists) {
         try {
           final value = await _previousFile.readAsString();
           _decodeBoard(value);
           _previousBoard = value;
+          _previousFiles = _snapshotFiles(value);
         } catch (_) {}
       }
       if (primaryExists) {
@@ -569,6 +578,7 @@ class _BoardState extends State<Board> {
           _repairBoard = true;
         }
       }
+      _committedFiles = _snapshotFiles(_committedBoard);
       // Persist the original migrated state before optional starter installation.
       if (_committedBoard != null && _repairBoard) {
         await _commitBoard(_committedBoard!);
@@ -621,7 +631,14 @@ class _BoardState extends State<Board> {
         }
       }
       await save();
-      if (mounted) setState(() { ready = true; _storageError = false; });
+      var missing = 0;
+      for (final name in _committedFiles) {
+        if (!await File(pathFor(name)).exists()) missing++;
+      }
+      if (mounted) {
+        setState(() { ready = true; _storageError = false; });
+        if (missing > 0) message('$missing audio files are missing. Their pad assignments were preserved.');
+      }
     } catch (_) {
       if (mounted) {
         setState(() { ready = false; _storageError = true; });
@@ -845,6 +862,10 @@ class _BoardState extends State<Board> {
         } while (await File(pathFor(name)).exists());
         await File('${extracted.path}/$original').rename(pathFor(name));
         newFiles.add(name);
+        await _flushAudio(name);
+        if (!await validateAudioFile(name)) {
+          throw const FormatException('Backup contains invalid or unsupported audio.');
+        }
         pad.file = name;
       }
 
@@ -920,11 +941,20 @@ class _BoardState extends State<Board> {
 
   String pathFor(String filename) => '${audioDirectory!.path}/$filename';
 
+  Future<void> _flushAudio(String filename) async {
+    // Ensure copied bytes are flushed before a snapshot can reference them.
+    final handle = await File(pathFor(filename)).open(mode: FileMode.append);
+    try {
+      await handle.flush();
+    } finally {
+      await handle.close();
+    }
+  }
+
   Future<void> deleteAudio(String? filename) async {
     if (filename == null || !validBackupName(filename)) return;
     // A failed mutation or a retained recovery generation must not lose audio.
-    if (_snapshotFiles(_committedBoard).contains(filename) ||
-        _snapshotFiles(_previousBoard).contains(filename)) return;
+    if (_committedFiles.contains(filename) || _previousFiles.contains(filename)) return;
     verifiedAudioFiles.remove(filename);
     try {
       final f = File(pathFor(filename));
@@ -1130,6 +1160,7 @@ class _BoardState extends State<Board> {
           } else {
             await File(source.$3!).copy(pathFor(copied));
           }
+          await _flushAudio(copied);
           if (!await validateAudioFile(copied)) { failed++; continue; }
           if (!mounted || cancelled) break;
           if (!await confirmDuplicateAudio(copied, index)) { skipped++; continue; }
@@ -1220,6 +1251,7 @@ class _BoardState extends State<Board> {
       } else {
         await File(sourcePath!).copy(pathFor(copied));
       }
+      await _flushAudio(copied);
       if (!await validateAudioFile(copied)) {
         message('Invalid or unsupported audio file. Your existing sound has not changed.');
         return;
