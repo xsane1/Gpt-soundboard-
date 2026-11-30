@@ -95,6 +95,7 @@ class MainActivity : FlutterActivity() {
                     "backupCreate", "backupRestore" -> backup.start(call.method, call.arguments as? Map<*, *>, result)
                     "listAudio" -> audioLibrary.list(call.argument<Boolean>("requestPermission") == true, result)
                     "copyLibraryAudio" -> audioLibrary.copy(call.argument<String>("uri"), call.argument<String>("destination"), result)
+                    "readWaveform" -> SoundboardWaveform.read(this, call.argument<String>("path"), result)
                     "validateAudio" -> {
                         val path = call.argument<String>("path")
                         if (path.isNullOrEmpty()) {
@@ -170,3 +171,7 @@ activity.with_name("SoundboardBackup.kt").write_text(backup_source, encoding="ut
 library_source = Path("scripts/SoundboardAudioLibrary.kt").read_text(encoding="utf-8")
 library_source = re.sub(r"(?m)^package\s+[\w.]+", "package " + package.group(1), library_source, count=1)
 activity.with_name("SoundboardAudioLibrary.kt").write_text(library_source, encoding="utf-8")
+
+waveform_source = Path("scripts/SoundboardWaveform.kt").read_text(encoding="utf-8")
+waveform_source = re.sub(r"(?m)^package\s+[\w.]+", "package " + package.group(1), waveform_source, count=1)
+activity.with_name("SoundboardWaveform.kt").write_text(waveform_source, encoding="utf-8")
