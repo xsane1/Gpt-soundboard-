@@ -115,17 +115,35 @@ class _BoardState extends State<Board> {
   AudioPlayer playerFor(int index) => players.putIfAbsent(index, () {
     final player = AudioPlayer();
     playerSubscriptions[index] = player.playerStateStream.listen((state) {
-      if (!mounted || !pads.containsKey(index)) return;
-      if (!state.playing || state.processingState == ProcessingState.completed) {
-        active.remove(index);
-      } else {
-        active.add(index);
+      if (!mounted || !identical(players[index], player) ||
+          !pads.containsKey(index) || pending.containsKey(index)) return;
+      final ticket = playTickets[index];
+      if (ticket == null) return;
+      final audibleIntent = state.playing &&
+          state.processingState != ProcessingState.completed &&
+          state.processingState != ProcessingState.idle &&
+          !stopping && (mix || soloPad == index);
+      if (audibleIntent != active.contains(index)) {
+        setState(() {
+          if (audibleIntent) {
+            active.add(index);
+          } else {
+            active.remove(index);
+          }
+        });
       }
-      setState(() {});
+      if (state.processingState == ProcessingState.completed) {
+        releaseCompleted(index, player, ticket);
+      }
     });
     return player;
   });
+
+  // A pending request is a ticket, not a count. New taps replace old requests.
   final pending = <int, int>{};
+  final playTickets = <int, int>{};
+  int tapSerial = 0;
+  int? soloPad;
   Future<void> playbackQueue = Future<void>.value();
   final busy = <int>{};
   final active = <int>{};
@@ -645,6 +663,8 @@ class _BoardState extends State<Board> {
       loaded.clear();
       active.clear();
       pending.clear();
+      playTickets.clear();
+      soloPad = null;
       busy.clear();
       await saveQueue;
       final oldFiles = pads.values.map((pad) => pad.file).whereType<String>().toSet();
@@ -715,19 +735,22 @@ class _BoardState extends State<Board> {
     setState(() { editing = true; busy.add(index); });
     String? copied;
     try {
+      await playbackQueue.catchError((Object _) {});
+      if (!mounted) return;
       final result = await FilePicker.platform.pickFiles(type: FileType.audio, allowMultiple: false);
       if (result == null || result.files.single.path == null) return;
       final picked = result.files.single;
       final ext = (picked.extension ?? 'audio').replaceAll(RegExp(r'[^a-zA-Z0-9]'), '');
       copied = 'pad_${index}_${DateTime.now().microsecondsSinceEpoch}.$ext';
       await File(picked.path!).copy(pathFor(copied));
-      await playerFor(index).pause();
+      await halt(index);
       final old = pads[index]!.file;
       loaded[index] = null;
       await playerFor(index).setFilePath(pathFor(copied));
       loaded[index] = copied;
       await playerFor(index).setLoopMode(pads[index]!.loop ? LoopMode.one : LoopMode.off);
       await playerFor(index).setVolume(pads[index]!.volume);
+      await halt(index);
       final name = picked.name.replaceFirst(RegExp(r'\.[^.]+$'), '');
       if (!mounted) return;
       setState(() {
@@ -746,11 +769,22 @@ class _BoardState extends State<Board> {
     }
   }
 
-  // Keep loaded audio sources ready. Repeated taps only seek to zero.
+  // Release native decoders when a pad is stopped. A finished player must
+  // not keep its playing flag or native audio resources indefinitely.
   Future<void> halt(int index) async {
+    playTickets.remove(index);
+    if (mounted && active.contains(index)) setState(() => active.remove(index));
     final player = players[index];
-    if (player != null && player.playing) await player.pause();
-    if (mounted) setState(() => active.remove(index));
+    loaded.remove(index);
+    if (player == null) return;
+    if (!player.playing && player.processingState == ProcessingState.idle) return;
+    try {
+      await player.stop();
+    } catch (_) {
+      await playerSubscriptions.remove(index)?.cancel();
+      players.remove(index);
+      await player.dispose();
+    }
   }
 
   Future<void> enqueuePlayback(Future<void> Function() command) {
@@ -760,10 +794,25 @@ class _BoardState extends State<Board> {
     return playbackQueue;
   }
 
+  void releaseCompleted(int index, AudioPlayer player, int ticket) {
+    unawaited(enqueuePlayback(() async {
+      if (!identical(players[index], player) ||
+          playTickets[index] != ticket || pending.containsKey(index) ||
+          player.processingState != ProcessingState.completed) return;
+      await halt(index);
+    }).catchError((Object _) {}));
+  }
+
   Future<void> stopAll() async {
     if (stopping) return;
     stopEpoch++;
-    setState(() { stopping = true; active.clear(); });
+    setState(() {
+      stopping = true;
+      soloPad = null;
+      active.clear();
+      pending.clear();
+      playTickets.clear();
+    });
     try {
       await enqueuePlayback(() async {
         await Future.wait(players.keys.toList().map(halt));
@@ -776,67 +825,115 @@ class _BoardState extends State<Board> {
   }
 
   Future<void> trigger(int index) async {
-    if (!ready || stopping || editing) return;
+    if (!ready || stopping || editing || !pads.containsKey(index)) return;
     if (pads[index]!.file == null) {
       await assign(index);
       return;
     }
     final epoch = stopEpoch;
-    setState(() => pending[index] = (pending[index] ?? 0) + 1);
+    final ticket = ++tapSerial;
+    setState(() {
+      if (!mix) {
+        soloPad = index;
+        active.clear();
+        pending.clear();
+      }
+      pending[index] = ticket;
+    });
+
+    bool isCurrent() => mounted && epoch == stopEpoch && !stopping &&
+        pending[index] == ticket && (mix || soloPad == index);
+
     try {
       await enqueuePlayback(() async {
-        if (epoch != stopEpoch || stopping) return;
+        if (!isCurrent()) return;
         final pad = pads[index]!;
         final file = pad.file;
         if (file == null) return;
-        final player = playerFor(index);
+
         if (!mix) {
           for (final other in players.keys.toList()) {
-            if (other != index && players[other]!.playing) await halt(other);
+            if (other != index) await halt(other);
           }
         }
-        if (loaded[index] != file) {
+        if (!isCurrent()) return;
+
+        // Pause before seeking; explicitly start again even when the same
+        // pad is tapped repeatedly or its last playback has completed.
+        var player = playerFor(index);
+        playTickets.remove(index);
+        if (player.processingState == ProcessingState.completed) {
+          await halt(index);
+          player = playerFor(index);
+        } else if (player.playing) {
+          await player.pause();
+        }
+        if (!isCurrent()) return;
+        if (loaded[index] != file || player.processingState == ProcessingState.idle) {
           await player.setFilePath(pathFor(file));
           loaded[index] = file;
-          await player.setLoopMode(pad.loop ? LoopMode.one : LoopMode.off);
-          await player.setVolume(pad.volume);
         }
-        if (epoch != stopEpoch || stopping || !mounted) return;
+        if (!isCurrent()) return;
+        await player.setLoopMode(pad.loop ? LoopMode.one : LoopMode.off);
+        await player.setVolume(pad.volume);
         await player.seek(Duration.zero);
-        if (epoch != stopEpoch || stopping || !mounted) return;
-        if (!player.playing) {
-          unawaited(player.play().catchError((Object e) {
-            if (mounted) {
-              setState(() => active.remove(index));
-              message('Unable to play sound.');
+        if (!isCurrent()) return;
+
+        playTickets[index] = ticket;
+        setState(() => active.add(index));
+        final startedPlayer = player;
+        // play() completes when playback ends or is interrupted, not when
+        // it starts. Never block the command queue on that Future.
+        unawaited(startedPlayer.play().catchError((Object error) {
+          if (!mounted || playTickets[index] != ticket ||
+              !identical(players[index], startedPlayer)) return;
+          setState(() => active.remove(index));
+          unawaited(enqueuePlayback(() async {
+            if (playTickets[index] == ticket &&
+                !pending.containsKey(index) &&
+                identical(players[index], startedPlayer)) {
+              await halt(index);
             }
-          }));
-        }
-        if (mounted) setState(() => active.add(index));
+          }).catchError((Object _) {}));
+          message('Unable to play sound.');
+        }));
       });
     } catch (_) {
-      loaded[index] = null;
-      message('Unable to play sound. Try replacing the file.');
+      if (isCurrent()) {
+        try { await enqueuePlayback(() async {
+          if (isCurrent()) await halt(index);
+        }); } catch (_) {}
+        message('Unable to play sound. Try replacing the file.');
+      }
     } finally {
-      if (mounted) setState(() {
-        final count = (pending[index] ?? 1) - 1;
-        if (count <= 0) {
+      if (mounted && pending[index] == ticket) {
+        setState(() {
           pending.remove(index);
-        } else {
-          pending[index] = count;
+          final player = players[index];
+          if (playTickets[index] != ticket || player == null ||
+              player.processingState == ProcessingState.completed) {
+            active.remove(index);
+          }
+        });
+        final player = players[index];
+        if (player != null && playTickets[index] == ticket &&
+            player.processingState == ProcessingState.completed) {
+          releaseCompleted(index, player, ticket);
         }
-      });
+      }
     }
   }
 
   Future<void> edit(int index) async {
-    if (!ready || editing || stopping || busy.contains(index) || pending.containsKey(index)) return;
+    if (!ready || editing || stopping || busy.contains(index)) return;
+    setState(() => editing = true);
+    await playbackQueue.catchError((Object _) {});
+    if (!mounted) return;
     final pad = pads[index]!;
     final controller = TextEditingController(text: pad.name);
     var selected = pad.colorIndex;
     var loop = pad.loop;
     var volume = pad.volume;
-    setState(() => editing = true);
     final action = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
@@ -1040,6 +1137,8 @@ class _BoardState extends State<Board> {
             await players.remove(index)?.dispose();
             loaded.remove(index);
             pending.remove(index);
+            playTickets.remove(index);
+            if (soloPad == index) soloPad = null;
             active.remove(index);
           }
           if (!mounted) return;
@@ -1204,9 +1303,11 @@ class _BoardState extends State<Board> {
                         return FrostPad(
                           key: ValueKey(index),
                           number: i + 1, pad: pads[index]!,
-                          lit: !stopping && (active.contains(index) || pending.containsKey(index)),
-                          playing: !stopping && players[index]?.playing == true &&
-                              players[index]?.processingState != ProcessingState.completed,
+                          lit: !stopping && (mix || soloPad == index) &&
+                              (active.contains(index) || pending.containsKey(index)),
+                          playing: !stopping && (mix || soloPad == index) &&
+                              active.contains(index) && players[index]?.playing == true &&
+                              players[index]?.processingState == ProcessingState.ready,
                           onTap: () => trigger(index), onHold: () => edit(index),
                         );
                       },
