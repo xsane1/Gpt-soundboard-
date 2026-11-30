@@ -870,12 +870,13 @@ class _BoardState extends State<Board> {
     setState(() { editing = true; busy.add(index); });
     String? copied;
     try {
-      final AudioPickerChoice? choice;
+      final AudioPickerChoice choice;
       if (Platform.isAndroid) {
-        choice = await Navigator.of(context).push<AudioPickerChoice>(
+        final selected = await Navigator.of(context).push<AudioPickerChoice>(
           MaterialPageRoute(builder: (_) => AudioLibraryPicker(beforePreview: stopAll)),
         );
-        if (choice == null || !mounted) return;
+        if (selected == null || !mounted) return;
+        choice = selected;
       } else {
         choice = const AudioPickerChoice.folder();
       }
