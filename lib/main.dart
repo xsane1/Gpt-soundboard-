@@ -43,19 +43,21 @@ class SoundPadApp extends StatelessWidget {
 }
 
 class Pad {
-  Pad(this.colorIndex, {this.file, this.name = '', this.loop = false});
+  Pad(this.colorIndex, {this.file, this.name = '', this.loop = false, this.volume = 1.0});
   int colorIndex;
   String? file;
   String name;
   bool loop;
+  double volume;
   Map<String, dynamic> toJson() => {
-    'file': file, 'name': name, 'color': colorIndex, 'loop': loop,
+    'file': file, 'name': name, 'color': colorIndex, 'loop': loop, 'volume': volume,
   };
   factory Pad.fromJson(Map<String, dynamic> data) => Pad(
     ((data['color'] as int?) ?? 0).clamp(0, colors.length - 1).toInt(),
     file: data['file'] as String?,
     name: (data['name'] as String?) ?? '',
     loop: (data['loop'] as bool?) ?? false,
+    volume: ((data['volume'] as num?)?.toDouble() ?? 1.0).clamp(0.0, 1.0).toDouble(),
   );
 }
 
@@ -164,6 +166,7 @@ class _BoardState extends State<Board> {
       await players[index].setFilePath(pathFor(copied));
       loaded[index] = copied;
       await players[index].setLoopMode(pads[index].loop ? LoopMode.one : LoopMode.off);
+      await players[index].setVolume(pads[index].volume);
       final name = picked.name.replaceFirst(RegExp(r'\.[^.]+$'), '');
       if (!mounted) return;
       setState(() {
@@ -226,14 +229,15 @@ class _BoardState extends State<Board> {
         if (file == null) return;
         final player = players[index];
         if (!mix) {
-          for (final other in active.toList()) {
-            if (other != index) await halt(other);
+          for (var other = 0; other < players.length; other++) {
+            if (other != index && players[other].playing) await halt(other);
           }
         }
         if (loaded[index] != file) {
           await player.setFilePath(pathFor(file));
           loaded[index] = file;
           await player.setLoopMode(pad.loop ? LoopMode.one : LoopMode.off);
+          await player.setVolume(pad.volume);
         }
         if (epoch != stopEpoch || stopping || !mounted) return;
         await player.seek(Duration.zero);
@@ -269,6 +273,7 @@ class _BoardState extends State<Board> {
     final controller = TextEditingController(text: pad.name);
     var selected = pad.colorIndex;
     var loop = pad.loop;
+    var volume = pad.volume;
     setState(() => editing = true);
     final action = await showModalBottomSheet<String>(
       context: context,
@@ -296,6 +301,13 @@ class _BoardState extends State<Board> {
                     child: selected == i ? const Icon(Icons.check, color: Color(0xff404653)) : null),
                 ),
               )),
+              const SizedBox(height: 14),
+              Row(children: [
+                const Expanded(child: Text('Pad volume')),
+                Text('${(volume * 100).round()}%'),
+              ]),
+              Slider(value: volume, min: 0, max: 1,
+                onChanged: (value) => update(() => volume = value)),
               SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Loop playback'),
                 value: loop, onChanged: (value) => update(() => loop = value)),
               Row(children: [
@@ -313,25 +325,36 @@ class _BoardState extends State<Board> {
     final name = controller.text.trim();
     controller.dispose();
     if (!mounted) return;
-    setState(() => editing = false);
     if (action == 'replace') {
+      setState(() => editing = false);
       await assign(index);
     } else if (action == 'save') {
       setState(() {
         pad.name = name;
         pad.colorIndex = selected;
         pad.loop = loop;
+        pad.volume = volume;
       });
-      await players[index].setLoopMode(loop ? LoopMode.one : LoopMode.off);
-      await save();
+      try {
+        await players[index].setLoopMode(loop ? LoopMode.one : LoopMode.off);
+        await players[index].setVolume(volume);
+        await save();
+      } catch (_) { message('Could not save pad settings.'); }
+      finally { if (mounted) setState(() => editing = false); }
     } else if (action == 'remove') {
-      await halt(index);
-      await players[index].stop();
-      loaded[index] = null;
-      final old = pad.file;
-      setState(() { pad.file = null; pad.name = ''; pad.loop = false; });
-      await save();
-      await deleteAudio(old);
+      try {
+        await halt(index);
+        await players[index].stop();
+        loaded[index] = null;
+        final old = pad.file;
+        if (!mounted) return;
+        setState(() { pad.file = null; pad.name = ''; pad.loop = false; pad.volume = 1.0; });
+        await save();
+        await deleteAudio(old);
+      } catch (_) { message('Could not remove sound.'); }
+      finally { if (mounted) setState(() => editing = false); }
+    } else {
+      setState(() => editing = false);
     }
   }
 
