@@ -922,7 +922,7 @@ class _BankBannerPlacement extends StatelessWidget {
   Widget build(BuildContext context) {
     if (!Platform.isAndroid) return const SizedBox.shrink();
     return Padding(
-      padding: const EdgeInsets.only(top: 14, bottom: 6),
+      padding: const EdgeInsets.only(top: 14, bottom: 18),
       child: LayoutBuilder(builder: (context, constraints) {
         final width = constraints.maxWidth.floor();
         if (width < 200) return const SizedBox.shrink();
