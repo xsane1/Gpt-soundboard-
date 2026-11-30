@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/services.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 import 'package:just_audio/just_audio.dart';
@@ -500,7 +501,8 @@ class _BoardState extends State<Board> {
         if (slot < 12 && slot < factorySoundNames.length) {
           final filename = 'factory_v1_${id}_$slot.wav';
           written.add(filename);
-          await File(pathFor(filename)).writeAsBytes(factorySoundWav(slot), flush: true);
+          final bytes = await compute(factorySoundWav, slot);
+          await File(pathFor(filename)).writeAsBytes(bytes, flush: true);
           pad.file = filename;
           pad.name = factorySoundNames[slot];
           pad.volume = .8;
@@ -1116,10 +1118,13 @@ class _BoardState extends State<Board> {
     final player = players[index];
     loaded.remove(index);
     if (player == null) return;
-    if (!player.playing && player.processingState == ProcessingState.idle) return;
     try {
-      await player.stop().timeout(const Duration(seconds: 4));
+      if (player.playing || player.processingState != ProcessingState.idle) {
+        await player.stop().timeout(const Duration(seconds: 4));
+      }
     } catch (_) {
+      // Release the decoder even if native stop fails.
+    } finally {
       await discardPlayer(index, player);
     }
   }
@@ -1247,11 +1252,17 @@ class _BoardState extends State<Board> {
           }
           loaded[index] = file;
         }
-        if (!isCurrent()) return;
+        if (!isCurrent()) {
+          await halt(index);
+          return;
+        }
         await player.setLoopMode(pad.loop ? LoopMode.one : LoopMode.off).timeout(const Duration(seconds: 4));
         await player.setVolume(pad.volume).timeout(const Duration(seconds: 4));
         await player.seek(Duration.zero).timeout(const Duration(seconds: 4));
-        if (!isCurrent()) return;
+        if (!isCurrent()) {
+          await halt(index);
+          return;
+        }
 
         playTickets[index] = ticket;
         setState(() => active.add(index));
@@ -1754,8 +1765,7 @@ class _BoardState extends State<Board> {
                       ),
                       itemBuilder: (context, i) {
                         final index = currentBank.padKey(i);
-                        return FrostPad(
-                          key: ValueKey(index),
+                        return RepaintBoundary(key: ValueKey(index), child: FrostPad(
                           number: i + 1, pad: pads[index]!,
                           lit: !stopping && (mix || soloPad == index) &&
                               (active.contains(index) || pending.containsKey(index)),
@@ -1763,7 +1773,7 @@ class _BoardState extends State<Board> {
                               active.contains(index) && players[index]?.playing == true &&
                               players[index]?.processingState == ProcessingState.ready,
                           onTap: () => trigger(index), onHold: () => edit(index),
-                        );
+                        ));
                       },
                     ),
                     ),
