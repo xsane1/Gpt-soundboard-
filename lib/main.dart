@@ -123,15 +123,15 @@ class _BoardState extends State<Board> {
           state.processingState != ProcessingState.completed &&
           state.processingState != ProcessingState.idle &&
           !stopping && (mix || soloPad == index);
-      if (audibleIntent != active.contains(index)) {
-        setState(() {
-          if (audibleIntent) {
-            active.add(index);
-          } else {
-            active.remove(index);
-          }
-        });
-      }
+      // Rebuild on ready/buffering transitions as well, so the LED pulse
+      // follows actual playback, not just the selection state.
+      setState(() {
+        if (audibleIntent) {
+          active.add(index);
+        } else {
+          active.remove(index);
+        }
+      });
       if (state.processingState == ProcessingState.completed) {
         releaseCompleted(index, player, ticket);
       }
@@ -911,7 +911,7 @@ class _BoardState extends State<Board> {
           pending.remove(index);
           final player = players[index];
           if (playTickets[index] != ticket || player == null ||
-              player.processingState == ProcessingState.completed) {
+              !player.playing || player.processingState == ProcessingState.completed) {
             active.remove(index);
           }
         });
@@ -927,8 +927,6 @@ class _BoardState extends State<Board> {
   Future<void> edit(int index) async {
     if (!ready || editing || stopping || busy.contains(index)) return;
     setState(() => editing = true);
-    await playbackQueue.catchError((Object _) {});
-    if (!mounted) return;
     final pad = pads[index]!;
     final controller = TextEditingController(text: pad.name);
     var selected = pad.colorIndex;
@@ -984,6 +982,12 @@ class _BoardState extends State<Board> {
     final name = controller.text.trim();
     controller.dispose();
     if (!mounted) return;
+    // Show the editor immediately; wait for playback commands only before
+    // applying changes to the underlying player.
+    if (action == 'replace' || action == 'save' || action == 'remove') {
+      await playbackQueue.catchError((Object _) {});
+      if (!mounted) return;
+    }
     if (action == 'replace') {
       setState(() => editing = false);
       await assign(index);
