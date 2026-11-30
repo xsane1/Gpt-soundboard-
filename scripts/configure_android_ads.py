@@ -54,6 +54,8 @@ activity.write_text("package " + package.group(1) + "\n" + r"""
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
+import android.media.MediaExtractor
+import android.media.MediaFormat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -74,6 +76,38 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "backupCreate", "backupRestore" -> backup.start(call.method, call.arguments as? Map<*, *>, result)
+                    "validateAudio" -> {
+                        val path = call.argument<String>("path")
+                        if (path.isNullOrEmpty()) {
+                            result.success(false)
+                        } else {
+                            Thread {
+                                val extractor = MediaExtractor()
+                                val valid = try {
+                                    extractor.setDataSource(path)
+                                    val audioTracks = (0 until extractor.trackCount).filter {
+                                        extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)
+                                            ?.startsWith("audio/") == true
+                                    }
+                                    val hasVideo = (0 until extractor.trackCount).any {
+                                        extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)
+                                            ?.startsWith("video/") == true
+                                    }
+                                    audioTracks.isNotEmpty() && !hasVideo && audioTracks.any {
+                                        extractor.selectTrack(it)
+                                        val hasSample = extractor.readSampleData(java.nio.ByteBuffer.allocate(1024 * 1024), 0) > 0
+                                        extractor.unselectTrack(it)
+                                        hasSample
+                                    }
+                                } catch (_: Exception) {
+                                    false
+                                } finally {
+                                    extractor.release()
+                                }
+                                runOnUiThread { result.success(valid) }
+                            }.start()
+                        }
+                    }
                     "version" -> {
                         @Suppress("DEPRECATION")
                         val info = packageManager.getPackageInfo(packageName, 0)
