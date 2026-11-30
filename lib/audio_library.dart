@@ -24,14 +24,17 @@ class LibraryAudio {
 }
 
 class AudioPickerChoice {
-  const AudioPickerChoice.folder() : audio = null;
-  const AudioPickerChoice.song(this.audio);
+  const AudioPickerChoice.folder() : audio = null, multiple = const [];
+  const AudioPickerChoice.song(this.audio) : multiple = const [];
+  const AudioPickerChoice.bulk(this.multiple) : audio = null;
   final LibraryAudio? audio;
+  final List<LibraryAudio> multiple;
 }
 
 class AudioLibraryPicker extends StatefulWidget {
-  const AudioLibraryPicker({super.key, required this.beforePreview});
+  const AudioLibraryPicker({super.key, required this.beforePreview, this.bulkLimit = 0});
   final Future<void> Function() beforePreview;
+  final int bulkLimit;
 
   @override
   State<AudioLibraryPicker> createState() => _AudioLibraryPickerState();
@@ -51,6 +54,18 @@ class _AudioLibraryPickerState extends State<AudioLibraryPicker> with WidgetsBin
   String? previewUri;
   bool previewBusy = false;
   int previewGeneration = 0;
+  final selected = <String, LibraryAudio>{};
+  bool get bulk => widget.bulkLimit > 0;
+
+  void toggleSelection(LibraryAudio track) {
+    if (selected.containsKey(track.uri)) {
+      setState(() => selected.remove(track.uri));
+    } else if (selected.length < widget.bulkLimit) {
+      setState(() => selected[track.uri] = track);
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Only ${widget.bulkLimit} empty pads available.')));
+    }
+  }
 
   @override
   void initState() {
@@ -202,7 +217,7 @@ class _AudioLibraryPickerState extends State<AudioLibraryPicker> with WidgetsBin
         t.folder.toLowerCase().contains(q)).toList();
     if (nameSort) filtered.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
     return Scaffold(
-      appBar: AppBar(title: const Text('Select audio'), actions: [
+      appBar: AppBar(title: Text(bulk ? 'Bulk audio import' : 'Select audio'), actions: [
         IconButton(tooltip: 'Refresh audio library', icon: const Icon(Icons.refresh),
           onPressed: loading ? null : () => load()),
       ]),
@@ -211,7 +226,7 @@ class _AudioLibraryPickerState extends State<AudioLibraryPicker> with WidgetsBin
           child: OutlinedButton.icon(
             onPressed: previewBusy ? null : () => choose(const AudioPickerChoice.folder()),
             icon: const Icon(Icons.folder_open),
-            label: const Text('Browse Folders'),
+            label: Text(bulk ? 'Browse Folders (multiple files)' : 'Browse Folders'),
             style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(46)),
           )),
         const Divider(height: 1),
@@ -252,11 +267,16 @@ class _AudioLibraryPickerState extends State<AudioLibraryPicker> with WidgetsBin
             : ListView.builder(itemCount: filtered.length, itemBuilder: (context, i) {
                 final track = filtered[i];
                 return ListTile(
-                  leading: const Icon(Icons.music_note),
+                  leading: bulk ? Checkbox(value: selected.containsKey(track.uri),
+                    onChanged: previewBusy ? null : (_) => toggleSelection(track))
+                    : const Icon(Icons.music_note),
                   title: Text(track.name, maxLines: 2, overflow: TextOverflow.ellipsis),
                   subtitle: Text('${track.folder.isEmpty ? "Audio" : track.folder} · ${time(track.duration)}',
                     maxLines: 1, overflow: TextOverflow.ellipsis),
-                  onTap: previewBusy ? null : () => choose(AudioPickerChoice.song(track)),
+                  onTap: previewBusy ? null : () {
+                    if (bulk) { toggleSelection(track); }
+                    else { unawaited(choose(AudioPickerChoice.song(track))); }
+                  },
                   trailing: IconButton(
                     tooltip: previewUri == track.uri ? 'Stop preview' : 'Preview',
                     onPressed: previewBusy ? null : () => togglePreview(track),
@@ -265,6 +285,11 @@ class _AudioLibraryPickerState extends State<AudioLibraryPicker> with WidgetsBin
                 );
               })),
         ],
+        if (bulk) Padding(padding: const EdgeInsets.all(12), child: Row(children: [
+          Expanded(child: Text('${selected.length} / ${widget.bulkLimit} selected')),
+          FilledButton(onPressed: previewBusy || selected.isEmpty ? null : () =>
+            choose(AudioPickerChoice.bulk(selected.values.toList())), child: const Text('Import selected')),
+        ])),
       ])),
     );
   }
