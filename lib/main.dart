@@ -1246,13 +1246,22 @@ class _BoardState extends State<Board> {
             Padding(
               padding: const EdgeInsets.fromLTRB(9, 7, 5, 9),
               child: Row(children: [
-                const SizedBox(width: 25, height: 19, child: CustomPaint(painter: _HeaderMark())),
-                const SizedBox(width: 8),
-                Expanded(child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text('SOUNDBOARD X',
-                  maxLines: 1, overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: Color(0xff363e50),
-                    fontSize: 19, fontWeight: FontWeight.w800,
-                    fontStyle: FontStyle.italic, letterSpacing: 1.7)))),
+                const SizedBox(width: 20, height: 14, child: CustomPaint(painter: _HeaderMark())),
+                const SizedBox(width: 6),
+                Expanded(child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text.rich(
+                  const TextSpan(
+                    text: 'SOUNDBOARD',
+                    style: TextStyle(fontFamily: 'Roboto', color: Color(0xff414654),
+                      fontSize: 14, fontWeight: FontWeight.w600,
+                      fontStyle: FontStyle.normal, letterSpacing: 1.15, height: 1.0),
+                    children: [
+                      TextSpan(text: ' X', style: TextStyle(
+                        color: Color(0xff716397), fontWeight: FontWeight.w800,
+                        fontSize: 15, letterSpacing: .65)),
+                    ],
+                  ),
+                  maxLines: 1, softWrap: false, textScaler: TextScaler.noScaling,
+                ))),
                 const SizedBox(width: 8),
                 _UtilityKey(
                   text: 'STOP',
