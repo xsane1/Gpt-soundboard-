@@ -1528,6 +1528,11 @@ class _BoardState extends State<Board> {
                 _UtilityKey(
                   text: 'STOP',
                   label: 'Stop all sounds',
+                  running: !stopping && active.any((index) {
+                    final player = players[index];
+                    return player?.playing == true &&
+                        player?.processingState == ProcessingState.ready;
+                  }),
                   onTap: ready && !stopping ? stopAll : null,
                 ),
                 const SizedBox(width: 4),
@@ -1896,17 +1901,49 @@ class _FrostPadState extends State<FrostPad> with SingleTickerProviderStateMixin
 // Paint a solid, shallow translucent key cap. All illumination is clipped
 // to the cap silhouette; no glow, coloured shadow or blur outside the pad.
 class _UtilityKey extends StatefulWidget {
-  const _UtilityKey({required this.text, required this.label, this.onTap});
+  const _UtilityKey({required this.text, required this.label, this.onTap, this.running = false});
   final String text;
   final String label;
   final VoidCallback? onTap;
+  final bool running;
 
   @override
   State<_UtilityKey> createState() => _UtilityKeyState();
 }
 
-class _UtilityKeyState extends State<_UtilityKey> {
+class _UtilityKeyState extends State<_UtilityKey> with SingleTickerProviderStateMixin {
   bool pressed = false;
+  bool reduceMotion = false;
+  late final AnimationController runningLight;
+
+  @override
+  void initState() {
+    super.initState();
+    runningLight = AnimationController(vsync: this,
+      duration: const Duration(milliseconds: 1500));
+  }
+
+  void syncRunningLight() {
+    if (widget.running && widget.onTap != null && !reduceMotion) {
+      if (!runningLight.isAnimating) runningLight.repeat();
+    } else {
+      runningLight.stop();
+      runningLight.value = 0;
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    reduceMotion = MediaQuery.disableAnimationsOf(context);
+    syncRunningLight();
+  }
+
+  @override
+  void dispose() {
+    runningLight.dispose();
+    super.dispose();
+  }
 
   void setPressed(bool value) {
     if (mounted && pressed != value) setState(() => pressed = value);
@@ -1916,6 +1953,8 @@ class _UtilityKeyState extends State<_UtilityKey> {
   void didUpdateWidget(covariant _UtilityKey oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.onTap == null) pressed = false;
+    if (oldWidget.running != widget.running ||
+        (oldWidget.onTap == null) != (widget.onTap == null)) syncRunningLight();
   }
 
   @override
@@ -1961,11 +2000,15 @@ class _UtilityKeyState extends State<_UtilityKey> {
                       right: 1,
                       top: 1 + 3 * travel,
                       height: 21,
-                      child: DecoratedBox(
+                      child: CustomPaint(
+                        foregroundPainter: widget.running && enabled && !reduceMotion
+                            ? _RunningKeyBorder(runningLight) : null,
+                        child: DecoratedBox(
                         decoration: BoxDecoration(
                           borderRadius: BorderRadius.circular(2.5),
                           color: enabled
-                              ? Color.lerp(const Color(0xffb29be7), const Color(0xffad65ff), travel)
+                              ? Color.lerp(widget.running ? const Color(0xffbc91ff) : const Color(0xffb29be7),
+                                  const Color(0xffad65ff), travel)
                               : const Color(0xffaaa2bb),
                         ),
                         child: Padding(
@@ -1997,6 +2040,7 @@ class _UtilityKeyState extends State<_UtilityKey> {
                           ),
                         ),
                       ),
+                      ),
                     ),
                   ],
                 ),
@@ -2007,6 +2051,46 @@ class _UtilityKeyState extends State<_UtilityKey> {
       ),
     );
   }
+}
+
+// A small moving highlight stays inside the physical key's two-pixel border.
+// Animation repaints only this key, without rebuilding the soundboard.
+class _RunningKeyBorder extends CustomPainter {
+  _RunningKeyBorder(this.phase) : super(repaint: phase);
+  final Animation<double> phase;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.width <= 2 || size.height <= 2) return;
+    final outline = Path()..addRRect(RRect.fromRectAndRadius(
+      Rect.fromLTWH(1, 1, size.width - 2, size.height - 2),
+      const Radius.circular(1.6),
+    ));
+    final metric = outline.computeMetrics().first;
+    final length = metric.length;
+    final head = phase.value * length;
+    const segments = 12;
+    final trail = length * .27;
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.6
+      ..strokeCap = StrokeCap.round
+      ..isAntiAlias = true;
+    for (var i = 0; i < segments; i++) {
+      final start = (head - trail + trail * i / segments) % length;
+      final finish = start + trail / segments;
+      paint.color = Color.lerp(const Color(0xffbc91ff),
+        const Color(0xfff8eaff), (i + 1) / segments)!;
+      canvas.drawPath(metric.extractPath(start, finish.clamp(0.0, length).toDouble()), paint);
+      if (finish > length) {
+        canvas.drawPath(metric.extractPath(0, finish - length), paint);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _RunningKeyBorder oldDelegate) =>
+      oldDelegate.phase != phase;
 }
 
 class _PhysicalBankKey extends StatefulWidget {
@@ -2025,6 +2109,19 @@ class _PhysicalBankKey extends StatefulWidget {
 
 class _PhysicalBankKeyState extends State<_PhysicalBankKey> {
   bool pressed = false;
+  bool activating = false;
+
+  Future<void> activateWideKey(VoidCallback? action) async {
+    if (action == null || activating) return;
+    activating = true;
+    setPressed(true);
+    // Keep the depressed cap visible before the bank menu covers it.
+    await Future<void>.delayed(const Duration(milliseconds: 85));
+    if (!mounted) return;
+    setPressed(false);
+    activating = false;
+    if (widget.onTap != null || widget.onLongPress != null) action();
+  }
 
   void setPressed(bool value) {
     if (mounted && pressed != value) setState(() => pressed = value);
@@ -2049,12 +2146,22 @@ class _PhysicalBankKeyState extends State<_PhysicalBankKey> {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTapDown: enabled ? (_) => setPressed(true) : null,
-        onTapUp: enabled ? (_) => setPressed(false) : null,
+        onTapUp: enabled ? (_) { if (!widget.wide) setPressed(false); } : null,
         onTapCancel: enabled ? () => setPressed(false) : null,
-        onTap: widget.onTap,
+        onTap: widget.onTap == null ? null : () {
+          if (widget.wide) {
+            unawaited(activateWideKey(widget.onTap));
+          } else {
+            widget.onTap?.call();
+          }
+        },
         onLongPress: widget.onLongPress == null ? null : () {
-          setPressed(false);
-          widget.onLongPress?.call();
+          if (widget.wide) {
+            unawaited(activateWideKey(widget.onLongPress));
+          } else {
+            setPressed(false);
+            widget.onLongPress?.call();
+          }
         },
         child: SizedBox(
           width: widget.wide ? double.infinity : 44,
