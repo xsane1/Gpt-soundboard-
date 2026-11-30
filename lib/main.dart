@@ -285,6 +285,13 @@ class _BoardState extends State<Board> {
               onChanged: (value) => Navigator.pop(sheetContext, value ? 'mix-on' : 'mix-off'),
             ),
             ListTile(
+              leading: const Icon(Icons.library_music_outlined),
+              title: const Text('Bulk Audio Import'),
+              subtitle: const Text('Fill empty pads in the current bank'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.pop(sheetContext, 'bulk-import'),
+            ),
+            ListTile(
               leading: const Icon(Icons.download_outlined),
               title: const Text('Create Backup'),
               subtitle: const Text('Export sounds, banks and settings as ZIP'),
@@ -350,6 +357,8 @@ class _BoardState extends State<Board> {
         if (!mounted) return;
         setState(() => mix = action == 'mix-on');
         await save();
+      } else if (action == 'bulk-import') {
+        await bulkImport();
       } else if (action == 'backup-create') {
         await createBackup();
       } else if (action == 'backup-restore') {
@@ -902,6 +911,135 @@ class _BoardState extends State<Board> {
         ],
       ),
     ) == true;
+  }
+
+  // Called while the SET menu holds the editing lock.
+  Future<void> bulkImport() async {
+    final empty = List.generate(padsPerBank, currentBank.padKey)
+        .where((index) => pads[index]?.file == null).toList();
+    if (empty.isEmpty) {
+      message('This bank is full. Select a bank with empty pads.');
+      return;
+    }
+    final AudioPickerChoice choice;
+    if (Platform.isAndroid) {
+      final selected = await Navigator.of(context).push<AudioPickerChoice>(
+        MaterialPageRoute(builder: (_) => AudioLibraryPicker(
+          beforePreview: stopAll, bulkLimit: empty.length)),
+      );
+      if (selected == null || !mounted) return;
+      choice = selected;
+    } else {
+      choice = const AudioPickerChoice.folder();
+    }
+    final sources = <(String, String, String?, String?)>[];
+    if (choice.multiple.isNotEmpty) {
+      for (final track in choice.multiple) {
+        sources.add((track.name, track.name.split('.').last.toLowerCase(), null, track.uri));
+      }
+    } else {
+      final result = await FilePicker.platform.pickFiles(
+        type: FileType.custom, allowedExtensions: supportedAudioExtensions,
+        allowMultiple: true,
+      );
+      if (result == null || !mounted) return;
+      for (final file in result.files) {
+        sources.add((file.name, (file.extension ?? '').toLowerCase(), file.path, null));
+      }
+    }
+    if (!mounted || sources.isEmpty) return;
+    final proceed = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('Import audio'),
+      content: Text('${sources.length} selected • ${empty.length} empty pads in ${currentBank.name}. '
+        'Songs will fill empty pads in order. Existing sounds will not be replaced.'
+        '${sources.length > empty.length ? ' Import stops when this bank is full.' : ''}'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Import')),
+      ],
+    ));
+    if (proceed != true || !mounted) return;
+    final progress = ValueNotifier<String>('Preparing audio files…');
+    var cancelled = false;
+    final progressRoute = DialogRoute<void>(context: context, barrierDismissible: false,
+      builder: (ctx) => PopScope(canPop: false, child: AlertDialog(
+        title: const Text('Importing audio'),
+        content: ValueListenableBuilder<String>(valueListenable: progress,
+          builder: (_, value, _) => Column(mainAxisSize: MainAxisSize.min, children: [
+            const LinearProgressIndicator(), const SizedBox(height: 16), Text(value),
+          ])),
+        actions: [TextButton(onPressed: () {
+          cancelled = true;
+          progress.value = 'Stopping after the current file…';
+        }, child: const Text('Stop import'))],
+      )));
+    final navigator = Navigator.of(context);
+    unawaited(navigator.push(progressRoute));
+    var added = 0;
+    var skipped = 0;
+    var failed = 0;
+    try {
+      for (var i = 0; i < sources.length && added < empty.length && !cancelled && mounted; i++) {
+        final source = sources[i];
+        final index = empty[added];
+        progress.value = '${i + 1} / ${sources.length} — ${source.$1}';
+        String? copied;
+        try {
+          if (!supportedAudioExtensions.contains(source.$2) ||
+              (source.$3 == null && source.$4 == null)) {
+            failed++;
+            continue;
+          }
+          copied = 'pad_${index}_${DateTime.now().microsecondsSinceEpoch}.${source.$2}';
+          if (source.$4 != null) {
+            final success = await _supportChannel.invokeMethod<bool>('copyLibraryAudio', {
+              'uri': source.$4, 'destination': pathFor(copied),
+            });
+            if (success != true) throw StateError('Unable to copy audio.');
+          } else {
+            await File(source.$3!).copy(pathFor(copied));
+          }
+          if (!await validateAudioFile(copied)) { failed++; continue; }
+          if (!mounted || cancelled) break;
+          if (!await confirmDuplicateAudio(copied, index)) { skipped++; continue; }
+          if (!mounted || cancelled) break;
+          final pad = pads[index]!;
+          final oldName = pad.name;
+          final oldStart = pad.trimStartMs;
+          final oldEnd = pad.trimEndMs;
+          setState(() {
+            pad.file = copied;
+            pad.name = source.$1.replaceFirst(RegExp(r'\.[^.]+$'), '');
+            pad.trimStartMs = 0;
+            pad.trimEndMs = null;
+          });
+          try {
+            await save();
+          } catch (_) {
+            if (mounted) setState(() {
+              pad.file = null; pad.name = oldName;
+              pad.trimStartMs = oldStart; pad.trimEndMs = oldEnd;
+            });
+            rethrow;
+          }
+          copied = null;
+          added++;
+        } catch (_) {
+          failed++;
+        } finally {
+          await deleteAudio(copied);
+        }
+      }
+    } finally {
+      if (navigator.mounted && progressRoute.isActive) navigator.removeRoute(progressRoute);
+      // Let the dialog detach its listener before disposing the notifier.
+      WidgetsBinding.instance.addPostFrameCallback((_) => progress.dispose());
+    }
+    if (mounted) {
+      final remaining = sources.length - added - skipped - failed;
+      message('Imported $added • Skipped $skipped • Failed $failed'
+        '${remaining > 0 ? ' • Not imported $remaining' : ''}');
+    }
   }
 
   Future<void> assign(int index) async {
