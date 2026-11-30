@@ -12,6 +12,7 @@ root = tree.getroot()
 app = root.find("application")
 if app is None:
     raise RuntimeError("Android application element not found")
+app.set(attr("label"), "Soundboard X")
 if not any(e.get(attr("name")) == "android.permission.INTERNET"
            for e in root.findall("uses-permission")):
     root.insert(0, ET.Element("uses-permission", {
