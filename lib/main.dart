@@ -453,6 +453,31 @@ class _BoardState extends State<Board> {
           if (mounted) message('Could not install the starter sounds.');
         }
       }
+      // Remove only the original factory assignments retired from P13–P16.
+      // User-imported replacements and all other slots remain unchanged.
+      final retired = <String>[];
+      for (final bank in banks) {
+        for (var slot = 12; slot < 16; slot++) {
+          final pad = pads[bank.padKey(slot)]!;
+          final original = 'factory_v1_${bank.id}_$slot.wav';
+          if (pad.file != original) continue;
+          pad.file = null;
+          pad.name = '';
+          pad.loop = false;
+          pad.volume = 1.0;
+          pad.trimStartMs = 0;
+          pad.trimEndMs = null;
+          retired.add(original);
+        }
+      }
+      if (retired.isNotEmpty) {
+        await save();
+        for (final filename in retired) {
+          if (!pads.values.any((pad) => pad.file == filename)) {
+            await deleteAudio(filename);
+          }
+        }
+      }
       if (mounted) setState(() => ready = true);
       await save();
     } catch (e) {
@@ -473,7 +498,7 @@ class _BoardState extends State<Board> {
     try {
       for (var slot = 0; slot < padsPerBank; slot++) {
         final pad = Pad(padPalette[slot % padPalette.length]);
-        if (slot < factorySoundNames.length) {
+        if (slot < 12 && slot < factorySoundNames.length) {
           final filename = 'factory_v1_${id}_$slot.wav';
           written.add(filename);
           await File(pathFor(filename)).writeAsBytes(factorySoundWav(slot), flush: true);
