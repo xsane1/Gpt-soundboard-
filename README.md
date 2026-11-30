@@ -1,14 +1,14 @@
 # SoundPad
 
-A native Flutter soundboard for Android phones. Portrait layout with sixteen square frosted-white RGB pads, no rotary knobs.
+A native Flutter soundboard for Android phones. Portrait layout with twenty-four frosted RGB pads in a full-height 4 × 6 grid, no rotary knobs.
 
 ## Controls
 
 - Tap an empty pad to import an audio file from the phone.
-- Tap an assigned pad to play it; tap it again to stop.
+- Tap an assigned pad to play it; tap it again to restart from the beginning.
 - Hold a pad to rename, replace or remove audio, choose its LED colour, or enable looping.
 - MIX ON enables simultaneous playback. MIX OFF plays one sound at a time.
-- The stop button stops every pad. Imported audio is copied into app storage and settings are saved locally.
+- The stop button stops every pad. Empty pads have no plus icon; tap the pad itself to import audio. Imported audio is copied into app storage and settings are saved locally.
 
 ## Android build
 
