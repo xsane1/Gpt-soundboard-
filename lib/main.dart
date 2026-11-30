@@ -52,7 +52,7 @@ class SoundPadApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) => MaterialApp(
     debugShowCheckedModeBanner: false,
-    title: 'SoundPad',
+    title: 'Soundboard X',
     theme: ThemeData(
       useMaterial3: true,
       fontFamily: 'Roboto',
@@ -211,7 +211,7 @@ class _BoardState extends State<Board> {
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => Navigator.pop(sheetContext, 'choices')),
             ListTile(leading: const Icon(Icons.info_outline),
-              title: const Text('About SoundPad'),
+              title: const Text('About Soundboard X'),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => Navigator.pop(sheetContext, 'about')),
           ]),
@@ -241,7 +241,7 @@ class _BoardState extends State<Board> {
         await readAdConsent();
       } else if (action == 'about') {
         await showDialog<void>(context: context, builder: (dialogContext) => AlertDialog(
-          title: const Text('SoundPad'),
+          title: const Text('Soundboard X'),
           content: const Text('24 sound pads per bank. Import and play local audio. Tap to restart a sound; hold a pad to edit.'),
           actions: [TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Close'))],
         ));
@@ -816,7 +816,7 @@ class _BoardState extends State<Board> {
               child: Row(children: [
                 const SizedBox(width: 25, height: 19, child: CustomPaint(painter: _HeaderMark())),
                 const SizedBox(width: 8),
-                Expanded(child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text('SOUND PAD',
+                Expanded(child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text('SOUNDBOARD X',
                   maxLines: 1, overflow: TextOverflow.ellipsis,
                   style: const TextStyle(color: Color(0xff363e50),
                     fontSize: 19, fontWeight: FontWeight.w800,
