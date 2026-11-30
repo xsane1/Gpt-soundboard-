@@ -105,10 +105,10 @@ class _AudioLibraryPickerState extends State<AudioLibraryPicker> with WidgetsBin
       await stopPreview();
       return;
     }
+    setState(() => previewBusy = true);
     await stopPreview();
     if (!mounted) return;
     final generation = ++previewGeneration;
-    setState(() => previewBusy = true);
     Directory? local;
     AudioPlayer? player;
     StreamSubscription<PlayerState>? subscription;
@@ -160,6 +160,7 @@ class _AudioLibraryPickerState extends State<AudioLibraryPicker> with WidgetsBin
 
   Future<void> choose(AudioPickerChoice choice) async {
     if (previewBusy) return;
+    setState(() => previewBusy = true);
     await stopPreview();
     if (mounted) Navigator.pop(context, choice);
   }
