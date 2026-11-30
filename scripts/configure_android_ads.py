@@ -97,8 +97,24 @@ if play_build:
         }
     }
 """, 1).replace(debug_signing, 'signingConfig = signingConfigs.getByName("release")', 1)
+# Keep the release optimizer enabled and use the app's narrow keep rules.
+if not kotlin.exists():
+    raise RuntimeError("Expected Kotlin Gradle project for R8 configuration")
+release_pattern = r"(?m)^(\s*release\s*\{)[ \t]*$"
+if len(re.findall(release_pattern, source)) != 1:
+    raise RuntimeError("Unexpected generated release build type")
+source = re.sub(release_pattern, lambda match: match.group(1) + """
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )""", source, count=1)
+Path("android/app/proguard-rules.pro").write_text(
+    Path("scripts/proguard-rules.pro").read_text(encoding="utf-8"), encoding="utf-8"
+)
 gradle.write_text(source)
-print("Android API 36, audio-only permissions and advertising configuration applied.")
+print("Android API 36, audio-only permissions, advertising and R8 configured.")
 
 # Keep external support links and installed version available without adding
 # another Flutter plugin or changing the Android package ID.
