@@ -16,6 +16,7 @@ Use Flutter stable (Dart 3.8 or newer) and the Android SDK. From the repository 
 
 ```sh
 flutter create --platforms=android --org com.audioxpert --project-name soundpad .
+python3 scripts/configure_android_ads.py
 flutter pub get
 flutter analyze
 flutter build apk --release
@@ -24,3 +25,7 @@ flutter build apk --release
 Do not use `--overwrite` when generating the Android scaffold. Preserve the existing `lib/main.dart` and `pubspec.yaml`. The generated APK is at `build/app/outputs/flutter-apk/app-release.apk`. For Play Store distribution, configure release signing and build an app bundle separately.
 
 No web app or WebView is used. Device testing is still required.
+
+## Banner ads (test only)
+
+A single Android AdMob test banner is anchored below the bank pad grid and reused when switching banks. The generated Android manifest is configured using `scripts/configure_android_ads.py`. Replace the sample app ID and banner unit IDs and configure applicable consent requirements before production monetization.
