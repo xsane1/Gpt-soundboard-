@@ -990,33 +990,31 @@ class _PhysicalPadPainter extends CustomPainter {
     canvas.save();
     canvas.clipRRect(face);
 
-    // The physical reference has a pale, broad diffuser across the face,
-    // with stronger RGB pigment at the perimeter rather than a dark hot spot.
-    final white = const Color(0xfffafaff);
-    final edgeColor = lit ? Color.lerp(light, Colors.white, .14)!
-        : Color.lerp(tint, Colors.white, .34)!;
-    final innerColor = lit ? Color.lerp(light, white, .78)!
-        : Color.lerp(tint, white, .83)!;
-    final intermediate = lit ? Color.lerp(light, white, .58)!
-        : Color.lerp(tint, white, .65)!;
-    canvas.drawRect(faceRect, Paint()..color = edgeColor);
+    // One continuous frosted surface. RGB is blended into the silicone
+    // across the full face, with no radial spotlight or separate center shape.
+    const milk = Color(0xfff5f6fb);
+    final edgeColor = lit ? Color.lerp(light, milk, .34)!
+        : Color.lerp(tint, milk, .46)!;
+    final centerColor = lit ? Color.lerp(light, milk, .66)!
+        : Color.lerp(tint, milk, .72)!;
+    final transition = Color.lerp(edgeColor, centerColor, .72)!;
+    canvas.drawRect(faceRect, Paint()..shader = LinearGradient(
+      begin: Alignment.topCenter, end: Alignment.bottomCenter,
+      colors: [edgeColor, transition, centerColor, transition, edgeColor],
+      stops: const [0, .19, .50, .81, 1],
+    ).createShader(faceRect));
 
-    // Rounded-rectangle distance from the cap perimeter. Drawing nested
-    // filled faces makes the illuminated area wide and uniformly frosted.
-    final diffuserDepth = faceRect.shortestSide * .29;
-    const layers = 32;
-    for (var step = 0; step <= layers; step++) {
-      final t = step / layers;
-      final d = diffuserDepth * t;
-      final rect = faceRect.deflate(d);
-      final eased = Curves.easeOutCubic.transform(t);
-      final color = eased < .5
-          ? Color.lerp(edgeColor, intermediate, eased * 2)!
-          : Color.lerp(intermediate, innerColor, (eased - .5) * 2)!;
-      final rr = RRect.fromRectAndRadius(rect,
-        Radius.circular((radius - .5 - d * .12).clamp(1.0, radius).toDouble()));
-      canvas.drawRRect(rr, Paint()..color = color);
-    }
+    // Subtle lateral diffusion gently blends the side edges into the
+    // same material. Continuous gradients avoid concentric bands.
+    canvas.drawRect(faceRect, Paint()..shader = LinearGradient(
+      begin: Alignment.centerLeft, end: Alignment.centerRight,
+      colors: [edgeColor.withValues(alpha: .26),
+        edgeColor.withValues(alpha: .06),
+        edgeColor.withValues(alpha: 0),
+        edgeColor.withValues(alpha: .06),
+        edgeColor.withValues(alpha: .26)],
+      stops: const [0, .23, .50, .77, 1],
+    ).createShader(faceRect));
     // Soft, broad reflection through the silicone surface, with no halo.
     canvas.drawRect(faceRect, Paint()..shader = LinearGradient(
       begin: Alignment.topLeft, end: Alignment.bottomRight,
