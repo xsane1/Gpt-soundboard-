@@ -526,8 +526,7 @@ class _FrostPadState extends State<FrostPad> {
   Widget build(BuildContext context) {
     final pad = widget.pad;
     final lit = widget.lit || pressed;
-    final labelColor = lit && pad.colorIndex == 2
-        ? Colors.white : const Color(0xff414b5c);
+    const labelColor = Color(0xff29313e);
 
     return Semantics(
       button: true,
@@ -556,32 +555,31 @@ class _FrostPadState extends State<FrostPad> {
                     travel: travel,
                   ),
                   child: Padding(
-                    padding: EdgeInsets.fromLTRB(10, 8 + 3 * travel, 10, 10 - 3 * travel),
+                    padding: EdgeInsets.fromLTRB(7, 6 + 3 * travel, 7, 6),
                     child: Stack(
                       fit: StackFit.expand,
                       children: [
-                        Align(
-                          alignment: Alignment.topLeft,
-                          child: Text('P${widget.number.toString().padLeft(2, '0')}',
-                            maxLines: 1,
-                            style: TextStyle(fontFamily: 'Roboto', fontSize: 10,
-                              fontWeight: FontWeight.w600, fontStyle: FontStyle.italic,
-                              color: labelColor)),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('P${widget.number.toString().padLeft(2, '0')}',
+                              maxLines: 1,
+                              style: const TextStyle(fontFamily: 'Roboto', fontSize: 9,
+                                height: 1.1, letterSpacing: .45,
+                                fontWeight: FontWeight.w600, color: labelColor)),
+                            if (pad.file != null) ...[
+                              const SizedBox(height: 3),
+                              _SlidingPadLabel(
+                                text: (pad.name.isEmpty ? 'Audio' : pad.name).toUpperCase(),
+                                style: const TextStyle(fontFamily: 'Roboto', fontSize: 10,
+                                  height: 1.15, letterSpacing: .15, color: labelColor,
+                                  fontWeight: FontWeight.w400, fontStyle: FontStyle.italic),
+                              ),
+                            ],
+                          ],
                         ),
-                        if (pad.file != null)
-                          Center(
-                            child: Padding(
-                              padding: const EdgeInsets.only(top: 9),
-                              child: Text(pad.name.isEmpty ? 'Audio' : pad.name,
-                                maxLines: 2, overflow: TextOverflow.ellipsis,
-                                textAlign: TextAlign.center,
-                                style: TextStyle(fontFamily: 'Roboto', fontSize: 13,
-                                  height: 1.05, color: labelColor,
-                                  fontWeight: FontWeight.w800, fontStyle: FontStyle.italic)),
-                            ),
-                          ),
                         if (pad.loop)
-                          Align(alignment: Alignment.bottomRight,
+                          const Align(alignment: Alignment.bottomRight,
                             child: Icon(Icons.repeat, size: 10, color: labelColor)),
                       ],
                     ),
@@ -615,7 +613,7 @@ class _PhysicalPadPainter extends CustomPainter {
     canvas.save();
     canvas.clipRect(bounds);
 
-    final radius = (size.shortestSide * .105).clamp(5.0, 11.0).toDouble();
+    final radius = (size.shortestSide * .047).clamp(2.5, 5.0).toDouble();
     final base = RRect.fromRectAndRadius(
       Rect.fromLTRB(1, 1, size.width - 1, size.height - 1),
       Radius.circular(radius),
@@ -634,36 +632,37 @@ class _PhysicalPadPainter extends CustomPainter {
     canvas.save();
     canvas.clipRRect(face);
 
-    final top = Color.lerp(tint, Colors.white, lit ? .20 : .53)!;
-    final middle = lit ? Color.lerp(light, Colors.white, .19)! : tint;
-    final lower = lit ? Color.lerp(light, tint, .18)!
-        : Color.lerp(tint, Colors.white, .13)!;
+    // Neutral milky silicone with the LED diffused underneath the face.
+    final milk = Color.lerp(const Color(0xffe1e3e7), tint, lit ? .25 : .32)!;
     canvas.drawRect(faceRect, Paint()..shader = LinearGradient(
-      begin: Alignment.topCenter, end: Alignment.bottomCenter,
-      colors: [top, middle, lower], stops: const [0, .53, 1],
+      begin: Alignment.topLeft, end: Alignment.bottomRight,
+      colors: [Color.lerp(milk, Colors.white, .45)!, milk,
+        Color.lerp(milk, const Color(0xffaab0bb), .19)!],
+      stops: const [0, .48, 1],
     ).createShader(faceRect));
 
-    // Broad diffused LED underneath the frosted silicone, not a sharp
-    // circular spotlight or a halo. The translucent surface stays opaque.
-    if (lit) {
-      final ledRect = Rect.fromCenter(
-        center: Offset(faceRect.center.dx, faceRect.top + faceRect.height * .66),
-        width: faceRect.width * 1.35, height: faceRect.height * 1.35);
-      canvas.drawRect(faceRect, Paint()..shader = RadialGradient(
-        colors: [Color.lerp(light, Colors.white, .53)!.withValues(alpha: .70),
-          light.withValues(alpha: .22), light.withValues(alpha: 0)],
-        stops: const [0, .56, 1],
-      ).createShader(ledRect));
-    }
+    final ledRect = Rect.fromCenter(
+      center: Offset(faceRect.center.dx, faceRect.top + faceRect.height * .58),
+      width: faceRect.width * 1.28, height: faceRect.height * 1.28);
+    canvas.drawRect(faceRect, Paint()..shader = RadialGradient(
+      colors: [
+        light.withValues(alpha: lit ? .98 : .16),
+        light.withValues(alpha: lit ? .90 : .12),
+        light.withValues(alpha: lit ? .48 : .05),
+        light.withValues(alpha: lit ? .12 : 0),
+        light.withValues(alpha: 0),
+      ],
+      stops: const [0, .24, .50, .80, 1],
+    ).createShader(ledRect));
 
-    // Soft molded upper surface and lower internal reflection.
+    // Frosted plastic: restrained reflections, not glossy white streaks.
     canvas.drawRect(faceRect, Paint()..shader = LinearGradient(
       begin: Alignment.topCenter, end: Alignment.bottomCenter,
-      colors: [Colors.white.withValues(alpha: lit ? .35 : .65),
-        Colors.white.withValues(alpha: 0),
-        Colors.white.withValues(alpha: .04),
-        Colors.white.withValues(alpha: lit ? .54 : .40)],
-      stops: const [0, .16, .76, 1],
+      colors: [Colors.white.withValues(alpha: .27),
+        Colors.white.withValues(alpha: .05),
+        Colors.white.withValues(alpha: .02),
+        Colors.white.withValues(alpha: .12)],
+      stops: const [0, .20, .80, 1],
     ).createShader(faceRect));
 
     // Subtle inset shading follows actual travel of the cap.
@@ -679,17 +678,13 @@ class _PhysicalPadPainter extends CustomPainter {
     final edge = face.deflate(.8);
     canvas.drawRRect(edge, Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.15
+      ..strokeWidth = .8
       ..shader = LinearGradient(
         begin: Alignment.topLeft, end: Alignment.bottomRight,
         colors: [Colors.white.withValues(alpha: .95),
           Colors.white.withValues(alpha: .37),
           Colors.white.withValues(alpha: .78)],
       ).createShader(faceRect));
-    canvas.drawRRect(face.deflate(2.1), Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = .55
-      ..color = Colors.white.withValues(alpha: .28));
     canvas.restore();
     canvas.restore();
   }
@@ -697,6 +692,124 @@ class _PhysicalPadPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _PhysicalPadPainter old) =>
       old.light != light || old.tint != tint || old.lit != lit || old.travel != travel;
+}
+
+// Animate only overflowing labels. Text is clipped to its own pad.
+class _SlidingPadLabel extends StatelessWidget {
+  const _SlidingPadLabel({required this.text, required this.style});
+  final String text;
+  final TextStyle style;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(builder: (context, constraints) {
+      final painter = TextPainter(
+        text: TextSpan(text: text, style: style),
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+        maxLines: 1,
+      )..layout();
+      final width = painter.width;
+      final height = painter.height;
+      painter.dispose();
+      final overflow = width - constraints.maxWidth;
+      if (overflow <= .5 || MediaQuery.disableAnimationsOf(context)) {
+        return Text(text, style: style, maxLines: 1,
+          softWrap: false, overflow: TextOverflow.ellipsis);
+      }
+      return _MovingLabel(
+        text: text, style: style, textWidth: width,
+        height: height, overflow: overflow,
+      );
+    });
+  }
+}
+
+class _MovingLabel extends StatefulWidget {
+  const _MovingLabel({required this.text, required this.style,
+    required this.textWidth, required this.height, required this.overflow});
+  final String text;
+  final TextStyle style;
+  final double textWidth;
+  final double height;
+  final double overflow;
+
+  @override
+  State<_MovingLabel> createState() => _MovingLabelState();
+}
+
+class _MovingLabelState extends State<_MovingLabel>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController controller;
+  double get travelMs => (widget.overflow / 23 * 1000).clamp(450.0, 180000.0).toDouble();
+  double get cycleMs => 2000 + travelMs * 2;
+
+  @override
+  void initState() {
+    super.initState();
+    controller = AnimationController(vsync: this);
+    restart();
+  }
+
+  void restart() {
+    controller.duration = Duration(milliseconds: cycleMs.round());
+    controller.value = 0;
+    controller.repeat();
+  }
+
+  @override
+  void didUpdateWidget(covariant _MovingLabel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.text != widget.text ||
+        (oldWidget.overflow - widget.overflow).abs() > .5) restart();
+  }
+
+  @override
+  void dispose() {
+    controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      label: widget.text,
+      child: ExcludeSemantics(
+        child: SizedBox(
+          height: widget.height,
+          width: double.infinity,
+          child: ClipRect(
+            child: AnimatedBuilder(
+              animation: controller,
+              child: Text(widget.text, style: widget.style,
+                maxLines: 1, softWrap: false),
+              builder: (context, child) {
+                final t = controller.value * cycleMs;
+                final double fraction;
+                if (t < 1000) {
+                  fraction = 0;
+                } else if (t < 1000 + travelMs) {
+                  fraction = (t - 1000) / travelMs;
+                } else if (t < 2000 + travelMs) {
+                  fraction = 1;
+                } else {
+                  fraction = 1 - (t - 2000 - travelMs) / travelMs;
+                }
+                return Stack(clipBehavior: Clip.hardEdge, children: [
+                  Positioned(
+                    left: -widget.overflow * fraction.clamp(0.0, 1.0).toDouble(),
+                    top: 0,
+                    width: widget.textWidth + 1,
+                    child: child!,
+                  ),
+                ]);
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _HeaderMark extends CustomPainter {
