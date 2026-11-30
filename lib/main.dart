@@ -774,6 +774,99 @@ class _BoardState extends State<Board> {
     return valid == true;
   }
 
+  // Compare actual bytes, not filenames or user-edited pad labels.
+  // Read in small chunks so long tracks do not need to fit in memory.
+  Future<bool> sameAudioContent(File first, File second, int size) async {
+    final left = await first.open();
+    try {
+      final right = await second.open();
+      try {
+        const chunkSize = 64 * 1024;
+        var remaining = size;
+        while (remaining > 0) {
+          final count = remaining < chunkSize ? remaining : chunkSize;
+          final a = await left.read(count);
+          final b = await right.read(count);
+          if (a.length != count || b.length != count) return false;
+          for (var i = 0; i < count; i++) {
+            if (a[i] != b[i]) return false;
+          }
+          remaining -= count;
+        }
+        return true;
+      } finally {
+        await right.close();
+      }
+    } finally {
+      await left.close();
+    }
+  }
+
+  Future<bool> confirmDuplicateAudio(String filename, int targetIndex) async {
+    final candidate = File(pathFor(filename));
+    final size = await candidate.length();
+    final matches = <(String, int, String)>[];
+    final checked = <String, bool>{};
+    for (final bank in banks) {
+      for (var slot = 0; slot < padsPerBank; slot++) {
+        final key = bank.padKey(slot);
+        if (key == targetIndex) continue;
+        final pad = pads[key];
+        final existing = pad?.file;
+        if (existing == null || pad == null) continue;
+        var identicalAudio = checked[existing];
+        if (identicalAudio == null) {
+          final file = File(pathFor(existing));
+          identicalAudio = await file.exists() &&
+              await file.length() == size &&
+              await sameAudioContent(candidate, file, size);
+          checked[existing] = identicalAudio;
+        }
+        if (identicalAudio) {
+          matches.add((bank.name, slot + 1, pad.name));
+        }
+      }
+    }
+    if (!mounted) return false;
+    if (matches.isEmpty) return true;
+    return await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        icon: const Icon(Icons.library_music_outlined),
+        title: const Text('Audio already added'),
+        content: SingleChildScrollView(child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('This audio is already assigned to:'),
+            const SizedBox(height: 12),
+            for (final match in matches)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text(
+                  '${match.$1} · P${match.$2.toString().padLeft(2, '0')}'
+                  '${match.$3.isEmpty ? '' : ' — ${match.$3}'}',
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+              ),
+            const SizedBox(height: 8),
+            const Text('Do you want to add the same audio to this pad as well?'),
+          ],
+        )),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Add anyway'),
+          ),
+        ],
+      ),
+    ) == true;
+  }
+
   Future<void> assign(int index) async {
     if (!ready || editing || stopping || busy.contains(index)) return;
     setState(() { editing = true; busy.add(index); });
@@ -798,6 +891,7 @@ class _BoardState extends State<Board> {
         return;
       }
       if (!mounted) return;
+      if (!await confirmDuplicateAudio(copied, index) || !mounted) return;
       // Only a verified audio file can replace the previous assignment.
       // Import does not load or play a source in just_audio.
       await playbackQueue.catchError((Object _) {});
