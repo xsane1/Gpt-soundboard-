@@ -23,3 +23,38 @@ Developer: AudioXpert (audioxpert123@gmail.com).
 - https://support.google.com/googleplay/android-developer/answer/9859455
 
 The SDK disclosure page describes the current SDK, not necessarily the version resolved by this app. Verify the final AAB and actual configuration before submitting; this checklist does not certify approval.
+
+## Permissions and device support
+
+The generated Android manifest declares INTERNET and optional shared-audio access:
+- READ_MEDIA_AUDIO on Android 13+ (requested only for All Audio).
+- READ_EXTERNAL_STORAGE with maxSdkVersion 32 on older supported versions.
+- Google Mobile Ads may add ACCESS_NETWORK_STATE, AD_ID and other SDK-specific normal permissions. Review the final merged manifest rather than assuming these are the only permissions.
+- Explicitly exclude broad all-files access, write storage, image/video access, microphone, camera, precise/coarse/background location and phone state permissions. IP-based approximate location may still be processed by advertising services.
+- Android app storage and the system document picker handle imported sounds and user-selected ZIP backups. Neither requires broad all-files access.
+- Android 6.0 (API 23) or later is the intended minimum; SDK and dependencies may impose higher constraints. The generated build explicitly targets API 36.
+
+## Manual release builds
+
+Open Actions > Android APK > Run workflow on main. No build runs automatically on push.
+- **test-apk**: sample AdMob IDs, existing APK release download workflow; not for Play upload.
+- **play-aab**: requires your existing upload keystore (or a new upload key for an unpublished app), valid production AdMob IDs and a new version code higher than the highest version code already used in Play Console. Do not reuse a previous version code.
+- Set GitHub repository Actions secrets: PLAY_KEYSTORE_BASE64 (base64 of the upload keystore), PLAY_KEYSTORE_PASSWORD, PLAY_KEY_ALIAS, PLAY_KEY_PASSWORD. Never commit the keystore or passwords; keep a secure offline backup.
+- Set Actions variables ADMOB_APP_ID and ADMOB_BANNER_ID from your AdMob account. Configure UMP messages and Google-optimized banner refresh in AdMob; verify production consent before publishing.
+- The signed AAB is uploaded as a short-lived Actions artifact rather than a public GitHub release. If the artifact quota is exhausted, free quota or use the documented signing configuration to build locally.
+- APK and AAB builds run 64-bit native ELF segment alignment checks; APK builds also verify 16 KiB ZIP alignment and API target. AAB-generated split APK alignment and actual execution on 16 KiB devices must still be checked.
+- Upload the signed AAB to Play internal testing, inspect App Bundle Explorer, the merged permissions and pre-launch report, then fix any issues before production rollout.
+
+## Device and performance release checks (not yet executed)
+- Small Android phone (320–360 dp width), tall modern phone with cutout, 3-button navigation and gesture navigation; check no controls or ad overlap system bars.
+- Landscape, split-screen and tablet/foldable resizing; scroll all 50 pads and open SET, bank manager, trim and audio picker with the keyboard visible. Large font and display scaling: check settings are readable and hardware labels fit.
+- Grant, deny and revoke audio access. Browse folders must continue to work without permission; import valid audio only.
+- Repeated pad triggers, MIX mode, STOP, bank switching, loop and trim; verify both playback and LEDs. Check rapid taps and low-memory devices for crashes, ANRs or delayed audio.
+- Import multiple audio files, reject duplicates, preview and analyze long tracks, backup and restore without losing user data.
+- Test offline playback, network changes, test banners, consent, and foreground/background behavior. Verify actual 16 KiB runtime and 64-bit libraries.
+- Review Play pre-launch report and Android vitals; do not claim performance or policy approval until the actual release has passed testing.
+
+Current Play target and native compatibility references:
+- https://support.google.com/googleplay/android-developer/answer/11926878
+- https://developer.android.com/guide/practices/page-sizes
+- https://developer.android.com/about/versions/16/behavior-changes-16
