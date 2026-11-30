@@ -2062,30 +2062,33 @@ class _RunningKeyBorder extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     if (size.width <= 2 || size.height <= 2) return;
-    final outline = Path()..addRRect(RRect.fromRectAndRadius(
+    final outline = RRect.fromRectAndRadius(
       Rect.fromLTWH(1, 1, size.width - 2, size.height - 2),
       const Radius.circular(1.6),
-    ));
-    final metric = outline.computeMetrics().first;
-    final length = metric.length;
-    final head = phase.value * length;
-    const segments = 12;
-    final trail = length * .27;
+    );
+    // A continuous sweep shader models light diffused through a translucent
+    // key rim. Both ends return to the same base color, including at the seam.
+    final illumination = SweepGradient(
+      colors: const [
+        Color(0xffbc91ff),
+        Color(0xffbc91ff),
+        Color(0xffc69aff),
+        Color(0xffddbaff),
+        Color(0xffeed6ff),
+        Color(0xffddbaff),
+        Color(0xffc69aff),
+        Color(0xffbc91ff),
+        Color(0xffbc91ff),
+      ],
+      stops: const [0, .045, .095, .15, .20, .25, .305, .355, 1],
+      transform: GradientRotation(phase.value * 6.283185307179586),
+    ).createShader(Offset.zero & size);
     final paint = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.6
-      ..strokeCap = StrokeCap.round
-      ..isAntiAlias = true;
-    for (var i = 0; i < segments; i++) {
-      final start = (head - trail + trail * i / segments) % length;
-      final finish = start + trail / segments;
-      paint.color = Color.lerp(const Color(0xffbc91ff),
-        const Color(0xfff8eaff), (i + 1) / segments)!;
-      canvas.drawPath(metric.extractPath(start, finish.clamp(0.0, length).toDouble()), paint);
-      if (finish > length) {
-        canvas.drawPath(metric.extractPath(0, finish - length), paint);
-      }
-    }
+      ..isAntiAlias = true
+      ..shader = illumination;
+    canvas.drawRRect(outline, paint);
   }
 
   @override
