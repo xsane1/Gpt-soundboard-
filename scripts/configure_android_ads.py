@@ -1,10 +1,13 @@
 """Configure the generated Android Flutter project for AdMob test banners."""
 from pathlib import Path
+import os
 import re
 import xml.etree.ElementTree as ET
 
 ANDROID = "http://schemas.android.com/apk/res/android"
 ET.register_namespace("android", ANDROID)
+TOOLS = "http://schemas.android.com/tools"
+ET.register_namespace("tools", TOOLS)
 attr = lambda name: f"{{{ANDROID}}}{name}"
 path = Path("android/app/src/main/AndroidManifest.xml")
 tree = ET.parse(path)
@@ -33,7 +36,24 @@ meta = next((e for e in app.findall("meta-data")
 if meta is None:
     meta = ET.SubElement(app, "meta-data")
 meta.set(attr("name"), "com.google.android.gms.ads.APPLICATION_ID")
-meta.set(attr("value"), "ca-app-pub-3940256099942544~3347511713")
+play_build = os.environ.get("SOUNDBOARD_PLAY_BUILD") == "1"
+app_id = os.environ.get("ADMOB_APP_ID", "") if play_build else "ca-app-pub-3940256099942544~3347511713"
+if not re.fullmatch(r"ca-app-pub-\d{16}~\d{10}", app_id) or (play_build and app_id.startswith("ca-app-pub-3940256099942544~")):
+    raise RuntimeError("Configure the production AdMob app ID before building for Play.")
+meta.set(attr("value"), app_id)
+# Audio import and playback do not need these sensitive permissions, including
+# if an optional transitive SDK tries to contribute them.
+for permission_name in ("MANAGE_EXTERNAL_STORAGE", "WRITE_EXTERNAL_STORAGE",
+                        "READ_MEDIA_IMAGES", "READ_MEDIA_VIDEO", "READ_MEDIA_VISUAL_USER_SELECTED",
+                        "RECORD_AUDIO", "CAMERA", "ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION",
+                        "ACCESS_BACKGROUND_LOCATION", "READ_PHONE_STATE"):
+    name = "android.permission." + permission_name
+    for entry in list(root.findall("uses-permission")):
+        if entry.get(attr("name")) == name:
+            root.remove(entry)
+    root.insert(0, ET.Element("uses-permission", {
+        attr("name"): name, "{" + TOOLS + "}node": "remove"
+    }))
 ET.indent(tree, space="    ")
 tree.write(path, encoding="utf-8", xml_declaration=True)
 
@@ -48,8 +68,37 @@ if kotlin.exists():
 else:
     source = re.sub(r"(?m)^(\s*minSdk(?:Version)?\s*(?:=\s*)?)flutter\.minSdkVersion\s*$",
                     r"\g<1>Math.max(flutter.minSdkVersion, 23)", source)
+# Explicitly pin the Play target rather than rely on Flutter defaults.
+if kotlin.exists():
+    source, compile_count = re.subn(r"(?m)^(\s*compileSdk\s*=\s*)[^\n]+", r"\g<1>36", source, count=1)
+    source, target_count = re.subn(r"(?m)^(\s*targetSdk\s*=\s*)[^\n]+", r"\g<1>36", source, count=1)
+else:
+    source, compile_count = re.subn(r"(?m)^(\s*compileSdk(?:Version)?\s*(?:=\s*)?)[^\n]+", r"\g<1>36", source, count=1)
+    source, target_count = re.subn(r"(?m)^(\s*targetSdk(?:Version)?\s*(?:=\s*)?)[^\n]+", r"\g<1>36", source, count=1)
+if compile_count != 1 or target_count != 1:
+    raise RuntimeError("Could not pin Android SDK 36")
+if play_build:
+    if not kotlin.exists():
+        raise RuntimeError("Expected Kotlin Gradle project for signed Play release")
+    for key in ("PLAY_KEYSTORE_PATH", "PLAY_KEYSTORE_PASSWORD", "PLAY_KEY_ALIAS", "PLAY_KEY_PASSWORD"):
+        if not os.environ.get(key):
+            raise RuntimeError("Missing signing configuration: " + key)
+    marker = "android {"
+    debug_signing = 'signingConfig = signingConfigs.getByName("debug")'
+    if marker not in source or debug_signing not in source:
+        raise RuntimeError("Unexpected generated Gradle signing layout")
+    source = source.replace(marker, marker + """
+    signingConfigs {
+        create("release") {
+            storeFile = file(System.getenv("PLAY_KEYSTORE_PATH"))
+            storePassword = System.getenv("PLAY_KEYSTORE_PASSWORD")
+            keyAlias = System.getenv("PLAY_KEY_ALIAS")
+            keyPassword = System.getenv("PLAY_KEY_PASSWORD")
+        }
+    }
+""", 1).replace(debug_signing, 'signingConfig = signingConfigs.getByName("release")', 1)
 gradle.write_text(source)
-print("AdMob sample app ID and internet permission configured.")
+print("Android API 36, audio-only permissions and advertising configuration applied.")
 
 # Keep external support links and installed version available without adding
 # another Flutter plugin or changing the Android package ID.
