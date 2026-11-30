@@ -259,11 +259,6 @@ class _BoardState extends State<Board> {
     if (!ready || editing || stopping) return;
     setState(() => editing = true);
     try {
-      String? version;
-      try {
-        version = await _supportChannel.invokeMethod<String>('version');
-      } catch (_) {}
-      if (!mounted) return;
       final action = await showModalBottomSheet<String>(
         context: context,
         showDragHandle: true,
@@ -314,10 +309,6 @@ class _BoardState extends State<Board> {
                 title: const Text('Privacy choices'),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => Navigator.pop(sheetContext, 'choices')),
-            ListTile(leading: const Icon(Icons.info_outline),
-              title: const Text('About Soundboard X'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => Navigator.pop(sheetContext, 'about')),
             const SizedBox(height: 12),
             Container(
               width: double.infinity,
@@ -336,16 +327,6 @@ class _BoardState extends State<Board> {
                 connectRow(Icons.mail_outline, 'Email', 'audioxpert123@gmail.com', const Color(0xff365fba), 'email'),
               ]),
             ),
-            const SizedBox(height: 20),
-            const Text.rich(TextSpan(
-              text: 'Developed by ',
-              style: TextStyle(fontWeight: FontWeight.w700, color: _headerInk),
-              children: [TextSpan(text: 'AudioXpert', style: TextStyle(color: Color(0xff6153a7)))],
-            )),
-            const SizedBox(height: 5),
-            Text('Soundboard X • Audio & Lighting Tools' + (version == null ? '' : ' • v$version'),
-              textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 11, color: Color(0xff657085))),
           ]),
             ),
           ),
@@ -395,12 +376,6 @@ class _BoardState extends State<Board> {
         });
         await dismissed.future;
         await readAdConsent();
-      } else if (action == 'about') {
-        await showDialog<void>(context: context, builder: (dialogContext) => AlertDialog(
-          title: const Text('Soundboard X'),
-          content: const Text('50 sound pads per bank. Scroll vertically to access all pads. Import and play local audio. Tap to restart a sound; hold a pad to edit.'),
-          actions: [TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Close'))],
-        ));
       }
     } catch (_) {
       message('Could not open settings.');
