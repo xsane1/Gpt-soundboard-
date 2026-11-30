@@ -742,6 +742,8 @@ class _BoardState extends State<Board> {
                           key: ValueKey(index),
                           number: i + 1, pad: pads[index]!,
                           lit: !stopping && (active.contains(index) || pending.containsKey(index)),
+                          playing: !stopping && players[index]?.playing == true &&
+                              players[index]?.processingState != ProcessingState.completed,
                           onTap: () => trigger(index), onHold: () => edit(index),
                         );
                       },
@@ -863,18 +865,56 @@ class _TestBankBannerState extends State<_TestBankBanner> {
 
 class FrostPad extends StatefulWidget {
   const FrostPad({super.key, required this.number, required this.pad,
-    required this.lit, required this.onTap, required this.onHold});
+    required this.lit, required this.playing, required this.onTap, required this.onHold});
   final int number;
   final Pad pad;
   final bool lit;
+  final bool playing;
   final VoidCallback onTap;
   final VoidCallback onHold;
   @override
   State<FrostPad> createState() => _FrostPadState();
 }
 
-class _FrostPadState extends State<FrostPad> {
+class _FrostPadState extends State<FrostPad> with SingleTickerProviderStateMixin {
   bool pressed = false;
+  late final AnimationController pulse;
+  bool reduceMotion = false;
+
+  @override
+  void initState() {
+    super.initState();
+    pulse = AnimationController(vsync: this,
+      duration: const Duration(milliseconds: 850), value: 1);
+  }
+
+  void syncPulse() {
+    if (widget.playing && !reduceMotion) {
+      if (!pulse.isAnimating) pulse.repeat(reverse: true);
+    } else {
+      pulse.stop();
+      pulse.value = 1;
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    reduceMotion = MediaQuery.disableAnimationsOf(context);
+    syncPulse();
+  }
+
+  @override
+  void didUpdateWidget(covariant FrostPad oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.playing != widget.playing) syncPulse();
+  }
+
+  @override
+  void dispose() {
+    pulse.dispose();
+    super.dispose();
+  }
 
   void setPressed(bool value) {
     if (mounted && pressed != value) setState(() => pressed = value);
@@ -911,6 +951,7 @@ class _FrostPadState extends State<FrostPad> {
                     tint: idleColors[pad.colorIndex],
                     lit: lit,
                     travel: travel,
+                    pulse: widget.playing && !pressed && !reduceMotion ? pulse : null,
                   ),
                   child: Padding(
                     padding: EdgeInsets.fromLTRB(7, 6 + 3 * travel, 7, 6),
@@ -955,14 +996,15 @@ class _FrostPadState extends State<FrostPad> {
 // Paint a solid, shallow translucent key cap. All illumination is clipped
 // to the cap silhouette; no glow, coloured shadow or blur outside the pad.
 class _PhysicalPadPainter extends CustomPainter {
-  const _PhysicalPadPainter({
+  _PhysicalPadPainter({
     required this.light, required this.tint,
-    required this.lit, required this.travel,
-  });
+    required this.lit, required this.travel, this.pulse,
+  }) : super(repaint: pulse);
   final Color light;
   final Color tint;
   final bool lit;
   final double travel;
+  final Animation<double>? pulse;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -993,10 +1035,16 @@ class _PhysicalPadPainter extends CustomPainter {
     // One continuous frosted surface. RGB is blended into the silicone
     // across the full face, with no radial spotlight or separate center shape.
     const milk = Color(0xfff5f6fb);
-    final edgeColor = lit ? Color.lerp(light, milk, .34)!
-        : Color.lerp(tint, milk, .46)!;
-    final centerColor = lit ? Color.lerp(light, milk, .66)!
-        : Color.lerp(tint, milk, .72)!;
+    // A soft 1.7 second breathing cycle changes only the internal LED
+    // intensity. A pressed key stays at full intensity for clear feedback.
+    final intensity = Curves.easeInOut.transform(pulse?.value ?? 1.0);
+    final idleEdge = Color.lerp(tint, milk, .46)!;
+    final idleCenter = Color.lerp(tint, milk, .72)!;
+    final level = .48 + .52 * intensity;
+    final edgeColor = lit ? Color.lerp(idleEdge, Color.lerp(light, milk, .34)!, level)!
+        : idleEdge;
+    final centerColor = lit ? Color.lerp(idleCenter, Color.lerp(light, milk, .66)!, level)!
+        : idleCenter;
     final transition = Color.lerp(edgeColor, centerColor, .72)!;
     canvas.drawRect(faceRect, Paint()..shader = LinearGradient(
       begin: Alignment.topCenter, end: Alignment.bottomCenter,
@@ -1050,7 +1098,7 @@ class _PhysicalPadPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _PhysicalPadPainter old) =>
-      old.light != light || old.tint != tint || old.lit != lit || old.travel != travel;
+      old.light != light || old.tint != tint || old.lit != lit || old.travel != travel || old.pulse != pulse;
 }
 
 // Animate only overflowing labels. Text is clipped to its own pad.
