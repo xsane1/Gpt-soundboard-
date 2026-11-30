@@ -450,51 +450,49 @@ class _BoardState extends State<Board> {
                   )),
               ]),
             ),
-            Expanded(child: Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(19),
-                gradient: const LinearGradient(
-                  begin: Alignment.topLeft, end: Alignment.bottomRight,
-                  colors: [Color(0xffd1d7e4), Color(0xffe9edf5), Color(0xffcdd4e2)]),
-                border: Border.all(color: Colors.white.withValues(alpha: .92), width: 1.4),
-              ),
-              child: !ready ? const Center(child: CircularProgressIndicator()) :
-                LayoutBuilder(builder: (context, size) {
-                  const gap = 7.0;
-                  // Use one identical dimension for both axes. Tall screens
-                  // distribute excess height between rows, never stretch pads.
-                  final widthSide = (size.maxWidth - 3 * gap) / 4;
-                  final heightSide = (size.maxHeight - 5 * gap) / 6;
-                  final side = (widthSide < heightSide ? widthSide : heightSide)
-                      .clamp(1.0, double.infinity).toDouble();
-                  final gridWidth = 4 * side + 3 * gap;
-                  final extra = (size.maxHeight - 6 * side - 5 * gap)
-                      .clamp(0.0, double.infinity).toDouble();
-                  final rowGap = gap + extra / 6;
-                  final edge = extra / 12;
-                  return Align(
-                    alignment: Alignment.topCenter,
-                    child: SizedBox(
-                      width: gridWidth,
-                      height: size.maxHeight,
-                      child: GridView.builder(
-                    padding: EdgeInsets.symmetric(vertical: edge),
-                    physics: const NeverScrollableScrollPhysics(),
-                    itemCount: pads.length,
-                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: 4, crossAxisSpacing: gap,
-                      mainAxisSpacing: rowGap, mainAxisExtent: side,
+            Expanded(child: LayoutBuilder(builder: (context, size) {
+              const gap = 4.0;
+              const inset = 5.0;
+              const border = 1.4;
+              const frameSpace = 2 * (inset + border);
+              final widthSide = (size.maxWidth - frameSpace - 3 * gap) / 4;
+              final heightSide = (size.maxHeight - frameSpace - 5 * gap) / 6;
+              final side = (widthSide < heightSide ? widthSide : heightSide)
+                  .clamp(1.0, double.infinity).toDouble();
+              final gridWidth = 4 * side + 3 * gap;
+              final gridHeight = 6 * side + 5 * gap;
+              // Keep every inter-pad gap identical, regardless of screen ratio.
+              return Align(
+                alignment: Alignment.topCenter,
+                child: Container(
+                  width: gridWidth + frameSpace,
+                  height: gridHeight + frameSpace,
+                  padding: const EdgeInsets.all(inset),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(19),
+                    gradient: const LinearGradient(
+                      begin: Alignment.topLeft, end: Alignment.bottomRight,
+                      colors: [Color(0xffd1d7e4), Color(0xffe9edf5), Color(0xffcdd4e2)]),
+                    border: Border.all(color: Colors.white.withValues(alpha: .92), width: border),
+                  ),
+                  child: !ready ? const Center(child: CircularProgressIndicator()) :
+                    GridView.builder(
+                      padding: EdgeInsets.zero,
+                      physics: const NeverScrollableScrollPhysics(),
+                      itemCount: pads.length,
+                      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: 4, crossAxisSpacing: gap,
+                        mainAxisSpacing: gap, childAspectRatio: 1,
+                      ),
+                      itemBuilder: (context, i) => FrostPad(
+                        number: i + 1, pad: pads[i],
+                        lit: !stopping && (active.contains(i) || pending.containsKey(i)),
+                        onTap: () => trigger(i), onHold: () => edit(i),
+                      ),
                     ),
-                    itemBuilder: (context, i) => FrostPad(
-                      number: i + 1, pad: pads[i],
-                      lit: !stopping && (active.contains(i) || pending.containsKey(i)),
-                      onTap: () => trigger(i), onHold: () => edit(i),
-                    ),
-                  )));
-                }),
-            )),
+                ),
+              );
+            })),
           ]),
         ),
         ),
