@@ -11,13 +11,16 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
           flutter-version: '3.41.9'
-      - name: Report Flutter toolchain
-        run: flutter --version
+      - name: Configure and report Flutter toolchain
+        run: |
+          flutter config --jdk-dir="$JAVA_HOME"
+          java -version
+          flutter --version
       - name: Generate Android platform
         run: |
           cp lib/main.dart /tmp/soundpad-main.dart
@@ -27,7 +30,9 @@ jobs:
           cp /tmp/soundpad-pubspec.yaml pubspec.yaml
           rm -f test/widget_test.dart
           python3 scripts/configure_android_ads.py
+          printf '\norg.gradle.java.home=%s\n' "$JAVA_HOME" >> android/gradle.properties
           flutter pub get
+          (cd android && ./gradlew --version)
       - name: Analyze
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
       - name: Build APK
