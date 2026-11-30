@@ -569,22 +569,7 @@ class _BoardState extends State<Board> {
   }
 
   Widget bankKey(IconData icon, String label, VoidCallback? onTap) {
-    return Semantics(button: true, label: label,
-      child: GestureDetector(
-        onTap: onTap,
-        child: Container(
-          width: 44, height: 44,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(6),
-            gradient: const LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
-              colors: [Color(0xfffafbfc), Color(0xffcbd1dd)]),
-            border: Border.all(color: Colors.white, width: 1.2),
-          ),
-          child: Icon(icon, size: 23, color: onTap == null
-              ? const Color(0xffa2a8b0) : const Color(0xff46505d)),
-        ),
-      ),
-    );
+    return _PhysicalBankKey(icon: icon, label: label, onTap: onTap);
   }
 
   Widget bankPanel() {
@@ -995,6 +980,72 @@ class _FrostPadState extends State<FrostPad> with SingleTickerProviderStateMixin
 
 // Paint a solid, shallow translucent key cap. All illumination is clipped
 // to the cap silhouette; no glow, coloured shadow or blur outside the pad.
+class _PhysicalBankKey extends StatefulWidget {
+  const _PhysicalBankKey({required this.icon, required this.label, this.onTap});
+  final IconData icon;
+  final String label;
+  final VoidCallback? onTap;
+
+  @override
+  State<_PhysicalBankKey> createState() => _PhysicalBankKeyState();
+}
+
+class _PhysicalBankKeyState extends State<_PhysicalBankKey> {
+  bool pressed = false;
+
+  void setPressed(bool value) {
+    if (mounted && pressed != value) setState(() => pressed = value);
+  }
+
+  @override
+  void didUpdateWidget(covariant _PhysicalBankKey oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.onTap == null) pressed = false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = widget.onTap != null;
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      label: widget.label,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: enabled ? (_) => setPressed(true) : null,
+        onTapUp: enabled ? (_) => setPressed(false) : null,
+        onTapCancel: enabled ? () => setPressed(false) : null,
+        onTap: widget.onTap,
+        child: SizedBox(
+          width: 44,
+          height: 44,
+          child: TweenAnimationBuilder<double>(
+            tween: Tween<double>(end: pressed ? 1.0 : 0.0),
+            duration: Duration(milliseconds: pressed ? 32 : 85),
+            curve: Curves.easeOut,
+            builder: (context, travel, child) => ClipRect(
+              child: CustomPaint(
+                painter: _PhysicalPadPainter(
+                  light: const Color(0xff8a79fa),
+                  tint: const Color(0xffdce1eb),
+                  lit: enabled && pressed,
+                  travel: travel,
+                ),
+                child: Transform.translate(
+                  offset: Offset(0, -1.65 + 3.0 * travel),
+                  child: Center(child: child),
+                ),
+              ),
+            ),
+            child: Icon(widget.icon, size: 23, color: enabled
+              ? const Color(0xff46505d) : const Color(0xffa2a8b0)),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _PhysicalPadPainter extends CustomPainter {
   _PhysicalPadPainter({
     required this.light, required this.tint,
