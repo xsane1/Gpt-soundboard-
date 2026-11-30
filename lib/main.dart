@@ -1603,28 +1603,80 @@ class _TestBankBanner extends StatefulWidget {
   State<_TestBankBanner> createState() => _TestBankBannerState();
 }
 
-class _TestBankBannerState extends State<_TestBankBanner> {
+class _TestBankBannerState extends State<_TestBankBanner> with WidgetsBindingObserver {
   // Google sample IDs: these request test creatives, never production ads.
   static const _fixedTestId = 'ca-app-pub-3940256099942544/6300978111';
   static const _adaptiveTestId = 'ca-app-pub-3940256099942544/9214589741';
   BannerAd? _banner;
   AdSize? _size;
   bool _loaded = false;
+  bool _requesting = false;
+  Timer? _retry;
+  int _failures = 0;
+  bool get _foreground => WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed ||
+      WidgetsBinding.instance.lifecycleState == null;
 
   @override
   void initState() {
     super.initState();
-    unawaited(_load());
+    WidgetsBinding.instance.addObserver(this);
+    if (_foreground) unawaited(_load());
+    else _scheduleRetry();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) {
+      _retry?.cancel();
+      _retry = null;
+    } else if (!_loaded && _banner == null && !_requesting) {
+      if (_failures == 0) {
+        unawaited(_load());
+      } else {
+        _scheduleRetry();
+      }
+    }
+  }
+
+  // Manual retry for the sample/test banner only. For production units with
+  // AdMob automatic refresh enabled, rely on the SDK's refresh instead.
+  void _scheduleRetry() {
+    if (!mounted || !_foreground || _loaded || _banner != null || _retry != null) return;
+    const delays = <int>[60, 120, 240, 300];
+    final step = (_failures - 1).clamp(0, delays.length - 1).toInt();
+    _retry = Timer(Duration(seconds: delays[step]), () {
+      _retry = null;
+      if (mounted && _foreground) unawaited(_load());
+    });
+  }
+
+  void _failed(BannerAd? banner) {
+    if (!mounted || (banner != null && !identical(_banner, banner))) return;
+    final wasLoaded = _loaded;
+    _banner = null;
+    _failures++;
+    setState(() => _loaded = false);
+    if (banner != null) {
+      if (wasLoaded) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(banner.dispose()));
+      } else {
+        unawaited(banner.dispose());
+      }
+    }
+    _scheduleRetry();
   }
 
   Future<void> _load() async {
+    if (!mounted || !_foreground || _requesting || _banner != null) return;
+    _requesting = true;
     try {
       await MobileAds.instance.initialize();
       if (!mounted) return;
       final fixed = widget.availableWidth >= AdSize.banner.width;
       final AdSize? size = fixed ? AdSize.banner :
           await AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize(widget.availableWidth);
-      if (!mounted || size == null) return;
+      if (!mounted || !_foreground) return;
+      if (size == null) { _failed(null); return; }
       setState(() => _size = size);
       final banner = BannerAd(
         adUnitId: fixed ? _fixedTestId : _adaptiveTestId,
@@ -1633,29 +1685,31 @@ class _TestBankBannerState extends State<_TestBankBanner> {
         listener: BannerAdListener(
           onAdLoaded: (ad) {
             if (!mounted || !identical(_banner, ad)) return;
+            _retry?.cancel();
+            _retry = null;
+            _failures = 0;
             setState(() => _loaded = true);
           },
           onAdFailedToLoad: (ad, error) {
-            if (identical(_banner, ad)) {
-              _banner = null;
-              if (mounted) setState(() => _loaded = false);
-              unawaited(ad.dispose());
-            }
+            if (identical(_banner, ad)) _failed(_banner);
           },
         ),
       );
       _banner = banner;
       await banner.load();
     } catch (_) {
-      final banner = _banner;
-      _banner = null;
-      if (banner != null) await banner.dispose();
-      if (mounted) setState(() => _loaded = false);
+      if (mounted) _failed(_banner);
+    } finally {
+      _requesting = false;
+      if (mounted && !_loaded && _banner == null) _scheduleRetry();
     }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _retry?.cancel();
+    _retry = null;
     final banner = _banner;
     _banner = null;
     if (banner != null) unawaited(banner.dispose());
