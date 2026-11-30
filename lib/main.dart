@@ -42,10 +42,7 @@ const idleColors = <Color>[
   Color(0xfff2dfba), Color(0xfff4c8d5),
 ];
 // A single ice-lavender hardware finish for every header control.
-const _headerTint = Color(0xffc9c3e5);
-const _headerLight = Color(0xff9483df);
 const _headerInk = Color(0xff45435b);
-const _headerDisabledInk = Color(0xff9692a7);
 
 const padsPerBank = 50;
 const legacyPadsPerBank = 24;
@@ -1425,33 +1422,21 @@ class _BoardState extends State<Board> {
         bankKey(Icons.chevron_left, 'Previous bank',
           enabled && banks.length > 1 ? () => stepBank(-1) : null),
         const SizedBox(width: 6),
-        Expanded(child: GestureDetector(
+        Expanded(child: _PhysicalBankKey(
+          label: 'Bank ${bankIndex + 1} of ${banks.length}, ${currentBank.name}. Manage banks',
           onTap: enabled ? manageBanks : null,
           onLongPress: enabled ? manageBanks : null,
-          child: Container(
-            height: 44,
-            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(5),
-              border: Border.all(color: const Color(0xffa8a2c0), width: 1.1),
-              gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
-                colors: [Color.lerp(_headerTint, const Color(0xff89849e), .22)!,
-                  Color.lerp(_headerTint, const Color(0xfff5f6fb), .64)!,
-                  Color.lerp(_headerTint, const Color(0xfff5f6fb), .46)!],
-                stops: const [0, .48, 1]),
-              boxShadow: const [BoxShadow(color: Color(0x80ffffff),
-                offset: Offset(0, 1), blurRadius: 0)],
-            ),
-            child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-              Text('BANK ${(bankIndex + 1).toString().padLeft(2, '0')} / ${banks.length.toString().padLeft(2, '0')}  ·  50 PADS',
-                maxLines: 1, style: const TextStyle(fontSize: 9, height: 1.1,
-                  fontWeight: FontWeight.w600, letterSpacing: .7, color: _headerInk)),
-              const SizedBox(height: 2),
-              Text(currentBank.name.toUpperCase(), maxLines: 1, overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontFamily: 'monospace', fontSize: 13, height: 1.1,
-                  fontWeight: FontWeight.w700, color: _headerInk)),
-            ]),
-          ),
+          wide: true,
+          content: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+            Text('BANK ${(bankIndex + 1).toString().padLeft(2, '0')} / ${banks.length.toString().padLeft(2, '0')}  ·  50 PADS',
+              maxLines: 1, overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 9, height: 1.1,
+                fontWeight: FontWeight.w600, letterSpacing: .7)),
+            const SizedBox(height: 2),
+            Text(currentBank.name.toUpperCase(), maxLines: 1, overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontFamily: 'monospace', fontSize: 13, height: 1.1,
+                fontWeight: FontWeight.w700)),
+          ]),
         )),
         const SizedBox(width: 6),
         bankKey(Icons.chevron_right, 'Next bank',
@@ -1942,12 +1927,14 @@ class _UtilityKeyState extends State<_UtilityKey> {
 }
 
 class _PhysicalBankKey extends StatefulWidget {
-  const _PhysicalBankKey({required this.icon, required this.label, this.onTap, this.size = 44, this.faceSize});
-  final IconData icon;
+  const _PhysicalBankKey({this.icon, this.content, required this.label,
+    this.onTap, this.onLongPress, this.wide = false});
+  final IconData? icon;
+  final Widget? content;
   final String label;
   final VoidCallback? onTap;
-  final double size;
-  final double? faceSize;
+  final VoidCallback? onLongPress;
+  final bool wide;
 
   @override
   State<_PhysicalBankKey> createState() => _PhysicalBankKeyState();
@@ -1963,50 +1950,91 @@ class _PhysicalBankKeyState extends State<_PhysicalBankKey> {
   @override
   void didUpdateWidget(covariant _PhysicalBankKey oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.onTap == null) pressed = false;
+    if (widget.onTap == null && widget.onLongPress == null) pressed = false;
   }
 
   @override
   Widget build(BuildContext context) {
-    final enabled = widget.onTap != null;
+    final enabled = widget.onTap != null || widget.onLongPress != null;
     return Semantics(
       button: true,
       enabled: enabled,
       label: widget.label,
+      excludeSemantics: true,
+      onTap: widget.onTap,
+      onLongPress: widget.onLongPress,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTapDown: enabled ? (_) => setPressed(true) : null,
         onTapUp: enabled ? (_) => setPressed(false) : null,
         onTapCancel: enabled ? () => setPressed(false) : null,
         onTap: widget.onTap,
+        onLongPress: widget.onLongPress == null ? null : () {
+          setPressed(false);
+          widget.onLongPress?.call();
+        },
         child: SizedBox(
-          width: widget.size,
-          height: widget.size,
-          child: Center(child: SizedBox(
-            width: widget.faceSize ?? widget.size,
-            height: widget.faceSize ?? widget.size,
-            child: TweenAnimationBuilder<double>(
+          width: widget.wide ? double.infinity : 44,
+          height: 44,
+          child: TweenAnimationBuilder<double>(
             tween: Tween<double>(end: pressed ? 1.0 : 0.0),
-            duration: Duration(milliseconds: pressed ? 32 : 85),
+            duration: Duration(milliseconds: pressed ? 35 : 90),
             curve: Curves.easeOut,
-            builder: (context, travel, child) => ClipRect(
-              child: CustomPaint(
-                painter: _PhysicalPadPainter(
-                  light: _headerLight,
-                  tint: _headerTint,
-                  lit: enabled && pressed,
-                  travel: travel,
-                ),
-                child: Transform.translate(
-                  offset: Offset(0, -1.65 + 3.0 * travel),
-                  child: Center(child: child),
-                ),
-              ),
-            ),
-            child: Icon(widget.icon, size: widget.faceSize == null ? 23 : 17, color: enabled
-              ? _headerInk : _headerDisabledInk),
+            builder: (context, travel, _) {
+              final ink = enabled
+                  ? Color.lerp(const Color(0xffd9c7ff), const Color(0xfff4dfff), travel)!
+                  : const Color(0xffa6a0b2);
+              return Stack(
+                clipBehavior: Clip.hardEdge,
+                children: [
+                  Positioned.fill(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: const Color(0xff9690a8),
+                        borderRadius: BorderRadius.circular(3),
+                        border: Border.all(color: const Color(0xff81758f), width: .7),
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    left: 1, right: 1, top: 1 + 3 * travel, height: 40,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(2.5),
+                        color: enabled
+                            ? Color.lerp(const Color(0xffb29be7), const Color(0xffad65ff), travel)
+                            : const Color(0xffaaa2bb),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.all(2),
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(1.3),
+                            gradient: const LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [Color(0xff494653), Color(0xff252330)],
+                            ),
+                          ),
+                          child: Padding(
+                            padding: EdgeInsets.symmetric(horizontal: widget.wide ? 6 : 0),
+                            child: Center(
+                              child: DefaultTextStyle(
+                                style: TextStyle(color: ink),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                child: widget.content ?? Icon(widget.icon, size: 23, color: ink),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            },
           ),
-          )),
         ),
       ),
     );
