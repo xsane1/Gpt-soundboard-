@@ -201,6 +201,13 @@ class _BoardState extends State<Board> {
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             const Padding(padding: EdgeInsets.all(12), child: Text('SETUP',
               style: TextStyle(fontWeight: FontWeight.w700, letterSpacing: 2))),
+            SwitchListTile(
+              secondary: const Icon(Icons.layers_outlined),
+              title: const Text('Mix sounds'),
+              subtitle: const Text('Play multiple pads together'),
+              value: mix,
+              onChanged: (value) => Navigator.pop(sheetContext, value ? 'mix-on' : 'mix-off'),
+            ),
             ListTile(leading: const Icon(Icons.shield_outlined),
               title: const Text('Privacy information'),
               trailing: const Icon(Icons.chevron_right),
@@ -218,7 +225,12 @@ class _BoardState extends State<Board> {
         ),
       );
       if (!mounted) return;
-      if (action == 'privacy') {
+      if (action == 'mix-on' || action == 'mix-off') {
+        await stopAll();
+        if (!mounted) return;
+        setState(() => mix = action == 'mix-on');
+        await save();
+      } else if (action == 'privacy') {
         await showDialog<void>(context: context, builder: (dialogContext) => AlertDialog(
           title: const Text('Privacy information'),
           content: const SingleChildScrollView(child: Text(
@@ -821,36 +833,17 @@ class _BoardState extends State<Board> {
                   style: const TextStyle(color: Color(0xff363e50),
                     fontSize: 19, fontWeight: FontWeight.w800,
                     fontStyle: FontStyle.italic, letterSpacing: 1.7)))),
-                const SizedBox(width: 7),
-                const Text('MIX', style: TextStyle(fontSize: 11,
-                  fontWeight: FontWeight.w700, color: _headerInk)),
-                SizedBox(width: 48, height: 38,
-                  child: FittedBox(fit: BoxFit.contain, child: Switch(
-                    value: mix,
-                    onChanged: !ready || stopping || editing ? null : (value) async {
-                      await stopAll();
-                      if (!mounted) return;
-                      setState(() => mix = value);
-                      await save();
-                    },
-                    activeThumbColor: const Color(0xfff5f6fb),
-                    activeTrackColor: _headerLight,
-                    inactiveThumbColor: const Color(0xfff5f6fb),
-                    inactiveTrackColor: _headerTint,
-                    trackOutlineColor: WidgetStateProperty.all(const Color(0xffa8a2c0)),
-                  ))),
-                const SizedBox(width: 9),
+                const SizedBox(width: 8),
                 _PhysicalBankKey(
                   icon: Icons.stop_rounded,
                   label: 'Stop all sounds',
-                  size: 44,
+                  faceSize: 30,
                   onTap: ready && !stopping ? stopAll : null,
                 ),
-                const SizedBox(width: 5),
                 _PhysicalBankKey(
                   icon: Icons.settings_outlined,
                   label: 'Setup',
-                  size: 44,
+                  faceSize: 30,
                   onTap: ready && !editing && !stopping ? openSetup : null,
                 ),
               ]),
@@ -1150,11 +1143,12 @@ class _FrostPadState extends State<FrostPad> with SingleTickerProviderStateMixin
 // Paint a solid, shallow translucent key cap. All illumination is clipped
 // to the cap silhouette; no glow, coloured shadow or blur outside the pad.
 class _PhysicalBankKey extends StatefulWidget {
-  const _PhysicalBankKey({required this.icon, required this.label, this.onTap, this.size = 44});
+  const _PhysicalBankKey({required this.icon, required this.label, this.onTap, this.size = 44, this.faceSize});
   final IconData icon;
   final String label;
   final VoidCallback? onTap;
   final double size;
+  final double? faceSize;
 
   @override
   State<_PhysicalBankKey> createState() => _PhysicalBankKeyState();
@@ -1189,7 +1183,10 @@ class _PhysicalBankKeyState extends State<_PhysicalBankKey> {
         child: SizedBox(
           width: widget.size,
           height: widget.size,
-          child: TweenAnimationBuilder<double>(
+          child: Center(child: SizedBox(
+            width: widget.faceSize ?? widget.size,
+            height: widget.faceSize ?? widget.size,
+            child: TweenAnimationBuilder<double>(
             tween: Tween<double>(end: pressed ? 1.0 : 0.0),
             duration: Duration(milliseconds: pressed ? 32 : 85),
             curve: Curves.easeOut,
@@ -1207,9 +1204,10 @@ class _PhysicalBankKeyState extends State<_PhysicalBankKey> {
                 ),
               ),
             ),
-            child: Icon(widget.icon, size: 23, color: enabled
+            child: Icon(widget.icon, size: widget.faceSize == null ? 23 : 17, color: enabled
               ? _headerInk : _headerDisabledInk),
           ),
+          )),
         ),
       ),
     );
