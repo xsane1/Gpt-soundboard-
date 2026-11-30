@@ -238,11 +238,14 @@ class _BoardState extends State<Board> {
   Set<String> _snapshotFiles(String? encoded) {
     if (encoded == null) return <String>{};
     final data = _decodeBoard(encoded);
-    return {
-      for (final bank in data['banks'] as List<dynamic>)
-        for (final pad in (bank as Map)['pads'] as List<dynamic>)
-          if ((pad as Map)['file'] is String) pad['file'] as String,
-    };
+    final files = <String>{};
+    for (final bank in data['banks'] as List<dynamic>) {
+      for (final pad in (bank as Map)['pads'] as List<dynamic>) {
+        final file = (pad as Map)['file'];
+        if (file is String) files.add(file);
+      }
+    }
+    return files;
   }
 
   Future<void> _atomicWrite(File target, String encoded) async {
@@ -1658,7 +1661,13 @@ class _BoardState extends State<Board> {
     if (!ready || editing || stopping || !banks.any((bank) => bank.id == id)) return;
     setState(() => currentBankId = id);
     try { await save(); } catch (_) {
-      if (currentBankId == id) _rollbackBoard();
+      final encoded = _committedBoard;
+      if (mounted && currentBankId == id && encoded != null) {
+        final selected = _decodeBoard(encoded)['selected'];
+        if (banks.any((bank) => bank.id == selected)) {
+          setState(() => currentBankId = selected as int);
+        }
+      }
       message('Could not save bank selection.');
     }
   }
