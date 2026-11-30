@@ -34,7 +34,7 @@ class SoundPadApp extends StatelessWidget {
     title: 'SoundPad',
     theme: ThemeData(
       useMaterial3: true,
-      fontFamily: 'sans-serif',
+      fontFamily: 'Roboto',
       colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff8794b1)),
       scaffoldBackgroundColor: const Color(0xffe2e6ef),
     ),
@@ -387,11 +387,14 @@ class _BoardState extends State<Board> {
             Padding(
               padding: const EdgeInsets.fromLTRB(9, 7, 5, 9),
               child: Row(children: [
-                Expanded(child: Text('SOUND PAD',
+                const SizedBox(width: 25, height: 19, child: CustomPaint(painter: _HeaderMark())),
+                const SizedBox(width: 8),
+                Expanded(child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text('SOUND PAD',
                   maxLines: 1, overflow: TextOverflow.ellipsis,
                   style: const TextStyle(color: Color(0xff363e50),
                     fontSize: 19, fontWeight: FontWeight.w800,
-                    fontStyle: FontStyle.italic, letterSpacing: 2))),
+                    fontStyle: FontStyle.italic, letterSpacing: 1.7)))),
+                const SizedBox(width: 7),
                 const Text('MIX', style: TextStyle(fontSize: 11,
                   fontWeight: FontWeight.w700, color: Color(0xff4a5368))),
                 SizedBox(width: 48, height: 38,
@@ -438,21 +441,36 @@ class _BoardState extends State<Board> {
               child: !ready ? const Center(child: CircularProgressIndicator()) :
                 LayoutBuilder(builder: (context, size) {
                   const gap = 7.0;
-                  final height = ((size.maxHeight - 5 * gap - 4) / 6).clamp(1.0, double.infinity).toDouble();
-                  return GridView.builder(
-                    padding: const EdgeInsets.symmetric(vertical: 2),
+                  // Use one identical dimension for both axes. Tall screens
+                  // distribute excess height between rows, never stretch pads.
+                  final widthSide = (size.maxWidth - 3 * gap) / 4;
+                  final heightSide = (size.maxHeight - 5 * gap) / 6;
+                  final side = (widthSide < heightSide ? widthSide : heightSide)
+                      .clamp(1.0, double.infinity).toDouble();
+                  final gridWidth = 4 * side + 3 * gap;
+                  final extra = (size.maxHeight - 6 * side - 5 * gap)
+                      .clamp(0.0, double.infinity).toDouble();
+                  final rowGap = gap + extra / 6;
+                  final edge = extra / 12;
+                  return Align(
+                    alignment: Alignment.topCenter,
+                    child: SizedBox(
+                      width: gridWidth,
+                      height: size.maxHeight,
+                      child: GridView.builder(
+                    padding: EdgeInsets.symmetric(vertical: edge),
                     physics: const NeverScrollableScrollPhysics(),
                     itemCount: pads.length,
                     gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                       crossAxisCount: 4, crossAxisSpacing: gap,
-                      mainAxisSpacing: gap, mainAxisExtent: height,
+                      mainAxisSpacing: rowGap, mainAxisExtent: side,
                     ),
                     itemBuilder: (context, i) => FrostPad(
                       number: i + 1, pad: pads[i],
                       lit: !stopping && (active.contains(i) || pending.containsKey(i)),
                       onTap: () => trigger(i), onHold: () => edit(i),
                     ),
-                  );
+                  )));
                 }),
             )),
           ]),
@@ -476,98 +494,206 @@ class FrostPad extends StatefulWidget {
 
 class _FrostPadState extends State<FrostPad> {
   bool pressed = false;
+
+  void setPressed(bool value) {
+    if (mounted && pressed != value) setState(() => pressed = value);
+  }
+
   @override
   Widget build(BuildContext context) {
     final pad = widget.pad;
-    final led = colors[pad.colorIndex];
-    final tint = idleColors[pad.colorIndex];
-    final on = widget.lit || pressed;
+    final lit = widget.lit || pressed;
+    final labelColor = lit && pad.colorIndex == 2
+        ? Colors.white : const Color(0xff414b5c);
+
     return Semantics(
       button: true,
       label: 'Pad ${widget.number}, ${pad.file == null ? 'add audio' : pad.name}',
-      child: GestureDetector(
+      child: Listener(
         behavior: HitTestBehavior.opaque,
-        onTapDown: (_) => setState(() => pressed = true),
-        onTapUp: (_) => setState(() => pressed = false),
-        onTapCancel: () => setState(() => pressed = false),
-        onLongPress: () { setState(() => pressed = false); widget.onHold(); },
-        onTap: widget.onTap,
-        child: AnimatedScale(
-          scale: pressed ? .965 : 1,
-          duration: const Duration(milliseconds: 45),
-          child: AnimatedContainer(
-            duration: Duration(milliseconds: on ? 35 : 110),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(10),
-              color: on ? led : tint,
-              border: Border.all(color: on ? Color.lerp(led, Colors.white, .70)! : const Color(0xfff8faff), width: 1.3),
-              boxShadow: [
-                BoxShadow(color: on ? led.withValues(alpha: .68) : const Color(0xff9da8be),
-                  blurRadius: on ? 11 : 5, offset: Offset(0, pressed ? 1 : 3)),
-                BoxShadow(color: Colors.white.withValues(alpha: .9),
-                  blurRadius: 3, offset: const Offset(-1,-2)),
-              ],
-            ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(9),
-              child: Stack(fit: StackFit.expand, children: [
-                AnimatedContainer(
-                  duration: Duration(milliseconds: on ? 35 : 110),
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topLeft, end: Alignment.bottomRight,
-                      colors: on
-                        ? [Color.lerp(led, Colors.white, .46)!, led, Color.lerp(led, const Color(0xff3545a8), .16)!]
-                        : [Color.lerp(tint, Colors.white, .58)!, tint, Color.lerp(tint, const Color(0xffb9c4d8), .25)!],
-                      stops: const [0, .47, 1],
+        onPointerDown: (_) => setPressed(true),
+        onPointerUp: (_) => setPressed(false),
+        onPointerCancel: (_) => setPressed(false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          onTapCancel: () => setPressed(false),
+          onLongPress: () { setPressed(false); widget.onHold(); },
+          child: TweenAnimationBuilder<double>(
+            tween: Tween<double>(begin: 0, end: pressed ? 1 : 0),
+            duration: Duration(milliseconds: pressed ? 32 : 85),
+            curve: Curves.easeOut,
+            builder: (context, travel, _) {
+              return ClipRect(
+                child: CustomPaint(
+                  painter: _PhysicalPadPainter(
+                    light: colors[pad.colorIndex],
+                    tint: idleColors[pad.colorIndex],
+                    lit: lit,
+                    travel: travel,
+                  ),
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(10, 8 + 3 * travel, 10, 10 - 3 * travel),
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        Align(
+                          alignment: Alignment.topLeft,
+                          child: Text('P${widget.number.toString().padLeft(2, '0')}',
+                            maxLines: 1,
+                            style: TextStyle(fontFamily: 'Roboto', fontSize: 10,
+                              fontWeight: FontWeight.w600, fontStyle: FontStyle.italic,
+                              color: labelColor)),
+                        ),
+                        if (pad.file != null)
+                          Center(
+                            child: Padding(
+                              padding: const EdgeInsets.only(top: 9),
+                              child: Text(pad.name.isEmpty ? 'Audio' : pad.name,
+                                maxLines: 2, overflow: TextOverflow.ellipsis,
+                                textAlign: TextAlign.center,
+                                style: TextStyle(fontFamily: 'Roboto', fontSize: 13,
+                                  height: 1.05, color: labelColor,
+                                  fontWeight: FontWeight.w800, fontStyle: FontStyle.italic)),
+                            ),
+                          ),
+                        if (pad.loop)
+                          Align(alignment: Alignment.bottomRight,
+                            child: Icon(Icons.repeat, size: 10, color: labelColor)),
+                      ],
                     ),
                   ),
                 ),
-                DecoratedBox(decoration: BoxDecoration(
-                  gradient: RadialGradient(
-                    center: const Alignment(.12, .96), radius: .78,
-                    colors: [Colors.white.withValues(alpha: on ? .83 : .58),
-                      Colors.white.withValues(alpha: on ? .20 : .17), Colors.transparent],
-                    stops: const [0, .38, 1],
-                  ),
-                )),
-                const DecoratedBox(decoration: BoxDecoration(
-                  gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
-                    colors: [Color(0x88ffffff), Color(0x05ffffff), Color(0x12ffffff)],
-                    stops: [0, .23, 1]),
-                )),
-                Positioned.fill(child: IgnorePointer(child: Padding(
-                  padding: const EdgeInsets.all(2),
-                  child: DecoratedBox(decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(7),
-                    border: Border.all(color: Colors.white.withValues(alpha: on ? .72 : .48), width: .8),
-                  )),
-                ))),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(7, 6, 7, 5),
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text('P${widget.number.toString().padLeft(2, '0')}',
-                      maxLines: 1,
-                      style: TextStyle(fontSize: 10, letterSpacing: .4,
-                        color: on ? const Color(0xff303a59) : const Color(0xff566178),
-                        fontWeight: FontWeight.w600, fontStyle: FontStyle.italic)),
-                    Expanded(child: Center(
-                      child: pad.file == null ? const SizedBox.shrink() :
-                        Text(pad.name.isEmpty ? 'Audio' : pad.name,
-                          maxLines: 2, overflow: TextOverflow.ellipsis,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(fontSize: 12, height: 1.13,
-                            color: Color(0xff30394c), fontWeight: FontWeight.w800)),
-                    )),
-                    if (pad.loop) const Align(alignment: Alignment.bottomRight,
-                      child: Icon(Icons.repeat, size: 11, color: Color(0xff46546b))),
-                  ]),
-                ),
-              ]),
-            ),
+              );
+            },
           ),
         ),
       ),
     );
   }
+}
+
+// Paint a solid, shallow translucent key cap. All illumination is clipped
+// to the cap silhouette; no glow, coloured shadow or blur outside the pad.
+class _PhysicalPadPainter extends CustomPainter {
+  const _PhysicalPadPainter({
+    required this.light, required this.tint,
+    required this.lit, required this.travel,
+  });
+  final Color light;
+  final Color tint;
+  final bool lit;
+  final double travel;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.width < 12 || size.height < 12) return;
+    final bounds = Offset.zero & size;
+    canvas.save();
+    canvas.clipRect(bounds);
+
+    final radius = (size.shortestSide * .105).clamp(5.0, 11.0).toDouble();
+    final base = RRect.fromRectAndRadius(
+      Rect.fromLTRB(1, 1, size.width - 1, size.height - 1),
+      Radius.circular(radius),
+    );
+    // Neutral hard socket and visible lower sidewall, not a glow.
+    canvas.drawRRect(base, Paint()..color = const Color(0xffa8b1c0));
+    final wall = base.deflate(.8);
+    canvas.drawRRect(wall, Paint()..shader = const LinearGradient(
+      begin: Alignment.topCenter, end: Alignment.bottomCenter,
+      colors: [Color(0xfff4f5f8), Color(0xffb5bfcc)],
+    ).createShader(wall.outerRect));
+
+    final faceRect = Rect.fromLTRB(1.6, 1.0 + 3.0 * travel,
+      size.width - 1.6, size.height - 4.3 + 3.0 * travel);
+    final face = RRect.fromRectAndRadius(faceRect, Radius.circular(radius - .5));
+    canvas.save();
+    canvas.clipRRect(face);
+
+    final top = Color.lerp(tint, Colors.white, lit ? .20 : .53)!;
+    final middle = lit ? Color.lerp(light, Colors.white, .19)! : tint;
+    final lower = lit ? Color.lerp(light, tint, .18)!
+        : Color.lerp(tint, Colors.white, .13)!;
+    canvas.drawRect(faceRect, Paint()..shader = LinearGradient(
+      begin: Alignment.topCenter, end: Alignment.bottomCenter,
+      colors: [top, middle, lower], stops: const [0, .53, 1],
+    ).createShader(faceRect));
+
+    // Broad diffused LED underneath the frosted silicone, not a sharp
+    // circular spotlight or a halo. The translucent surface stays opaque.
+    if (lit) {
+      final ledRect = Rect.fromCenter(
+        center: Offset(faceRect.center.dx, faceRect.top + faceRect.height * .66),
+        width: faceRect.width * 1.35, height: faceRect.height * 1.35);
+      canvas.drawRect(faceRect, Paint()..shader = RadialGradient(
+        colors: [Color.lerp(light, Colors.white, .53)!.withValues(alpha: .70),
+          light.withValues(alpha: .22), light.withValues(alpha: 0)],
+        stops: const [0, .56, 1],
+      ).createShader(ledRect));
+    }
+
+    // Soft molded upper surface and lower internal reflection.
+    canvas.drawRect(faceRect, Paint()..shader = LinearGradient(
+      begin: Alignment.topCenter, end: Alignment.bottomCenter,
+      colors: [Colors.white.withValues(alpha: lit ? .35 : .65),
+        Colors.white.withValues(alpha: 0),
+        Colors.white.withValues(alpha: .04),
+        Colors.white.withValues(alpha: lit ? .54 : .40)],
+      stops: const [0, .16, .76, 1],
+    ).createShader(faceRect));
+
+    // Subtle inset shading follows actual travel of the cap.
+    if (travel > 0) {
+      canvas.drawRect(faceRect, Paint()..shader = LinearGradient(
+        begin: Alignment.topCenter, end: Alignment.bottomCenter,
+        colors: [const Color(0xff344052).withValues(alpha: .13 * travel),
+          const Color(0xff344052).withValues(alpha: 0)],
+        stops: const [0, .28],
+      ).createShader(faceRect));
+    }
+
+    final edge = face.deflate(.8);
+    canvas.drawRRect(edge, Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.15
+      ..shader = LinearGradient(
+        begin: Alignment.topLeft, end: Alignment.bottomRight,
+        colors: [Colors.white.withValues(alpha: .95),
+          Colors.white.withValues(alpha: .37),
+          Colors.white.withValues(alpha: .78)],
+      ).createShader(faceRect));
+    canvas.drawRRect(face.deflate(2.1), Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = .55
+      ..color = Colors.white.withValues(alpha: .28));
+    canvas.restore();
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _PhysicalPadPainter old) =>
+      old.light != light || old.tint != tint || old.lit != lit || old.travel != travel;
+}
+
+class _HeaderMark extends CustomPainter {
+  const _HeaderMark();
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()..shader = const LinearGradient(
+      colors: [Color(0xffbd82ef), Color(0xff777af7)],
+    ).createShader(Offset.zero & size);
+    final w = size.width / 3;
+    for (var i = 0; i < 3; i++) {
+      final x = i * w;
+      canvas.drawPath(Path()
+        ..moveTo(x + w * .65, 1)
+        ..lineTo(x + w, 1)
+        ..lineTo(x + w * .35, size.height - 1)
+        ..lineTo(x, size.height - 1)
+        ..close(), paint);
+    }
+  }
+  @override
+  bool shouldRepaint(covariant _HeaderMark old) => false;
 }
