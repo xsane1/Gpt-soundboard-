@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'factory_sounds.dart';
 import 'privacy_policy.dart';
+import 'audio_trim.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -71,14 +72,18 @@ class SoundPadApp extends StatelessWidget {
 }
 
 class Pad {
-  Pad(this.colorIndex, {this.file, this.name = '', this.loop = false, this.volume = 1.0});
+  Pad(this.colorIndex, {this.file, this.name = '', this.loop = false, this.volume = 1.0,
+    this.trimStartMs = 0, this.trimEndMs});
   int colorIndex;
   String? file;
   String name;
   bool loop;
   double volume;
+  int trimStartMs;
+  int? trimEndMs;
   Map<String, dynamic> toJson() => {
     'file': file, 'name': name, 'color': colorIndex, 'loop': loop, 'volume': volume,
+    'trimStartMs': trimStartMs, 'trimEndMs': trimEndMs,
   };
   factory Pad.fromJson(Map<String, dynamic> data) => Pad(
     ((data['color'] as int?) ?? 0).clamp(0, colors.length - 1).toInt(),
@@ -86,6 +91,8 @@ class Pad {
     name: (data['name'] as String?) ?? '',
     loop: (data['loop'] as bool?) ?? false,
     volume: ((data['volume'] as num?)?.toDouble() ?? 1.0).clamp(0.0, 1.0).toDouble(),
+    trimStartMs: (data['trimStartMs'] as int?) ?? 0,
+    trimEndMs: data['trimEndMs'] as int?,
   );
 }
 
@@ -600,6 +607,12 @@ class _BoardState extends State<Board> {
           final color = item['color'];
           final volume = item['volume'];
           final title = item['name'];
+          final trimStart = item['trimStartMs'] ?? 0;
+          final trimEnd = item['trimEndMs'];
+          if (trimStart is! int || trimStart < 0 ||
+              (trimEnd != null && (trimEnd is! int || trimEnd <= trimStart))) {
+            throw const FormatException('Invalid audio trim settings.');
+          }
           if (color is! int || color < 0 || color >= colors.length ||
               title is! String || title.length > 4096 || item['loop'] is! bool ||
               volume is! num || !volume.isFinite || volume < 0 || volume > 1 ||
@@ -794,15 +807,22 @@ class _BoardState extends State<Board> {
       final pad = pads[index]!;
       final oldFile = pad.file;
       final oldName = pad.name;
+      final oldStart = pad.trimStartMs;
+      final oldEnd = pad.trimEndMs;
       final name = picked.name.replaceFirst(RegExp(r'\.[^.]+$'), '');
       setState(() {
         pad.file = copied;
         pad.name = name;
+        pad.trimStartMs = 0;
+        pad.trimEndMs = null;
       });
       try {
         await save();
       } catch (_) {
-        if (mounted) setState(() { pad.file = oldFile; pad.name = oldName; });
+        if (mounted) setState(() {
+          pad.file = oldFile; pad.name = oldName;
+          pad.trimStartMs = oldStart; pad.trimEndMs = oldEnd;
+        });
         rethrow;
       }
       copied = null;
@@ -938,7 +958,20 @@ class _BoardState extends State<Board> {
         }
         if (!isCurrent()) return;
         if (loaded[index] != file || player.processingState == ProcessingState.idle) {
-          await player.setFilePath(pathFor(file)).timeout(const Duration(seconds: 12));
+          final duration = await player.setFilePath(pathFor(file)).timeout(const Duration(seconds: 12));
+          if (pad.trimStartMs > 0 || pad.trimEndMs != null) {
+            final full = duration?.inMilliseconds;
+            final start = pad.trimStartMs;
+            final end = pad.trimEndMs;
+            if (start < 0 || (end != null && end <= start) ||
+                (full != null && (start >= full || (end != null && end > full)))) {
+              throw StateError('Trim range is outside the audio duration.');
+            }
+            await player.setClip(
+              start: Duration(milliseconds: start),
+              end: end == null ? null : Duration(milliseconds: end),
+            ).timeout(const Duration(seconds: 8));
+          }
           loaded[index] = file;
         }
         if (!isCurrent()) return;
@@ -1004,6 +1037,8 @@ class _BoardState extends State<Board> {
     var selected = pad.colorIndex;
     var loop = pad.loop;
     var volume = pad.volume;
+    var trim = TrimRange(pad.trimStartMs, pad.trimEndMs);
+    var openingTrim = false;
     final action = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
@@ -1039,6 +1074,44 @@ class _BoardState extends State<Board> {
                 onChanged: (value) => update(() => volume = value)),
               SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Loop playback'),
                 value: loop, onChanged: (value) => update(() => loop = value)),
+              if (pad.file != null)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.content_cut),
+                  title: const Text('Trim audio'),
+                  subtitle: Text(trim.startMs == 0 && trim.endMs == null
+                    ? 'Full audio · set start and end'
+                    : '${trimTime(trim.startMs)} – ${trim.endMs == null ? "Original end" : trimTime(trim.endMs!)}'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () async {
+                    if (openingTrim) return;
+                    openingTrim = true;
+                    try {
+                      final file = pad.file;
+                      if (file == null || !await validateAudioFile(file)) {
+                        message('Replace invalid audio before trimming.');
+                        return;
+                      }
+                      if (!context.mounted) return;
+                      // Preview is isolated from the board. Stop live sounds
+                      // before opening so it cannot overlap with a performance.
+                      await stopAll();
+                      if (!context.mounted) return;
+                      final result = await showDialog<TrimRange>(
+                        context: context,
+                        builder: (_) => AudioTrimEditor(
+                          path: pathFor(file), initial: trim, volume: volume),
+                      );
+                      if (result != null && context.mounted) {
+                        update(() => trim = result);
+                      }
+                    } catch (_) {
+                      message('Unable to open audio trim.');
+                    } finally {
+                      openingTrim = false;
+                    }
+                  },
+                ),
               Row(children: [
                 Expanded(child: OutlinedButton(onPressed: () => Navigator.pop(context, 'replace'), child: Text(pad.file == null ? 'Add audio' : 'Replace audio'))),
                 const SizedBox(width: 12),
@@ -1064,15 +1137,24 @@ class _BoardState extends State<Board> {
       setState(() => editing = false);
       await assign(index);
     } else if (action == 'save') {
+      final trimChanged = pad.trimStartMs != trim.startMs || pad.trimEndMs != trim.endMs;
       setState(() {
         pad.name = name;
         pad.colorIndex = selected;
         pad.loop = loop;
         pad.volume = volume;
+        pad.trimStartMs = trim.startMs;
+        pad.trimEndMs = trim.endMs;
       });
       try {
-        await playerFor(index).setLoopMode(loop ? LoopMode.one : LoopMode.off);
-        await playerFor(index).setVolume(volume);
+        if (trimChanged) {
+          await enqueuePlayback(() => halt(index));
+        }
+        final player = players[index];
+        if (player != null && !trimChanged) {
+          await player.setLoopMode(loop ? LoopMode.one : LoopMode.off);
+          await player.setVolume(volume);
+        }
         await save();
       } catch (_) { message('Could not save pad settings.'); }
       finally { if (mounted) setState(() => editing = false); }
@@ -1083,7 +1165,7 @@ class _BoardState extends State<Board> {
         loaded[index] = null;
         final old = pad.file;
         if (!mounted) return;
-        setState(() { pad.file = null; pad.name = ''; pad.loop = false; pad.volume = 1.0; });
+        setState(() { pad.file = null; pad.name = ''; pad.loop = false; pad.volume = 1.0; pad.trimStartMs = 0; pad.trimEndMs = null; });
         await save();
         await deleteAudio(old);
       } catch (_) { message('Could not remove sound.'); }
