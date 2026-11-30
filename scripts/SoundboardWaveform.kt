@@ -9,11 +9,19 @@ import android.os.SystemClock
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.nio.ByteOrder
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 import kotlin.math.max
 
 object SoundboardWaveform {
+    private val analyzing = AtomicBoolean(false)
+
     fun read(activity: Activity, path: String?, result: MethodChannel.Result) {
+        // Avoid parallel full-file decoding on low-memory devices.
+        if (!analyzing.compareAndSet(false, true)) {
+            result.error("waveform_busy", "Audio analysis is already running.", null)
+            return
+        }
         Thread {
             try {
                 val file = File(requireNotNull(path)).canonicalFile
@@ -23,6 +31,8 @@ object SoundboardWaveform {
                 activity.runOnUiThread { result.success(peaks.toList()) }
             } catch (e: Exception) {
                 activity.runOnUiThread { result.error("waveform", e.message, null) }
+            } finally {
+                analyzing.set(false)
             }
         }.start()
     }
