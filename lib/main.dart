@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:google_mobile_ads/google_mobile_ads.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -748,9 +749,113 @@ class _BoardState extends State<Board> {
                 ),
               );
             })),
+            const _BankBannerPlacement(),
           ]),
         ),
         ),
+      ),
+    );
+  }
+}
+
+// The same banner stays mounted while the selected bank changes.
+class _BankBannerPlacement extends StatelessWidget {
+  const _BankBannerPlacement();
+
+  @override
+  Widget build(BuildContext context) {
+    if (!Platform.isAndroid) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 14, bottom: 6),
+      child: LayoutBuilder(builder: (context, constraints) {
+        final width = constraints.maxWidth.floor();
+        if (width < 200) return const SizedBox.shrink();
+        return _TestBankBanner(key: ValueKey(width), availableWidth: width);
+      }),
+    );
+  }
+}
+
+class _TestBankBanner extends StatefulWidget {
+  const _TestBankBanner({super.key, required this.availableWidth});
+  final int availableWidth;
+
+  @override
+  State<_TestBankBanner> createState() => _TestBankBannerState();
+}
+
+class _TestBankBannerState extends State<_TestBankBanner> {
+  // Google sample IDs: these request test creatives, never production ads.
+  static const _fixedTestId = 'ca-app-pub-3940256099942544/6300978111';
+  static const _adaptiveTestId = 'ca-app-pub-3940256099942544/9214589741';
+  BannerAd? _banner;
+  AdSize? _size;
+  bool _loaded = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  Future<void> _load() async {
+    try {
+      await MobileAds.instance.initialize();
+      if (!mounted) return;
+      final fixed = widget.availableWidth >= AdSize.banner.width;
+      final AdSize? size = fixed ? AdSize.banner :
+          await AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize(widget.availableWidth);
+      if (!mounted || size == null) return;
+      setState(() => _size = size);
+      final banner = BannerAd(
+        adUnitId: fixed ? _fixedTestId : _adaptiveTestId,
+        size: size,
+        request: const AdRequest(),
+        listener: BannerAdListener(
+          onAdLoaded: (ad) {
+            if (!mounted || !identical(_banner, ad)) return;
+            setState(() => _loaded = true);
+          },
+          onAdFailedToLoad: (ad, error) {
+            if (identical(_banner, ad)) {
+              _banner = null;
+              if (mounted) setState(() => _loaded = false);
+              unawaited(ad.dispose());
+            }
+          },
+        ),
+      );
+      _banner = banner;
+      await banner.load();
+    } catch (_) {
+      final banner = _banner;
+      _banner = null;
+      if (banner != null) await banner.dispose();
+      if (mounted) setState(() => _loaded = false);
+    }
+  }
+
+  @override
+  void dispose() {
+    final banner = _banner;
+    _banner = null;
+    if (banner != null) unawaited(banner.dispose());
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final banner = _banner;
+    final size = _size;
+    return SizedBox(
+      height: (size?.height ?? 50).toDouble(),
+      child: Center(
+        child: _loaded && banner != null && size != null
+          ? SizedBox(
+              width: size.width.toDouble(), height: size.height.toDouble(),
+              child: AdWidget(ad: banner),
+            )
+          : const SizedBox.shrink(),
       ),
     );
   }
@@ -885,37 +990,40 @@ class _PhysicalPadPainter extends CustomPainter {
     canvas.save();
     canvas.clipRRect(face);
 
-    // Neutral milky silicone with the LED diffused underneath the face.
-    final milk = Color.lerp(const Color(0xffe1e3e7), tint, lit ? .25 : .32)!;
+    // The physical reference has a pale, broad diffuser across the face,
+    // with stronger RGB pigment at the perimeter rather than a dark hot spot.
+    final white = const Color(0xfffafaff);
+    final edgeColor = lit ? Color.lerp(light, Colors.white, .14)!
+        : Color.lerp(tint, Colors.white, .34)!;
+    final innerColor = lit ? Color.lerp(light, white, .78)!
+        : Color.lerp(tint, white, .83)!;
+    final intermediate = lit ? Color.lerp(light, white, .58)!
+        : Color.lerp(tint, white, .65)!;
+    canvas.drawRect(faceRect, Paint()..color = edgeColor);
+
+    // Rounded-rectangle distance from the cap perimeter. Drawing nested
+    // filled faces makes the illuminated area wide and uniformly frosted.
+    final diffuserDepth = faceRect.shortestSide * .29;
+    const layers = 32;
+    for (var step = 0; step <= layers; step++) {
+      final t = step / layers;
+      final d = diffuserDepth * t;
+      final rect = faceRect.deflate(d);
+      final eased = Curves.easeOutCubic.transform(t);
+      final color = eased < .5
+          ? Color.lerp(edgeColor, intermediate, eased * 2)!
+          : Color.lerp(intermediate, innerColor, (eased - .5) * 2)!;
+      final rr = RRect.fromRectAndRadius(rect,
+        Radius.circular((radius - .5 - d * .12).clamp(1.0, radius).toDouble()));
+      canvas.drawRRect(rr, Paint()..color = color);
+    }
+    // Soft, broad reflection through the silicone surface, with no halo.
     canvas.drawRect(faceRect, Paint()..shader = LinearGradient(
       begin: Alignment.topLeft, end: Alignment.bottomRight,
-      colors: [Color.lerp(milk, Colors.white, .45)!, milk,
-        Color.lerp(milk, const Color(0xffaab0bb), .19)!],
+      colors: [Colors.white.withValues(alpha: .13),
+        Colors.white.withValues(alpha: .03),
+        const Color(0xff293449).withValues(alpha: lit ? .025 : .05)],
       stops: const [0, .48, 1],
-    ).createShader(faceRect));
-
-    final ledRect = Rect.fromCenter(
-      center: Offset(faceRect.center.dx, faceRect.top + faceRect.height * .58),
-      width: faceRect.width * 1.28, height: faceRect.height * 1.28);
-    canvas.drawRect(faceRect, Paint()..shader = RadialGradient(
-      colors: [
-        light.withValues(alpha: lit ? .98 : .16),
-        light.withValues(alpha: lit ? .90 : .12),
-        light.withValues(alpha: lit ? .48 : .05),
-        light.withValues(alpha: lit ? .12 : 0),
-        light.withValues(alpha: 0),
-      ],
-      stops: const [0, .24, .50, .80, 1],
-    ).createShader(ledRect));
-
-    // Frosted plastic: restrained reflections, not glossy white streaks.
-    canvas.drawRect(faceRect, Paint()..shader = LinearGradient(
-      begin: Alignment.topCenter, end: Alignment.bottomCenter,
-      colors: [Colors.white.withValues(alpha: .27),
-        Colors.white.withValues(alpha: .05),
-        Colors.white.withValues(alpha: .02),
-        Colors.white.withValues(alpha: .12)],
-      stops: const [0, .20, .80, 1],
     ).createShader(faceRect));
 
     // Subtle inset shading follows actual travel of the cap.
@@ -934,9 +1042,9 @@ class _PhysicalPadPainter extends CustomPainter {
       ..strokeWidth = .8
       ..shader = LinearGradient(
         begin: Alignment.topLeft, end: Alignment.bottomRight,
-        colors: [Colors.white.withValues(alpha: .95),
-          Colors.white.withValues(alpha: .37),
-          Colors.white.withValues(alpha: .78)],
+        colors: [Colors.white.withValues(alpha: .80),
+          Colors.white.withValues(alpha: .18),
+          Color.lerp(edgeColor, const Color(0xff77818e), .26)!],
       ).createShader(faceRect));
     canvas.restore();
     canvas.restore();
