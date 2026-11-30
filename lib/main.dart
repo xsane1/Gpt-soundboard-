@@ -46,6 +46,8 @@ const _headerLight = Color(0xff9483df);
 const _headerInk = Color(0xff45435b);
 const _headerDisabledInk = Color(0xff9692a7);
 
+const padsPerBank = 50;
+const legacyPadsPerBank = 24;
 const padPalette = [0,1,2,3,4,2,1,0,6,4,0,1,3,1,6,4,2,0,0,1,4,3,2,6];
 
 class SoundPadApp extends StatelessWidget {
@@ -91,7 +93,7 @@ class PadBank {
   PadBank(this.id, this.name);
   final int id;
   String name;
-  int padKey(int slot) => id * 24 + slot;
+  int padKey(int slot) => id * padsPerBank + slot;
 }
 
 class Board extends StatefulWidget {
@@ -102,7 +104,7 @@ class Board extends StatefulWidget {
 
 class _BoardState extends State<Board> {
   final banks = <PadBank>[PadBank(0, 'Main')];
-  final pads = <int, Pad>{for (var i = 0; i < 24; i++) i: Pad(padPalette[i])};
+  final pads = <int, Pad>{for (var i = 0; i < padsPerBank; i++) i: Pad(padPalette[i % padPalette.length])};
   final players = <int, AudioPlayer>{};
   final loaded = <int, String?>{};
   int currentBankId = 0;
@@ -382,7 +384,7 @@ class _BoardState extends State<Board> {
       } else if (action == 'about') {
         await showDialog<void>(context: context, builder: (dialogContext) => AlertDialog(
           title: const Text('Soundboard X'),
-          content: const Text('24 sound pads per bank. Import and play local audio. Tap to restart a sound; hold a pad to edit.'),
+          content: const Text('50 sound pads per bank. Scroll vertically to access all pads. Import and play local audio. Tap to restart a sound; hold a pad to edit.'),
           actions: [TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Close'))],
         ));
       }
@@ -414,10 +416,10 @@ class _BoardState extends State<Board> {
             final bank = PadBank(item['id'] as int, item['name'] as String);
             banks.add(bank);
             final saved = item['pads'] as List<dynamic>;
-            for (var slot = 0; slot < 24; slot++) {
+            for (var slot = 0; slot < padsPerBank; slot++) {
               pads[bank.padKey(slot)] = slot < saved.length
                 ? Pad.fromJson(Map<String, dynamic>.from(saved[slot] as Map))
-                : Pad(padPalette[slot]);
+                : Pad(padPalette[slot % padPalette.length]);
             }
             if (nextBankId <= bank.id) nextBankId = bank.id + 1;
           }
@@ -432,7 +434,7 @@ class _BoardState extends State<Board> {
         final raw = prefs!.getString('pads_v1');
         if (raw != null) {
           final saved = jsonDecode(raw) as List<dynamic>;
-          for (var i = 0; i < 24 && i < saved.length; i++) {
+          for (var i = 0; i < legacyPadsPerBank && i < saved.length; i++) {
             pads[i] = Pad.fromJson(Map<String, dynamic>.from(saved[i] as Map));
           }
         }
@@ -464,8 +466,8 @@ class _BoardState extends State<Board> {
     final newPads = <int, Pad>{};
     final written = <String>[];
     try {
-      for (var slot = 0; slot < 24; slot++) {
-        final pad = Pad(padPalette[slot]);
+      for (var slot = 0; slot < padsPerBank; slot++) {
+        final pad = Pad(padPalette[slot % padPalette.length]);
         if (slot < factorySoundNames.length) {
           final filename = 'factory_v1_${id}_$slot.wav';
           written.add(filename);
@@ -497,7 +499,7 @@ class _BoardState extends State<Board> {
       'banks': banks.map((bank) => {
         'id': bank.id,
         'name': bank.name,
-        'pads': List.generate(24, (slot) => pads[bank.padKey(slot)]!.toJson()),
+        'pads': List.generate(padsPerBank, (slot) => pads[bank.padKey(slot)]!.toJson()),
       }).toList(),
     };
 
@@ -524,7 +526,7 @@ class _BoardState extends State<Board> {
         'root': audioDirectory!.path,
         'manifest': jsonEncode({
           'format': 'soundboard-x-backup',
-          'schema': 1,
+          'schema': 2,
           'board': boardSnapshot(),
         }),
         'files': names,
@@ -555,7 +557,8 @@ class _BoardState extends State<Board> {
 
       final manifest = jsonDecode(await File('${work.path}/manifest.json').readAsString());
       if (manifest is! Map<String, dynamic> ||
-          manifest['format'] != 'soundboard-x-backup' || manifest['schema'] != 1) {
+          manifest['format'] != 'soundboard-x-backup' ||
+          (manifest['schema'] != 1 && manifest['schema'] != 2)) {
         throw const FormatException('Not a supported Soundboard X backup.');
       }
       final board = manifest['board'];
@@ -579,13 +582,18 @@ class _BoardState extends State<Board> {
         final list = entry['pads'];
         if (id is! int || id < 0 || id >= 1000000000 || !ids.add(id) ||
             name is! String || name.trim().isEmpty || name.length > 128 ||
-            !names.add(name.toLowerCase()) || list is! List || list.length != 24) {
+            !names.add(name.toLowerCase()) || list is! List ||
+            list.length != (manifest['schema'] == 1 ? legacyPadsPerBank : padsPerBank)) {
           throw const FormatException('Invalid bank or pad count.');
         }
         if (id > largestId) largestId = id;
         final bank = PadBank(id, name);
         incomingBanks.add(bank);
-        for (var slot = 0; slot < 24; slot++) {
+        for (var slot = 0; slot < padsPerBank; slot++) {
+          if (slot >= list.length) {
+            incomingPads[bank.padKey(slot)] = Pad(padPalette[slot % padPalette.length]);
+            continue;
+          }
           final item = list[slot];
           if (item is! Map<String, dynamic>) throw const FormatException('Invalid pad.');
           final file = item['file'];
@@ -678,7 +686,7 @@ class _BoardState extends State<Board> {
         'banks': incomingBanks.map((bank) => {
           'id': bank.id,
           'name': bank.name,
-          'pads': List.generate(24, (slot) => incomingPads[bank.padKey(slot)]!.toJson()),
+          'pads': List.generate(padsPerBank, (slot) => incomingPads[bank.padKey(slot)]!.toJson()),
         }).toList(),
       });
       if (!mounted) return;
@@ -1007,7 +1015,7 @@ class _BoardState extends State<Board> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('Pad ${(index % 24 + 1).toString().padLeft(2, '0')}', style: Theme.of(context).textTheme.titleLarge),
+              Text('Pad ${(index % padsPerBank + 1).toString().padLeft(2, '0')}', style: Theme.of(context).textTheme.titleLarge),
               const SizedBox(height: 16),
               TextField(controller: controller, decoration: const InputDecoration(labelText: 'Sound name'), maxLength: 36),
               const SizedBox(height: 8),
@@ -1135,12 +1143,12 @@ class _BoardState extends State<Board> {
               itemCount: banks.length,
               itemBuilder: (context, i) {
                 final bank = banks[i];
-                final count = List.generate(24, (slot) => pads[bank.padKey(slot)]!)
+                final count = List.generate(padsPerBank, (slot) => pads[bank.padKey(slot)]!)
                     .where((pad) => pad.file != null).length;
                 return ListTile(
                   leading: Icon(bank.id == currentBankId ? Icons.radio_button_checked : Icons.radio_button_off),
                   title: Text(bank.name),
-                  subtitle: Text('$count / 24 sounds'),
+                  subtitle: Text('$count / $padsPerBank sounds'),
                   onTap: () => Navigator.pop(sheetContext, 'select:${bank.id}'),
                 );
               },
@@ -1172,8 +1180,8 @@ class _BoardState extends State<Board> {
           if (action == 'add') {
             final bank = PadBank(nextBankId++, name);
             banks.add(bank);
-            for (var slot = 0; slot < 24; slot++) {
-              pads[bank.padKey(slot)] = Pad(padPalette[slot]);
+            for (var slot = 0; slot < padsPerBank; slot++) {
+              pads[bank.padKey(slot)] = Pad(padPalette[slot % padPalette.length]);
             }
             currentBankId = bank.id;
           } else {
@@ -1186,7 +1194,7 @@ class _BoardState extends State<Board> {
           context: context,
           builder: (dialogContext) => AlertDialog(
             title: Text('Delete ${bank.name}?'),
-            content: const Text('All 24 pad assignments in this bank will be removed. Other banks will not change.'),
+            content: const Text('All 50 pad assignments in this bank will be removed. Other banks will not change.'),
             actions: [
               TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancel')),
               FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Delete')),
@@ -1196,7 +1204,7 @@ class _BoardState extends State<Board> {
         if (!mounted || confirm != true) return;
         final files = <String>[];
         await enqueuePlayback(() async {
-          for (var slot = 0; slot < 24; slot++) {
+          for (var slot = 0; slot < padsPerBank; slot++) {
             final index = bank.padKey(slot);
             final file = pads[index]?.file;
             if (file != null) files.add(file);
@@ -1212,7 +1220,7 @@ class _BoardState extends State<Board> {
           if (!mounted) return;
           setState(() {
             banks.remove(bank);
-            for (var slot = 0; slot < 24; slot++) {
+            for (var slot = 0; slot < padsPerBank; slot++) {
               pads.remove(bank.padKey(slot));
             }
             currentBankId = banks.first.id;
@@ -1259,7 +1267,7 @@ class _BoardState extends State<Board> {
                 offset: Offset(0, 1), blurRadius: 0)],
             ),
             child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-              Text('BANK ${(bankIndex + 1).toString().padLeft(2, '0')} / ${banks.length.toString().padLeft(2, '0')}',
+              Text('BANK ${(bankIndex + 1).toString().padLeft(2, '0')} / ${banks.length.toString().padLeft(2, '0')}  ·  50 PADS',
                 maxLines: 1, style: const TextStyle(fontSize: 9, height: 1.1,
                   fontWeight: FontWeight.w600, letterSpacing: .7, color: _headerInk)),
               const SizedBox(height: 2),
@@ -1367,10 +1375,16 @@ class _BoardState extends State<Board> {
                     border: Border.all(color: Colors.white.withValues(alpha: .92), width: border),
                   ),
                   child: !ready ? const Center(child: CircularProgressIndicator()) :
-                    GridView.builder(
+                    ScrollConfiguration(
+                      behavior: ScrollConfiguration.of(context).copyWith(
+                        scrollbars: false, overscroll: false,
+                      ),
+                      child: GridView.builder(
+                      key: PageStorageKey<int>(currentBankId),
+                      primary: false,
                       padding: EdgeInsets.zero,
-                      physics: const NeverScrollableScrollPhysics(),
-                      itemCount: 24,
+                      physics: const ClampingScrollPhysics(),
+                      itemCount: padsPerBank,
                       gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                         crossAxisCount: 4, crossAxisSpacing: gap,
                         mainAxisSpacing: gap, childAspectRatio: 1,
@@ -1388,6 +1402,7 @@ class _BoardState extends State<Board> {
                           onTap: () => trigger(index), onHold: () => edit(index),
                         );
                       },
+                    ),
                     ),
                 ),
               );
