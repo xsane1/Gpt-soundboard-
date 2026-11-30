@@ -58,3 +58,17 @@ Current Play target and native compatibility references:
 - https://support.google.com/googleplay/android-developer/answer/11926878
 - https://developer.android.com/guide/practices/page-sizes
 - https://developer.android.com/about/versions/16/behavior-changes-16
+
+## Local board recovery checks
+The app uses flushed, same-directory temporary files and atomic rename for board snapshots, retaining one prior valid snapshot and its referenced audio. Existing preference-based boards migrate without resetting. Failed or corrupt startup does not silently create a fresh board. Imported and restored audio is flushed and validated before the new board is committed; removed audio referenced by a recovery snapshot is retained until a later changed-board commit ages it out. This is local protection, not a substitute for an external ZIP backup.
+
+Before release, test:
+- Upgrade an existing 24-pad and 50-pad installation; confirm all bank names, files, trims, colours and volumes survive.
+- Force-stop during audio copying, snapshot writing, bank deletion, and restore; reopen and confirm old or fully committed board is intact.
+- Exhaust free storage during import, restore and settings changes; confirm no existing assignment is erased.
+- Corrupt the current snapshot on a test installation; confirm previous snapshot recovery. Corrupt both and confirm a retry screen instead of a silent reset.
+- Restore a truncated ZIP, ZIP with missing audio, and invalid audio content; verify existing banks remain unchanged.
+- Remove audio or a bank, make another successful changed-board save, and verify expired recovery-only audio can be reclaimed.
+- External ZIP backups are still necessary for uninstall, clear data, device loss and filesystem failure.
+
+These fault-injection checks require a built app and test device; they have not been executed.
