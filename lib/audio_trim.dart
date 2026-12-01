@@ -61,7 +61,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
     try {
       final values = await const MethodChannel('audioxpert/soundboard_support')
           .invokeListMethod<num>('readWaveform', {'path': widget.path})
-          .timeout(const Duration(seconds: 95));
+          .timeout(const Duration(seconds: 30));
       if (!mounted) return;
       setState(() => waveform = (values ?? []).map((v) => v.toDouble().clamp(0.0, 1.0).toDouble()).toList());
     } catch (_) {
@@ -87,10 +87,13 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
   }
 
   Widget waveformView() {
-    if (waveformLoading) return const Padding(
-      padding: EdgeInsets.symmetric(vertical: 8),
+    if (waveformLoading) return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('Analyzing audio waveform…'), SizedBox(height: 8), LinearProgressIndicator(),
+        Text(total > 120000 ? 'Preparing sampled waveform…' : 'Analyzing audio waveform…'),
+        const SizedBox(height: 8), const LinearProgressIndicator(),
+        const SizedBox(height: 5),
+        const Text('You can trim or preview while loading.', style: TextStyle(fontSize: 11)),
       ]),
     );
     if (waveform.isEmpty) return const Padding(
@@ -122,7 +125,10 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
           );
         }),
         const SizedBox(height: 5),
-        const Text('Drag either purple handle to trim.', style: TextStyle(fontSize: 11)),
+        Text(total > 120000
+          ? 'Sampled overview · Use the slider for precise trimming.'
+          : 'Drag either purple handle to trim.',
+          style: const TextStyle(fontSize: 11)),
       ],
     ));
   }
