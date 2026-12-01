@@ -35,6 +35,26 @@ jobs:
           flutter --version
           dart --version
           flutter doctor -v || true
+      - name: Configure Flutter Gradle plugin repositories
+        run: |
+          set -euo pipefail
+          # Flutter's included Gradle build has independent plugin resolution.
+          # Resolve Kotlin dependencies directly from Maven Central instead of
+          # relying solely on redirects through the Gradle Plugin Portal.
+          init_dir="${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+          mkdir -p "$init_dir"
+          cat > "$init_dir/soundboard-flutter-repositories.gradle" <<'GRADLE'
+          gradle.beforeSettings { settings ->
+              def flutterRoot = System.getenv('FLUTTER_ROOT')
+              if (flutterRoot != null && settings.settingsDir.canonicalFile ==
+                      new File(flutterRoot, 'packages/flutter_tools/gradle').canonicalFile) {
+                  settings.pluginManagement.repositories {
+                      mavenCentral()
+                      gradlePluginPortal()
+                  }
+              }
+          }
+          GRADLE
       - name: Install pinned Android SDK components
         run: |
           set -euo pipefail
