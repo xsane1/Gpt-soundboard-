@@ -15,6 +15,10 @@ import kotlin.math.max
 
 object SoundboardWaveform {
     private val analyzing = AtomicBoolean(false)
+    private val cache = object : LinkedHashMap<String, DoubleArray>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, DoubleArray>?): Boolean =
+            size > 24
+    }
 
     fun read(activity: Activity, path: String?, result: MethodChannel.Result) {
         // Avoid parallel full-file decoding on low-memory devices.
@@ -27,7 +31,10 @@ object SoundboardWaveform {
                 val file = File(requireNotNull(path)).canonicalFile
                 val root = File(activity.applicationInfo.dataDir).canonicalFile
                 require(file.path.startsWith(root.path + File.separator) && file.isFile)
-                val peaks = decode(file.path)
+                val key = "${file.path}:${file.length()}:${file.lastModified()}"
+                val peaks = synchronized(cache) { cache[key] } ?: decode(file.path).also {
+                    synchronized(cache) { cache[key] = it }
+                }
                 activity.runOnUiThread { result.success(peaks.toList()) }
             } catch (e: Exception) {
                 activity.runOnUiThread { result.error("waveform", e.message, null) }
@@ -55,6 +62,11 @@ object SoundboardWaveform {
             decoder.configure(format, null, null, 0)
             decoder.start()
             started = true
+            // For long tracks, decode short evenly spaced windows rather than
+            // every PCM frame. All displayed amplitudes come from real audio.
+            if (duration > 120_000_000L) {
+                return sampledOverview(extractor, decoder, format, duration)
+            }
             val peaks = DoubleArray(480)
             var rate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
             var channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
@@ -135,4 +147,100 @@ object SoundboardWaveform {
             extractor.release()
         }
     }
+
+    private fun sampledOverview(
+        extractor: MediaExtractor, decoder: MediaCodec, format: MediaFormat, duration: Long
+    ): DoubleArray {
+        val peaks = DoubleArray(96)
+        val deadline = SystemClock.elapsedRealtime() + 20_000L
+        var encoding = AudioFormat.ENCODING_PCM_16BIT
+        var channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+        var rate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+        val info = MediaCodec.BufferInfo()
+        for (bin in peaks.indices) {
+            check(SystemClock.elapsedRealtime() < deadline) { "Waveform overview timed out" }
+            val target = duration * (2L * bin + 1L) / (2L * peaks.size)
+            val from = max(0L, target - 60_000L)
+            val until = minOf(duration, target + 60_000L)
+            extractor.seekTo(from, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            decoder.flush()
+            var inputDone = false
+            var outputDone = false
+            var seen = false
+            var peak = 0.0
+            while (!outputDone) {
+                check(SystemClock.elapsedRealtime() < deadline) { "Waveform overview timed out" }
+                if (!inputDone) {
+                    val index = decoder.dequeueInputBuffer(1000)
+                    if (index >= 0) {
+                        val buffer = requireNotNull(decoder.getInputBuffer(index))
+                        buffer.clear()
+                        val time = extractor.sampleTime
+                        val count = if (time < 0 || time > until + 100_000L) -1
+                            else extractor.readSampleData(buffer, 0)
+                        if (count < 0) {
+                            decoder.queueInputBuffer(index, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                            inputDone = true
+                        } else {
+                            decoder.queueInputBuffer(index, 0, count, max(0L, time), 0)
+                            extractor.advance()
+                        }
+                    }
+                }
+                val index = decoder.dequeueOutputBuffer(info, 1000)
+                if (index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                    val output = decoder.outputFormat
+                    rate = output.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                    channels = output.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                    encoding = if (output.containsKey(MediaFormat.KEY_PCM_ENCODING))
+                        output.getInteger(MediaFormat.KEY_PCM_ENCODING) else AudioFormat.ENCODING_PCM_16BIT
+                } else if (index >= 0) {
+                    try {
+                        if (info.size > 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) {
+                            val buffer = requireNotNull(decoder.getOutputBuffer(index)).duplicate()
+                                .order(ByteOrder.nativeOrder())
+                            buffer.position(info.offset)
+                            buffer.limit(info.offset + info.size)
+                            val bytes = when (encoding) {
+                                AudioFormat.ENCODING_PCM_FLOAT -> 4
+                                AudioFormat.ENCODING_PCM_16BIT -> 2
+                                AudioFormat.ENCODING_PCM_8BIT -> 1
+                                else -> error("Unsupported PCM encoding")
+                            }
+                            require(rate > 0 && channels > 0)
+                            val frameBytes = channels * bytes
+                            val base = buffer.position()
+                            val frames = buffer.remaining() / frameBytes
+                            val first = ((from - info.presentationTimeUs) * rate / 1_000_000L)
+                                .coerceIn(0L, frames.toLong()).toInt()
+                            val last = ((until - info.presentationTimeUs) * rate / 1_000_000L)
+                                .coerceIn(0L, frames.toLong()).toInt()
+                            for (frame in first until last) {
+                                buffer.position(base + frame * frameBytes)
+                                repeat(channels) {
+                                    val amplitude = when (encoding) {
+                                        AudioFormat.ENCODING_PCM_FLOAT -> abs(buffer.float.toDouble())
+                                        AudioFormat.ENCODING_PCM_8BIT -> abs((buffer.get().toInt() and 255) - 128) / 128.0
+                                        else -> abs(buffer.short.toInt()) / 32768.0
+                                    }
+                                    if (amplitude.isFinite()) {
+                                        seen = true
+                                        peak = max(peak, amplitude)
+                                    }
+                                }
+                            }
+                        }
+                        outputDone = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                    } finally {
+                        decoder.releaseOutputBuffer(index, false)
+                    }
+                }
+            }
+            // Missing samples are not represented as fabricated silence.
+            check(seen) { "Audio format does not support sampled waveform seeking" }
+            peaks[bin] = peak.coerceIn(0.0, 1.0)
+        }
+        return peaks
+    }
+
 }
