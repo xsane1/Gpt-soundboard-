@@ -2218,7 +2218,7 @@ class _FrostPadState extends State<FrostPad> with SingleTickerProviderStateMixin
   void initState() {
     super.initState();
     pulse = AnimationController(vsync: this,
-      duration: const Duration(milliseconds: 850), value: 1);
+      duration: const Duration(milliseconds: 625), value: 1);
   }
 
   void syncPulse() {
@@ -2729,24 +2729,18 @@ class _PhysicalPadPainter extends CustomPainter {
   final double travel;
   final Animation<double>? pulse;
 
-  static final _rgbStops = List<double>.generate(65, (i) => i / 64,
-    growable: false);
-  static final _rgbProfiles = <Color, List<List<Color>>>{};
+  static final _rgbProfiles = <Color, List<Color>>{};
 
-  static List<List<Color>> _makeRgbProfile(Color rgb) {
+  static List<Color> _makeRgbProfile(Color rgb) {
     final hue = HSLColor.fromColor(rgb).hue;
     final lum = .2126 * rgb.r + .7152 * rgb.g + .0722 * rgb.b;
-    final correction = ((.65 - lum) * .30).clamp(-.025, .10).toDouble();
-    List<Color> make(bool on) => _rgbStops.map((r) {
-      final glow = math.exp(-1.95 * r * r);
-      final level = on
-          ? .39 + (.32 + correction) * glow
-          : .44 + (.14 + correction) * glow;
-      final saturation = on ? .79 + .19 * glow : .43 + .23 * glow;
-      return HSLColor.fromAHSL(1, hue, saturation,
-        level.clamp(0.0, .77).toDouble()).toColor();
-    }).toList(growable: false);
-    return [make(false), make(true)];
+    final correction = ((.65 - lum) * .24).clamp(-.025, .075).toDouble();
+    return [
+      HSLColor.fromAHSL(1, hue, .39, .56 + correction).toColor(),
+      HSLColor.fromAHSL(1, hue, .95, .65 + correction).toColor(),
+      HSLColor.fromAHSL(1, hue, 1,
+        (.76 + correction).clamp(0.0, .82).toDouble()).toColor(),
+    ];
   }
 
   @override
@@ -2775,28 +2769,45 @@ class _PhysicalPadPainter extends CustomPainter {
     canvas.save();
     canvas.clipRRect(face);
 
-    // Match the approved balanced RGB preview at 100% brightness.
-    // Preserve hue and compensate naturally dimmer RGB colours.
+    // Full-surface RGB light: match the approved strong-pulse preview.
+    // Only the colour intensity changes; the light area never scales.
     final profile = _rgbProfiles.putIfAbsent(light, () => _makeRgbProfile(light));
     final idle = profile[0];
     final active = profile[1];
+    final peak = profile[2];
     final intensity = Curves.easeInOut.transform(pulse?.value ?? 1.0);
-    final strength = playing ? .72 + .28 * intensity : lit ? 1.0 : 0.0;
-    final edgeColor = idle.last;
-    final gradientColors = strength == 0 ? idle : strength == 1 ? active :
-        List<Color>.generate(_rgbStops.length,
-          (i) => Color.lerp(idle[i], active[i], strength)!,
-          growable: false);
-    // CSS circle farthest-corner equivalent: circular, not elliptical,
-    // with the last stop at the most distant corner of the pad.
-    final diffusion = RadialGradient(
+    final surface = playing
+        ? Color.lerp(idle, Color.lerp(active, peak, intensity)!,
+            .28 + .72 * intensity)!
+        : lit ? peak : idle;
+    canvas.drawRect(faceRect, Paint()..color = surface);
+
+    // Fixed soft vignette over the entire cap, identical at every pulse
+    // phase. No LED outline, separate glowing disc or changing radius.
+    final vignette = RadialGradient(
       center: Alignment.center,
       radius: math.sqrt(faceRect.width * faceRect.width +
           faceRect.height * faceRect.height) / (2 * faceRect.shortestSide),
-      colors: gradientColors,
-      stops: _rgbStops,
+      colors: const [
+        Color(0x00000000), Color(0x04000000), Color(0x0e000000),
+        Color(0x24000000), Color(0x3d000000), Color(0x57000000),
+      ],
+      stops: const [0, .2, .4, .6, .8, 1],
     );
-    canvas.drawRect(faceRect, Paint()..shader = diffusion.createShader(faceRect));
+    canvas.drawRect(faceRect, Paint()..shader = vignette.createShader(faceRect));
+
+    // Soft frosted material reflection, not an illuminated border.
+    canvas.drawRect(faceRect, Paint()..shader = const LinearGradient(
+      begin: Alignment(-.574, -.819), end: Alignment(.574, .819),
+      colors: [Color(0x20ffffff), Color(0x00ffffff)],
+      stops: [0, .65],
+    ).createShader(faceRect));
+    final topReflection = Rect.fromLTWH(faceRect.left, faceRect.top,
+      faceRect.width, 2);
+    canvas.drawRect(topReflection, Paint()..shader = const LinearGradient(
+      begin: Alignment.topCenter, end: Alignment.bottomCenter,
+      colors: [Color(0x45ffffff), Color(0x00ffffff)],
+    ).createShader(topReflection));
 
     // Subtle inset shading follows actual travel of the cap.
     if (travel > 0) {
@@ -2808,19 +2819,6 @@ class _PhysicalPadPainter extends CustomPainter {
       ).createShader(faceRect));
     }
 
-    // A neutral material bevel, identical in both states. No playing LED
-    // rim, square outline or white centre is added.
-    final edge = face.deflate(.8);
-    canvas.drawRRect(edge, Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = .65
-      ..shader = LinearGradient(
-        begin: Alignment.topCenter, end: Alignment.bottomCenter,
-        colors: [Colors.white.withValues(alpha: .27),
-          Colors.transparent,
-          Color.lerp(edgeColor, const Color(0xff292334), .13)!],
-        stops: const [0, .45, 1],
-      ).createShader(faceRect));
     canvas.restore();
     canvas.restore();
   }
