@@ -2492,7 +2492,7 @@ class _RunningKeyBorder extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     if (size.width <= 2 || size.height <= 2) return;
-    final inset = green ? 1.0 : 1.25;
+    const inset = 1.25;
     final outline = RRect.fromRectAndRadius(
       Rect.fromLTWH(inset, inset, size.width - 2 * inset, size.height - 2 * inset),
       const Radius.circular(1.6),
@@ -2521,14 +2521,12 @@ class _RunningKeyBorder extends CustomPainter {
         Color(0xff9f6ae8),
         Color(0xff9f6ae8),
       ],
-      stops: green
-          ? const [0, .045, .095, .15, .20, .25, .305, .355, 1]
-          : const [0, .035, .10, .19, .25, .31, .40, .465, 1],
+      stops: const [0, .035, .10, .19, .25, .31, .40, .465, 1],
       transform: GradientRotation(phase.value * 6.283185307179586),
     ).createShader(Offset.zero & size);
     final paint = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = green ? 1.6 : 2.4
+      ..strokeWidth = 2.4
       ..isAntiAlias = true
       ..shader = illumination;
     canvas.drawRRect(outline, paint);
