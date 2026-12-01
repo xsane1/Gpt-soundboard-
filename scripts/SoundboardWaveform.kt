@@ -75,7 +75,7 @@ object SoundboardWaveform {
             var inputDone = false
             var outputDone = false
             var decoded = false
-            val deadline = SystemClock.elapsedRealtime() + 90000L
+            val deadline = SystemClock.elapsedRealtime() + 25_000L
             while (!outputDone) {
                 check(SystemClock.elapsedRealtime() < deadline) { "Waveform analysis timed out" }
                 if (!inputDone) {
@@ -163,7 +163,9 @@ object SoundboardWaveform {
             val from = max(0L, target - 60_000L)
             val until = minOf(duration, target + 60_000L)
             extractor.seekTo(from, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
-            decoder.flush()
+            // Do not flush before the first decode: some codecs need the
+            // initial codec-specific data delivered by configure/start.
+            if (bin != 0) decoder.flush()
             var inputDone = false
             var outputDone = false
             var seen = false
