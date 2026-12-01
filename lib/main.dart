@@ -2754,51 +2754,54 @@ class _PhysicalPadPainter extends CustomPainter {
     canvas.save();
     canvas.clipRRect(face);
 
-    // One continuous frosted surface. RGB is blended into the silicone
-    // across the full face, with no radial spotlight or separate center shape.
-    const milk = Color(0xfff5f6fb);
-    // A soft 1.7 second breathing cycle changes only the internal LED
-    // intensity. A pressed key stays at full intensity for clear feedback.
+    // Soft, broad circular RGB diffusion inside the silicone cap. The
+    // gradient extends beyond the face, so there is no visible LED outline
+    // or separate circle. Clipping above prevents any external glow.
+    const milk = Color(0xffffffff);
+    const dark = Color(0xff443e50);
     final intensity = Curves.easeInOut.transform(pulse?.value ?? 1.0);
-    final idleEdge = Color.lerp(tint, milk, .46)!;
-    final idleCenter = Color.lerp(tint, milk, .72)!;
-    final level = .48 + .52 * intensity;
-    // Playback has a much stronger full-face RGB illumination. Even at the
-    // low point of the pulse it remains visibly different from an idle pad.
-    // Keep the original hue and frosted finish; no separate spot or outer glow.
-    final edgeColor = playing
-        ? Color.lerp(light, milk, .30 - .22 * intensity)!
-        : lit ? Color.lerp(idleEdge, Color.lerp(light, milk, .34)!, level)!
-            : idleEdge;
-    final centerColor = playing
-        ? Color.lerp(light, milk, .46 - .24 * intensity)!
-        : lit ? Color.lerp(idleCenter, Color.lerp(light, milk, .66)!, level)!
-            : idleCenter;
-    final transition = Color.lerp(edgeColor, centerColor, .72)!;
-    canvas.drawRect(faceRect, Paint()..shader = LinearGradient(
-      begin: Alignment.topCenter, end: Alignment.bottomCenter,
-      colors: [edgeColor, transition, centerColor, transition, edgeColor],
-      stops: const [0, .19, .50, .81, 1],
-    ).createShader(faceRect));
+    final edgeColor = Color.lerp(tint, dark, .48)!;
 
-    // Subtle lateral diffusion gently blends the side edges into the
-    // same material. Continuous gradients avoid concentric bands.
-    canvas.drawRect(faceRect, Paint()..shader = LinearGradient(
-      begin: Alignment.centerLeft, end: Alignment.centerRight,
-      colors: [edgeColor.withValues(alpha: .26),
-        edgeColor.withValues(alpha: .06),
-        edgeColor.withValues(alpha: 0),
-        edgeColor.withValues(alpha: .06),
-        edgeColor.withValues(alpha: .26)],
-      stops: const [0, .23, .50, .77, 1],
-    ).createShader(faceRect));
-    // Soft, broad reflection through the silicone surface, with no halo.
+    final idleCore = Color.lerp(light, milk, .78)!;
+    final idleInner = Color.lerp(light, milk, .65)!;
+    final idleMiddle = Color.lerp(tint, milk, .18)!;
+    final idleOuter = Color.lerp(tint, edgeColor, .50)!;
+    final hotCore = Color.lerp(light, milk, .87)!;
+    final hotInner = Color.lerp(light, milk, .48)!;
+    final hotOuter = Color.lerp(light, edgeColor, .54)!;
+
+    // Keep the active state distinctly brighter even at its pulse minimum.
+    // A press uses the same full-intensity illumination without changing
+    // the playback state or the existing mechanical travel.
+    final strength = playing ? .82 + .18 * intensity : lit ? 1.0 : 0.0;
+    final diffusion = RadialGradient(
+      center: Alignment.center,
+      radius: 1.16,
+      colors: [
+        Color.lerp(idleCore, hotCore, strength)!,
+        Color.lerp(idleInner, hotInner, strength)!,
+        Color.lerp(idleMiddle, light, strength)!,
+        Color.lerp(idleOuter, hotOuter, strength)!,
+        edgeColor,
+      ],
+      stops: [
+        0.0,
+        .14 + .02 * strength,
+        .30 + .02 * strength,
+        .46 + .03 * strength,
+        .69 + .03 * strength,
+      ],
+    );
+    canvas.drawRect(faceRect, Paint()..shader = diffusion.createShader(faceRect));
+
+    // A subtle material reflection and continuous dark rim, without
+    // expensive blur layers or a sharp boundary around the LED.
     canvas.drawRect(faceRect, Paint()..shader = LinearGradient(
       begin: Alignment.topLeft, end: Alignment.bottomRight,
-      colors: [Colors.white.withValues(alpha: .13),
-        Colors.white.withValues(alpha: .03),
-        const Color(0xff293449).withValues(alpha: lit ? .025 : .05)],
-      stops: const [0, .48, 1],
+      colors: [Colors.white.withValues(alpha: .10),
+        Colors.white.withValues(alpha: 0),
+        const Color(0xff292335).withValues(alpha: .075)],
+      stops: const [0, .55, 1],
     ).createShader(faceRect));
 
     // Subtle inset shading follows actual travel of the cap.
