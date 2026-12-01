@@ -1812,20 +1812,41 @@ class _BoardState extends State<Board> {
     }
   }
 
-  Widget bankKey(IconData icon, String label, VoidCallback? onTap) {
-    return _PhysicalBankKey(icon: icon, label: label, onTap: onTap);
+  Widget bankKey(IconData icon, String label, VoidCallback? onTap, {required bool running}) {
+    return _PhysicalBankKey(icon: icon, label: label, onTap: onTap, running: running);
   }
 
   Widget bankPanel() {
     final enabled = ready && !editing && !stopping;
+    // Use real playback state, not pending taps or the MIX toggle. Bank IDs
+    // are persistent and do not necessarily follow the displayed bank order.
+    final playingBanks = <int>{};
+    if (!stopping) {
+      for (final index in active) {
+        final player = players[index];
+        if ((mix || soloPad == index) &&
+            player?.playing == true &&
+            player?.processingState == ProcessingState.ready) {
+          playingBanks.add(index ~/ padsPerBank);
+        }
+      }
+    }
+    final position = bankIndex;
+    final playingHere = playingBanks.contains(currentBankId);
+    final playingBefore = banks.take(position).any((bank) => playingBanks.contains(bank.id));
+    final playingAfter = banks.skip(position + 1).any((bank) => playingBanks.contains(bank.id));
     return Padding(
       padding: const EdgeInsets.fromLTRB(5, 0, 5, 8),
       child: Row(children: [
-        bankKey(Icons.chevron_left, 'Previous bank',
-          enabled && banks.length > 1 ? () => stepBank(-1) : null),
+        bankKey(Icons.chevron_left,
+          playingBefore ? 'Previous bank. Audio playing in earlier banks' : 'Previous bank',
+          enabled && banks.length > 1 ? () => stepBank(-1) : null,
+          running: playingBefore),
         const SizedBox(width: 6),
         Expanded(child: _PhysicalBankKey(
-          label: 'Bank ${bankIndex + 1} of ${banks.length}, ${currentBank.name}. Manage banks',
+          label: 'Bank ${bankIndex + 1} of ${banks.length}, ${currentBank.name}. '
+              '${playingHere ? "Audio playing. " : ""}Manage banks',
+          running: playingHere,
           onTap: enabled ? manageBanks : null,
           onLongPress: enabled ? manageBanks : null,
           wide: true,
@@ -1841,8 +1862,10 @@ class _BoardState extends State<Board> {
           ]),
         )),
         const SizedBox(width: 6),
-        bankKey(Icons.chevron_right, 'Next bank',
-          enabled && banks.length > 1 ? () => stepBank(1) : null),
+        bankKey(Icons.chevron_right,
+          playingAfter ? 'Next bank. Audio playing in later banks' : 'Next bank',
+          enabled && banks.length > 1 ? () => stepBank(1) : null,
+          running: playingAfter),
       ]),
     );
   }
@@ -2462,8 +2485,9 @@ class _UtilityKeyState extends State<_UtilityKey> with SingleTickerProviderState
 // A small moving highlight stays inside the physical key's two-pixel border.
 // Animation repaints only this key, without rebuilding the soundboard.
 class _RunningKeyBorder extends CustomPainter {
-  _RunningKeyBorder(this.phase) : super(repaint: phase);
+  _RunningKeyBorder(this.phase, {this.green = false}) : super(repaint: phase);
   final Animation<double> phase;
+  final bool green;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -2475,7 +2499,17 @@ class _RunningKeyBorder extends CustomPainter {
     // A continuous sweep shader models light diffused through a translucent
     // key rim. Both ends return to the same base color, including at the seam.
     final illumination = SweepGradient(
-      colors: const [
+      colors: green ? const [
+        Color(0xff62bf89),
+        Color(0xff62bf89),
+        Color(0xff7bd99f),
+        Color(0xffabefc0),
+        Color(0xffd8ffe3),
+        Color(0xffabefc0),
+        Color(0xff7bd99f),
+        Color(0xff62bf89),
+        Color(0xff62bf89),
+      ] : const [
         Color(0xffbc91ff),
         Color(0xffbc91ff),
         Color(0xffc69aff),
@@ -2499,26 +2533,59 @@ class _RunningKeyBorder extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _RunningKeyBorder oldDelegate) =>
-      oldDelegate.phase != phase;
+      oldDelegate.phase != phase || oldDelegate.green != green;
 }
 
 class _PhysicalBankKey extends StatefulWidget {
   const _PhysicalBankKey({this.icon, this.content, required this.label,
-    this.onTap, this.onLongPress, this.wide = false});
+    this.onTap, this.onLongPress, this.wide = false, this.running = false});
   final IconData? icon;
   final Widget? content;
   final String label;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
   final bool wide;
+  final bool running;
 
   @override
   State<_PhysicalBankKey> createState() => _PhysicalBankKeyState();
 }
 
-class _PhysicalBankKeyState extends State<_PhysicalBankKey> {
+class _PhysicalBankKeyState extends State<_PhysicalBankKey>
+    with SingleTickerProviderStateMixin {
   bool pressed = false;
   bool activating = false;
+  bool reduceMotion = false;
+  late final AnimationController runningLight;
+
+  @override
+  void initState() {
+    super.initState();
+    runningLight = AnimationController(vsync: this,
+      duration: const Duration(milliseconds: 1500));
+  }
+
+  void syncRunningLight() {
+    if (widget.running && !reduceMotion) {
+      if (!runningLight.isAnimating) runningLight.repeat();
+    } else {
+      runningLight.stop();
+      runningLight.value = 0;
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    reduceMotion = MediaQuery.disableAnimationsOf(context);
+    syncRunningLight();
+  }
+
+  @override
+  void dispose() {
+    runningLight.dispose();
+    super.dispose();
+  }
 
   Future<void> activateWideKey(VoidCallback? action) async {
     if (action == null || activating) return;
@@ -2540,6 +2607,7 @@ class _PhysicalBankKeyState extends State<_PhysicalBankKey> {
   void didUpdateWidget(covariant _PhysicalBankKey oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.onTap == null && widget.onLongPress == null) pressed = false;
+    if (oldWidget.running != widget.running) syncRunningLight();
   }
 
   @override
@@ -2597,12 +2665,17 @@ class _PhysicalBankKeyState extends State<_PhysicalBankKey> {
                   ),
                   Positioned(
                     left: 1, right: 1, top: 1 + 3 * travel, height: 40,
-                    child: DecoratedBox(
+                    child: CustomPaint(
+                      foregroundPainter: widget.running && !reduceMotion
+                          ? _RunningKeyBorder(runningLight, green: true) : null,
+                      child: DecoratedBox(
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(2.5),
-                        color: enabled
-                            ? Color.lerp(const Color(0xffb29be7), const Color(0xffad65ff), travel)
-                            : const Color(0xffaaa2bb),
+                        color: widget.running
+                            ? Color.lerp(const Color(0xff62bf89), const Color(0xff419d68), travel)
+                            : enabled
+                                ? Color.lerp(const Color(0xffb29be7), const Color(0xffad65ff), travel)
+                                : const Color(0xffaaa2bb),
                       ),
                       child: Padding(
                         padding: const EdgeInsets.all(2),
@@ -2627,6 +2700,7 @@ class _PhysicalBankKeyState extends State<_PhysicalBankKey> {
                             ),
                           ),
                         ),
+                      ),
                       ),
                     ),
                   ),
