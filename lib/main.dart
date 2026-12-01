@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show compute;
@@ -2728,6 +2729,26 @@ class _PhysicalPadPainter extends CustomPainter {
   final double travel;
   final Animation<double>? pulse;
 
+  static final _rgbStops = List<double>.generate(65, (i) => i / 64,
+    growable: false);
+  static final _rgbProfiles = <Color, List<List<Color>>>{};
+
+  static List<List<Color>> _makeRgbProfile(Color rgb) {
+    final hue = HSLColor.fromColor(rgb).hue;
+    final lum = .2126 * rgb.r + .7152 * rgb.g + .0722 * rgb.b;
+    final correction = ((.65 - lum) * .30).clamp(-.025, .10).toDouble();
+    List<Color> make(bool on) => _rgbStops.map((r) {
+      final glow = math.exp(-1.95 * r * r);
+      final level = on
+          ? .39 + (.32 + correction) * glow
+          : .44 + (.14 + correction) * glow;
+      final saturation = on ? .79 + .19 * glow : .43 + .23 * glow;
+      return HSLColor.fromAHSL(1, hue, saturation,
+        level.clamp(0.0, .77).toDouble()).toColor();
+    }).toList(growable: false);
+    return [make(false), make(true)];
+  }
+
   @override
   void paint(Canvas canvas, Size size) {
     if (size.width < 12 || size.height < 12) return;
@@ -2754,55 +2775,28 @@ class _PhysicalPadPainter extends CustomPainter {
     canvas.save();
     canvas.clipRRect(face);
 
-    // Soft, broad circular RGB diffusion inside the silicone cap. The
-    // gradient extends beyond the face, so there is no visible LED outline
-    // or separate circle. Clipping above prevents any external glow.
-    const milk = Color(0xffffffff);
-    const dark = Color(0xff443e50);
+    // Match the approved balanced RGB preview at 100% brightness.
+    // Preserve hue and compensate naturally dimmer RGB colours.
+    final profile = _rgbProfiles.putIfAbsent(light, () => _makeRgbProfile(light));
+    final idle = profile[0];
+    final active = profile[1];
     final intensity = Curves.easeInOut.transform(pulse?.value ?? 1.0);
-    final edgeColor = Color.lerp(tint, dark, .48)!;
-
-    final idleCore = Color.lerp(light, milk, .78)!;
-    final idleInner = Color.lerp(light, milk, .65)!;
-    final idleMiddle = Color.lerp(tint, milk, .18)!;
-    final idleOuter = Color.lerp(tint, edgeColor, .50)!;
-    final hotCore = Color.lerp(light, milk, .87)!;
-    final hotInner = Color.lerp(light, milk, .48)!;
-    final hotOuter = Color.lerp(light, edgeColor, .54)!;
-
-    // Keep the active state distinctly brighter even at its pulse minimum.
-    // A press uses the same full-intensity illumination without changing
-    // the playback state or the existing mechanical travel.
-    final strength = playing ? .82 + .18 * intensity : lit ? 1.0 : 0.0;
+    final strength = playing ? .72 + .28 * intensity : lit ? 1.0 : 0.0;
+    final edgeColor = idle.last;
+    final gradientColors = strength == 0 ? idle : strength == 1 ? active :
+        List<Color>.generate(_rgbStops.length,
+          (i) => Color.lerp(idle[i], active[i], strength)!,
+          growable: false);
+    // CSS circle farthest-corner equivalent: circular, not elliptical,
+    // with the last stop at the most distant corner of the pad.
     final diffusion = RadialGradient(
       center: Alignment.center,
-      radius: 1.16,
-      colors: [
-        Color.lerp(idleCore, hotCore, strength)!,
-        Color.lerp(idleInner, hotInner, strength)!,
-        Color.lerp(idleMiddle, light, strength)!,
-        Color.lerp(idleOuter, hotOuter, strength)!,
-        edgeColor,
-      ],
-      stops: [
-        0.0,
-        .14 + .02 * strength,
-        .30 + .02 * strength,
-        .46 + .03 * strength,
-        .69 + .03 * strength,
-      ],
+      radius: math.sqrt(faceRect.width * faceRect.width +
+          faceRect.height * faceRect.height) / (2 * faceRect.shortestSide),
+      colors: gradientColors,
+      stops: _rgbStops,
     );
     canvas.drawRect(faceRect, Paint()..shader = diffusion.createShader(faceRect));
-
-    // A subtle material reflection and continuous dark rim, without
-    // expensive blur layers or a sharp boundary around the LED.
-    canvas.drawRect(faceRect, Paint()..shader = LinearGradient(
-      begin: Alignment.topLeft, end: Alignment.bottomRight,
-      colors: [Colors.white.withValues(alpha: .10),
-        Colors.white.withValues(alpha: 0),
-        const Color(0xff292335).withValues(alpha: .075)],
-      stops: const [0, .55, 1],
-    ).createShader(faceRect));
 
     // Subtle inset shading follows actual travel of the cap.
     if (travel > 0) {
@@ -2814,15 +2808,18 @@ class _PhysicalPadPainter extends CustomPainter {
       ).createShader(faceRect));
     }
 
+    // A neutral material bevel, identical in both states. No playing LED
+    // rim, square outline or white centre is added.
     final edge = face.deflate(.8);
     canvas.drawRRect(edge, Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = .8
+      ..strokeWidth = .65
       ..shader = LinearGradient(
-        begin: Alignment.topLeft, end: Alignment.bottomRight,
-        colors: [Colors.white.withValues(alpha: .80),
-          Colors.white.withValues(alpha: .18),
-          Color.lerp(edgeColor, const Color(0xff77818e), .26)!],
+        begin: Alignment.topCenter, end: Alignment.bottomCenter,
+        colors: [Colors.white.withValues(alpha: .27),
+          Colors.transparent,
+          Color.lerp(edgeColor, const Color(0xff292334), .13)!],
+        stops: const [0, .45, 1],
       ).createShader(faceRect));
     canvas.restore();
     canvas.restore();
