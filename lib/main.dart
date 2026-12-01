@@ -2282,6 +2282,7 @@ class _FrostPadState extends State<FrostPad> with SingleTickerProviderStateMixin
                     light: colors[pad.colorIndex],
                     tint: idleColors[pad.colorIndex],
                     lit: lit,
+                    playing: widget.playing,
                     travel: travel,
                     pulse: widget.playing && !pressed && !reduceMotion ? pulse : null,
                   ),
@@ -2718,11 +2719,12 @@ class _PhysicalBankKeyState extends State<_PhysicalBankKey>
 class _PhysicalPadPainter extends CustomPainter {
   _PhysicalPadPainter({
     required this.light, required this.tint,
-    required this.lit, required this.travel, this.pulse,
+    required this.lit, required this.playing, required this.travel, this.pulse,
   }) : super(repaint: pulse);
   final Color light;
   final Color tint;
   final bool lit;
+  final bool playing;
   final double travel;
   final Animation<double>? pulse;
 
@@ -2761,10 +2763,17 @@ class _PhysicalPadPainter extends CustomPainter {
     final idleEdge = Color.lerp(tint, milk, .46)!;
     final idleCenter = Color.lerp(tint, milk, .72)!;
     final level = .48 + .52 * intensity;
-    final edgeColor = lit ? Color.lerp(idleEdge, Color.lerp(light, milk, .34)!, level)!
-        : idleEdge;
-    final centerColor = lit ? Color.lerp(idleCenter, Color.lerp(light, milk, .66)!, level)!
-        : idleCenter;
+    // Playback has a much stronger full-face RGB illumination. Even at the
+    // low point of the pulse it remains visibly different from an idle pad.
+    // Keep the original hue and frosted finish; no separate spot or outer glow.
+    final edgeColor = playing
+        ? Color.lerp(light, milk, .30 - .22 * intensity)!
+        : lit ? Color.lerp(idleEdge, Color.lerp(light, milk, .34)!, level)!
+            : idleEdge;
+    final centerColor = playing
+        ? Color.lerp(light, milk, .46 - .24 * intensity)!
+        : lit ? Color.lerp(idleCenter, Color.lerp(light, milk, .66)!, level)!
+            : idleCenter;
     final transition = Color.lerp(edgeColor, centerColor, .72)!;
     canvas.drawRect(faceRect, Paint()..shader = LinearGradient(
       begin: Alignment.topCenter, end: Alignment.bottomCenter,
@@ -2818,7 +2827,8 @@ class _PhysicalPadPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _PhysicalPadPainter old) =>
-      old.light != light || old.tint != tint || old.lit != lit || old.travel != travel || old.pulse != pulse;
+      old.light != light || old.tint != tint || old.lit != lit ||
+      old.playing != playing || old.travel != travel || old.pulse != pulse;
 }
 
 // Animate only overflowing labels. Text is clipped to its own pad.
