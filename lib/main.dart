@@ -2312,9 +2312,16 @@ class _FrostPadState extends State<FrostPad> with SingleTickerProviderStateMixin
                           children: [
                             Text('P${widget.number.toString().padLeft(2, '0')}',
                               maxLines: 1, textScaler: TextScaler.noScaling,
-                              style: const TextStyle(fontFamily: 'Roboto', fontSize: 9,
-                                height: 1.1, letterSpacing: .45,
-                                fontWeight: FontWeight.w600, color: labelColor)),
+                              style: TextStyle(fontFamily: 'monospace', fontSize: 9,
+                                height: 1.1, fontWeight: FontWeight.w700,
+                                color: widget.playing
+                                    ? const Color(0xff00652e) : labelColor,
+                                shadows: widget.playing
+                                    ? const [
+                                        Shadow(color: Color(0xff38ff81), blurRadius: 3),
+                                        Shadow(color: Color(0xcc00df60), blurRadius: 6),
+                                      ]
+                                    : const <Shadow>[])),
                             if (pad.file != null) ...[
                               const SizedBox(height: 3),
                               _SlidingPadLabel(
