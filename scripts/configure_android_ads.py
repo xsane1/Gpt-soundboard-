@@ -161,8 +161,6 @@ class MainActivity : FlutterActivity() {
                     "listAudio" -> audioLibrary.list(call.argument<Boolean>("requestPermission") == true, result)
                     "copyLibraryAudio" -> audioLibrary.copy(call.argument<String>("uri"), call.argument<String>("destination"), result)
                     "readWaveform" -> SoundboardWaveform.read(this, call.argument<String>("path"), result)
-                    "readBeatWindow" -> SoundboardWaveform.readBeat(this, call.argument<String>("path"),
-                        call.argument<Number>("startMs")?.toLong() ?: -1L, result)
                     "validateAudio" -> {
                         val path = call.argument<String>("path")
                         if (path.isNullOrEmpty()) {
