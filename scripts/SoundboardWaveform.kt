@@ -67,6 +67,39 @@ object SoundboardWaveform {
         }.start()
     }
 
+    // Fourth-order Butterworth high-pass at 20 Hz and low-pass at
+    // 400 Hz (24 dB/octave each). These filters affect analysis only.
+    // No broadband fallback: only band-limited RMS drives the onset light.
+    private class BeatBandPass(rate: Int) {
+        private val hp1 = BeatBiquad(rate, 20.0, .541196100146197, true)
+        private val hp2 = BeatBiquad(rate, 20.0, 1.306562964876377, true)
+        private val lp1 = BeatBiquad(rate, 400.0, .541196100146197, false)
+        private val lp2 = BeatBiquad(rate, 400.0, 1.306562964876377, false)
+
+        fun process(sample: Double): Double = lp2.process(lp1.process(hp2.process(hp1.process(sample))))
+    }
+
+    private class BeatBiquad(rate: Int, hz: Double, q: Double, highPass: Boolean) {
+        private val omega = 2.0 * Math.PI * hz.coerceAtMost(rate * .45) / rate
+        private val cosine = kotlin.math.cos(omega)
+        private val alpha = kotlin.math.sin(omega) / (2.0 * q)
+        private val a0 = 1.0 + alpha
+        private val b0 = (if (highPass) (1.0 + cosine) / 2.0 else (1.0 - cosine) / 2.0) / a0
+        private val b1 = if (highPass) -2.0 * b0 else 2.0 * b0
+        private val b2 = b0
+        private val a1 = -2.0 * cosine / a0
+        private val a2 = (1.0 - alpha) / a0
+        private var z1 = 0.0
+        private var z2 = 0.0
+
+        fun process(sample: Double): Double {
+            val output = b0 * sample + z1
+            z1 = b1 * sample - a1 * output + z2
+            z2 = b2 * sample - a2 * output
+            return output
+        }
+    }
+
     private fun decodeBeat(path: String, startMs: Long): DoubleArray {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
@@ -82,10 +115,8 @@ object SoundboardWaveform {
             val from = max(0L, start - 400_000L)
             val end = start + 8_000_000L
             val bins = ((end - from) / 40_000L).toInt()
-            val power = DoubleArray(bins)
-            val bass = DoubleArray(bins)
+            val bandEnergy = DoubleArray(bins)
             val count = IntArray(bins)
-            var low = 0.0
             if (from > 0L) extractor.seekTo(from, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
             val decoder = MediaCodec.createDecoderByType(requireNotNull(format.getString(MediaFormat.KEY_MIME)))
             codec = decoder
@@ -95,6 +126,7 @@ object SoundboardWaveform {
             var rate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
             var channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
             var encoding = AudioFormat.ENCODING_PCM_16BIT
+            var filters = Array(channels) { BeatBandPass(rate) }
             val info = MediaCodec.BufferInfo()
             val deadline = SystemClock.elapsedRealtime() + 4500L
             var inputDone = false
@@ -123,6 +155,7 @@ object SoundboardWaveform {
                     val output = decoder.outputFormat
                     rate = output.getInteger(MediaFormat.KEY_SAMPLE_RATE)
                     channels = output.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                    filters = Array(channels) { BeatBandPass(rate) }
                     encoding = if (output.containsKey(MediaFormat.KEY_PCM_ENCODING))
                         output.getInteger(MediaFormat.KEY_PCM_ENCODING) else AudioFormat.ENCODING_PCM_16BIT
                 } else if (i >= 0) {
@@ -145,27 +178,25 @@ object SoundboardWaveform {
                                 .coerceIn(0L, frames.toLong()).toInt()
                             val last = ((end - info.presentationTimeUs) * rate / 1_000_000L)
                                 .coerceIn(0L, frames.toLong()).toInt()
-                            val alpha = 1.0 - kotlin.math.exp(-2.0 * Math.PI * 150.0 / rate)
                             for (frame in first until last) {
                                 buffer.position(base + frame * frameBytes)
-                                var mono = 0.0
                                 var energy = 0.0
-                                repeat(channels) {
+                                repeat(channels) { channel ->
                                     val raw = when (encoding) {
                                         AudioFormat.ENCODING_PCM_FLOAT -> buffer.float.toDouble()
                                         AudioFormat.ENCODING_PCM_8BIT -> ((buffer.get().toInt() and 255) - 128) / 128.0
                                         else -> buffer.short.toInt() / 32768.0
                                     }
                                     val sample = if (raw.isFinite()) raw.coerceIn(-1.0, 1.0) else 0.0
-                                    mono += sample
-                                    energy += sample * sample
+                                    // Filter each channel before combining energy,
+                                    // avoiding cancellation of stereo bass.
+                                    val band = filters[channel].process(sample)
+                                    energy += band * band
                                 }
-                                low += alpha * (mono / channels - low)
                                 val time = info.presentationTimeUs + frame * 1_000_000L / rate
                                 val bin = ((time - from) / 40_000L).toInt()
-                                if (time >= from && time < end && bin in power.indices) {
-                                    power[bin] += energy / channels
-                                    bass[bin] += low * low
+                                if (time >= from && time < end && bin in bandEnergy.indices) {
+                                    bandEnergy[bin] += energy / channels
                                     count[bin]++
                                 }
                             }
@@ -177,10 +208,9 @@ object SoundboardWaveform {
                 }
             }
             check(count.any { it > 0 })
-            for (i in power.indices) {
+            for (i in bandEnergy.indices) {
                 if (count[i] > 0) {
-                    power[i] = kotlin.math.sqrt(power[i] / count[i])
-                    bass[i] = kotlin.math.sqrt(bass[i] / count[i])
+                    bandEnergy[i] = kotlin.math.sqrt(bandEnergy[i] / count[i])
                 }
             }
             fun onset(values: DoubleArray, i: Int): Double {
@@ -199,9 +229,7 @@ object SoundboardWaveform {
             val offset = ((start - from) / 40_000L).toInt()
             return DoubleArray(200) { i ->
                 val j = i + offset
-                // Bass transients drive the flash. A quieter broadband
-                // contribution supports percussion with very little low end.
-                max(onset(bass, j), .28 * onset(power, j))
+                onset(bandEnergy, j)
             }
         } finally {
             if (started) try { codec?.stop() } catch (_: Exception) {}
