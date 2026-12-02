@@ -2747,7 +2747,9 @@ class _PhysicalPadPainter extends CustomPainter {
 
   static final _rgbProfiles = <Color, List<Color>>{};
 
-  static List<Color> _makeRgbProfile(Color rgb) {
+  // Preserve the original hue and pulse while compensating for the lower
+  // luminance of pink, violet, blue and red relative to the green reference.
+  static List<Color> _baseRgbProfile(Color rgb) {
     final hue = HSLColor.fromColor(rgb).hue;
     final lum = .2126 * rgb.r + .7152 * rgb.g + .0722 * rgb.b;
     final correction = ((.65 - lum) * .24).clamp(-.025, .075).toDouble();
@@ -2757,6 +2759,36 @@ class _PhysicalPadPainter extends CustomPainter {
       HSLColor.fromAHSL(1, hue, 1,
         (.80 + correction).clamp(0.0, .85).toDouble()).toColor(),
     ];
+  }
+
+  static final _greenReference = _baseRgbProfile(const Color(0xff24e1a9));
+
+  static List<Color> _makeRgbProfile(Color rgb) {
+    final base = _baseRgbProfile(rgb);
+    const ceilings = [.72, .87, .92];
+    return List<Color>.generate(base.length, (i) {
+      final original = base[i];
+      final luminance = original.computeLuminance();
+      final reference = _greenReference[i].computeLuminance();
+      // Partial compensation and a lightness ceiling keep the LEDs colourful,
+      // instead of whitening darker hues to force an exact luminance match.
+      if (luminance >= reference || rgb == const Color(0xff24e1a9)) {
+        return original;
+      }
+      final target = luminance + (reference - luminance) * .65;
+      final hsl = HSLColor.fromColor(original);
+      var low = hsl.lightness;
+      var high = math.max(low, ceilings[i]);
+      for (var step = 0; step < 16; step++) {
+        final mid = (low + high) / 2;
+        if (hsl.withLightness(mid).toColor().computeLuminance() < target) {
+          low = mid;
+        } else {
+          high = mid;
+        }
+      }
+      return hsl.withLightness((low + high) / 2).toColor();
+    }, growable: false);
   }
 
   @override
@@ -2805,8 +2837,8 @@ class _PhysicalPadPainter extends CustomPainter {
       radius: math.sqrt(faceRect.width * faceRect.width +
           faceRect.height * faceRect.height) / (2 * faceRect.shortestSide),
       colors: const [
-        Color(0x00000000), Color(0x04000000), Color(0x0e000000),
-        Color(0x24000000), Color(0x3d000000), Color(0x57000000),
+        Color(0x00000000), Color(0x03000000), Color(0x0a000000),
+        Color(0x1a000000), Color(0x2c000000), Color(0x40000000),
       ],
       stops: const [0, .2, .4, .6, .8, 1],
     );
