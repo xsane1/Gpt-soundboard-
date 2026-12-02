@@ -199,7 +199,9 @@ object SoundboardWaveform {
             val offset = ((start - from) / 40_000L).toInt()
             return DoubleArray(200) { i ->
                 val j = i + offset
-                max(onset(bass, j), onset(power, j))
+                // Bass transients drive the flash. A quieter broadband
+                // contribution supports percussion with very little low end.
+                max(onset(bass, j), .28 * onset(power, j))
             }
         } finally {
             if (started) try { codec?.stop() } catch (_: Exception) {}
