@@ -2840,8 +2840,8 @@ class _PhysicalPadPainter extends CustomPainter {
 
   static List<Color> _makeRgbProfile(Color rgb) {
     final base = _baseRgbProfile(rgb);
-    const ceilings = [.72, .87, .92];
-    return List<Color>.generate(base.length, (i) {
+    const ceilings = [.72, .87];
+    final resting = List<Color>.generate(2, (i) {
       final original = base[i];
       final luminance = original.computeLuminance();
       final reference = _greenReference[i].computeLuminance();
@@ -2864,6 +2864,18 @@ class _PhysicalPadPainter extends CustomPainter {
       }
       return hsl.withLightness((low + high) / 2).toColor();
     }, growable: false);
+
+    // Playing LEDs retain their selected hue instead of fading toward white.
+    // Slightly lower saturation for darker hues keeps blue/violet visible
+    // while preserving a distinctly coloured, high-value LED peak.
+    final vivid = HSVColor.fromAHSV(1, HSVColor.fromColor(rgb).hue, 1, 1);
+    final saturation = .72 + .18 * vivid.toColor().computeLuminance();
+    final peak = vivid.withSaturation(saturation);
+    return [
+      ...resting,
+      peak.withValue(.78).toColor(),
+      peak.toColor(),
+    ];
   }
 
   @override
@@ -2897,11 +2909,11 @@ class _PhysicalPadPainter extends CustomPainter {
     final profile = _rgbProfiles.putIfAbsent(light, () => _makeRgbProfile(light));
     final idle = profile[0];
     final active = profile[1];
-    final peak = profile[2];
+    final trough = profile[2];
+    final peak = profile[3];
     final intensity = Curves.easeInOut.transform(pulse?.value ?? 1.0);
     final surface = playing
-        ? Color.lerp(idle, Color.lerp(active, peak, intensity)!,
-            .34 + .66 * intensity)!
+        ? Color.lerp(trough, peak, intensity)!
         : lit ? active : idle;
     canvas.drawRect(faceRect, Paint()..color = surface);
 
@@ -2920,16 +2932,20 @@ class _PhysicalPadPainter extends CustomPainter {
     canvas.drawRect(faceRect, Paint()..shader = vignette.createShader(faceRect));
 
     // Soft frosted material reflection, not an illuminated border.
-    canvas.drawRect(faceRect, Paint()..shader = const LinearGradient(
-      begin: Alignment(-.574, -.819), end: Alignment(.574, .819),
-      colors: [Color(0x20ffffff), Color(0x00ffffff)],
-      stops: [0, .65],
+    canvas.drawRect(faceRect, Paint()..shader = LinearGradient(
+      begin: const Alignment(-.574, -.819), end: const Alignment(.574, .819),
+      colors: playing
+          ? [peak.withValues(alpha: .12), peak.withValues(alpha: 0)]
+          : const [Color(0x20ffffff), Color(0x00ffffff)],
+      stops: const [0, .65],
     ).createShader(faceRect));
     final topReflection = Rect.fromLTWH(faceRect.left, faceRect.top,
       faceRect.width, 2);
-    canvas.drawRect(topReflection, Paint()..shader = const LinearGradient(
+    canvas.drawRect(topReflection, Paint()..shader = LinearGradient(
       begin: Alignment.topCenter, end: Alignment.bottomCenter,
-      colors: [Color(0x45ffffff), Color(0x00ffffff)],
+      colors: playing
+          ? [peak.withValues(alpha: .27), peak.withValues(alpha: 0)]
+          : const [Color(0x45ffffff), Color(0x00ffffff)],
     ).createShader(topReflection));
 
     // Subtle inset shading follows actual travel of the cap.
