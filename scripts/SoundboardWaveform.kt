@@ -1,4 +1,4 @@
-package com.audioxpert.soundpad
+package com.soundboardx
 
 import android.app.Activity
 import android.media.AudioFormat

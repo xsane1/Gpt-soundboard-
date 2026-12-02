@@ -10,6 +10,7 @@ ET.register_namespace("android", ANDROID)
 TOOLS = "http://schemas.android.com/tools"
 ET.register_namespace("tools", TOOLS)
 attr = lambda name: f"{{{ANDROID}}}{name}"
+PACKAGE_NAME = "com.soundboardx"
 path = Path("android/app/src/main/AndroidManifest.xml")
 tree = ET.parse(path)
 root = tree.getroot()
@@ -17,6 +18,12 @@ app = root.find("application")
 if app is None:
     raise RuntimeError("Android application element not found")
 app.set(attr("label"), "Soundboard X")
+# The Flutter project name remains soundpad; Android identity is independent.
+main_activities = [a for a in app.findall("activity")
+                   if (a.get(attr("name")) or "").endswith(".MainActivity")]
+if len(main_activities) != 1:
+    raise RuntimeError("Expected one Android MainActivity")
+main_activities[0].set(attr("name"), PACKAGE_NAME + ".MainActivity")
 # Install the approved launcher artwork after Flutter generates Android files.
 launcher_source = Path("scripts/soundboard_launcher.webp")
 launcher_target = Path("android/app/src/main/res/mipmap-nodpi/soundboard_launcher.webp")
@@ -70,6 +77,14 @@ kotlin = Path("android/app/build.gradle.kts")
 groovy = Path("android/app/build.gradle")
 gradle = kotlin if kotlin.exists() else groovy
 source = gradle.read_text()
+if not kotlin.exists():
+    raise RuntimeError("Expected Kotlin Gradle project for Android application ID")
+for key in ("namespace", "applicationId"):
+    source, count = re.subn(r'(?m)^(\s*' + key + r'\s*=\s*)"[^"]+"[ \t]*$',
+                            lambda m: m.group(1) + '"' + PACKAGE_NAME + '"',
+                            source, count=1)
+    if count != 1:
+        raise RuntimeError("Cannot set Android " + key)
 if kotlin.exists():
     source = re.sub(r"(?m)^(\s*minSdk\s*=\s*)flutter\.minSdkVersion\s*$",
                     r"\g<1>maxOf(flutter.minSdkVersion, 23)", source)
@@ -126,7 +141,7 @@ Path("android/app/proguard-rules.pro").write_text(
 firebase_json = os.environ.get("FIREBASE_GOOGLE_SERVICES_JSON", "").strip()
 if firebase_json:
     firebase = json.loads(firebase_json)
-    package_name = "com.audioxpert.soundpad"
+    package_name = PACKAGE_NAME
     clients = [client for client in firebase.get("client", [])
                if client.get("client_info", {}).get("android_client_info", {}).get("package_name") == package_name]
     if len(clients) != 1:
@@ -155,15 +170,16 @@ gradle.write_text(source)
 print("Android API 36, audio-only permissions, advertising and R8 configured.")
 
 # Keep external support links and installed version available without adding
-# another Flutter plugin or changing the Android package ID.
+# another Flutter plugin.
 activities = list(Path("android/app/src/main/kotlin").rglob("MainActivity.kt"))
 if len(activities) != 1:
     raise RuntimeError("Expected one generated Kotlin MainActivity")
-activity = activities[0]
-package = re.search(r"(?m)^package\s+([\w.]+)", activity.read_text())
-if package is None:
-    raise RuntimeError("Cannot determine MainActivity package")
-activity.write_text("package " + package.group(1) + "\n" + r"""
+generated_activity = activities[0]
+activity = Path("android/app/src/main/kotlin").joinpath(*PACKAGE_NAME.split("."), "MainActivity.kt")
+activity.parent.mkdir(parents=True, exist_ok=True)
+if generated_activity != activity:
+    generated_activity.unlink()
+activity.write_text("package " + PACKAGE_NAME + "\n" + r"""
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
@@ -289,17 +305,17 @@ class MainActivity : FlutterActivity() {
 print("Support links and installed app version channel configured.")
 
 backup_source = Path("scripts/SoundboardBackup.kt").read_text(encoding="utf-8")
-backup_source = re.sub(r"(?m)^package\s+[\w.]+", "package " + package.group(1), backup_source, count=1)
+backup_source = re.sub(r"(?m)^package\s+[\w.]+", "package " + PACKAGE_NAME, backup_source, count=1)
 activity.with_name("SoundboardBackup.kt").write_text(backup_source, encoding="utf-8")
 
 library_source = Path("scripts/SoundboardAudioLibrary.kt").read_text(encoding="utf-8")
-library_source = re.sub(r"(?m)^package\s+[\w.]+", "package " + package.group(1), library_source, count=1)
+library_source = re.sub(r"(?m)^package\s+[\w.]+", "package " + PACKAGE_NAME, library_source, count=1)
 activity.with_name("SoundboardAudioLibrary.kt").write_text(library_source, encoding="utf-8")
 
 waveform_source = Path("scripts/SoundboardWaveform.kt").read_text(encoding="utf-8")
-waveform_source = re.sub(r"(?m)^package\s+[\w.]+", "package " + package.group(1), waveform_source, count=1)
+waveform_source = re.sub(r"(?m)^package\s+[\w.]+", "package " + PACKAGE_NAME, waveform_source, count=1)
 activity.with_name("SoundboardWaveform.kt").write_text(waveform_source, encoding="utf-8")
 
 remote_ads_source = Path("scripts/SoundboardRemoteAds.kt").read_text(encoding="utf-8")
-remote_ads_source = re.sub(r"(?m)^package\s+[\w.]+", "package " + package.group(1), remote_ads_source, count=1)
+remote_ads_source = re.sub(r"(?m)^package\s+[\w.]+", "package " + PACKAGE_NAME, remote_ads_source, count=1)
 activity.with_name("SoundboardRemoteAds.kt").write_text(remote_ads_source, encoding="utf-8")

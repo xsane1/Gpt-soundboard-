@@ -1,4 +1,4 @@
-package com.audioxpert.soundpad
+package com.soundboardx
 
 import android.Manifest
 import android.app.Activity

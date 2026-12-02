@@ -1,6 +1,6 @@
 # Firebase Remote Config — banner on/off
 
-1. In Firebase Console, create or select the Soundboard X project. Register Android package `com.audioxpert.soundpad`. Google Analytics is not needed for this global Boolean.
+1. In Firebase Console, create or select the Soundboard X project. Register Android package `com.soundboardx`. Google Analytics is not needed for this global Boolean.
 2. Download the matching `google-services.json`. In this repository's Settings > Secrets and variables > Actions > Secrets, create `FIREBASE_GOOGLE_SERVICES_JSON` with the entire JSON file as its value. Do not use a service-account private key.
 3. In Firebase Console > Remote Config, create Boolean parameter `ads_enabled`, default `true`, then publish changes. Enable Firebase Remote Config Realtime API if needed.
 4. Run the existing manual test APK workflow, install it, and test true / false with sample ads and valid consent. Then build a new signed Play AAB when ready.

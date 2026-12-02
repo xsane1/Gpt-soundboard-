@@ -175,6 +175,7 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 -v 4 "$apk"
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > /tmp/soundboard-badging.txt
           grep -F "targetSdkVersion:'36'" /tmp/soundboard-badging.txt
+          grep -F "package: name='com.soundboardx'" /tmp/soundboard-badging.txt
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump permissions "$apk"
       - name: Build signed Google Play App Bundle
         if: inputs.build_type == 'play-aab'
@@ -208,7 +209,7 @@ jobs:
               raise SystemExit("AAB signer does not match the upload certificate")
           print("Verified AAB signer matches upload certificate.")
           PY
-          printf 'Package: com.audioxpert.soundpad\nVersion code: %s\nCommit: %s\n' "$VERSION_CODE" "$GITHUB_SHA" > release-info.txt
+          printf 'Package: com.soundboardx\nVersion code: %s\nCommit: %s\n' "$VERSION_CODE" "$GITHUB_SHA" > release-info.txt
           sha256sum SoundboardX-Play.aab >> release-info.txt
       - name: Verify and preserve R8 mapping
         run: |

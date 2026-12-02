@@ -1,4 +1,4 @@
-package com.audioxpert.soundpad
+package com.soundboardx
 
 import android.content.Context
 import com.google.firebase.FirebaseApp

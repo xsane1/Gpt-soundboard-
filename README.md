@@ -22,7 +22,7 @@ flutter analyze
 flutter build apk --release
 ```
 
-Do not use `--overwrite` when generating the Android scaffold. Preserve the existing `lib/main.dart` and `pubspec.yaml`. The generated APK is at `build/app/outputs/flutter-apk/app-release.apk`. For Play Store distribution, configure release signing and build an app bundle separately.
+Do not use `--overwrite` when generating the Android scaffold. Preserve the existing `lib/main.dart` and `pubspec.yaml`. The Android application ID is `com.soundboardx` (set by the configuration script; the Dart project name remains `soundpad`). The generated APK is at `build/app/outputs/flutter-apk/app-release.apk`. For Play Store distribution, configure release signing and build an app bundle separately.
 
 No web app or WebView is used. Device testing is still required.
 
