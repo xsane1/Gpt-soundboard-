@@ -1834,24 +1834,6 @@ class _BoardState extends State<Board> {
     }
     final position = bankIndex;
     final playingHere = playingBanks.contains(currentBankId);
-    // For mixed playback, follow the loudest audible pad in this bank.
-    // No file decoding happens on the playback command queue.
-    AudioPlayer? beatPlayer;
-    Pad? beatPad;
-    if (playingHere) {
-      for (final index in active) {
-        final player = players[index];
-        final pad = pads[index];
-        if (index ~/ padsPerBank != currentBankId ||
-            (!mix && soloPad != index) || player == null ||
-            !player.playing || player.processingState != ProcessingState.ready ||
-            pad == null || pad.file == null || pad.volume <= 0) continue;
-        if (beatPad == null || pad.volume > beatPad.volume) {
-          beatPlayer = player;
-          beatPad = pad;
-        }
-      }
-    }
     final playingBefore = banks.take(position).any((bank) => playingBanks.contains(bank.id));
     final playingAfter = banks.skip(position + 1).any((bank) => playingBanks.contains(bank.id));
     return Padding(
@@ -1875,18 +1857,10 @@ class _BoardState extends State<Board> {
               style: const TextStyle(fontSize: 9, height: 1.1,
                 fontWeight: FontWeight.w600, letterSpacing: .7)),
             const SizedBox(height: 2),
-            _BankBeatLight(
-              player: beatPlayer,
-              path: beatPad == null ? null : pathFor(beatPad.file!),
-              trimStartMs: beatPad?.trimStartMs ?? 0,
-              builder: (flash) => Text(currentBank.name.toUpperCase(), maxLines: 1,
-                overflow: TextOverflow.ellipsis, textScaler: TextScaler.noScaling,
-                style: TextStyle(fontFamily: 'monospace', fontSize: 13, height: 1.1,
-                  fontWeight: FontWeight.w700,
-                  color: playingHere ? Color.lerp(const Color(0xffa382d9),
-                    const Color(0xfffff5ff), flash) : null,
-                  shadows: const <Shadow>[])),
-            ),
+            Text(currentBank.name.toUpperCase(), maxLines: 1,
+              overflow: TextOverflow.ellipsis, textScaler: TextScaler.noScaling,
+              style: const TextStyle(fontFamily: 'monospace', fontSize: 13, height: 1.1,
+                fontWeight: FontWeight.w700)),
           ]),
         )),
         const SizedBox(width: 6),
@@ -2530,15 +2504,15 @@ class _RunningKeyBorder extends CustomPainter {
     // key rim. Both ends return to the same base color, including at the seam.
     final illumination = SweepGradient(
       colors: green ? const [
-        Color(0xff62bf89),
-        Color(0xff62bf89),
-        Color(0xff7bd99f),
-        Color(0xffabefc0),
-        Color(0xffd8ffe3),
-        Color(0xffabefc0),
-        Color(0xff7bd99f),
-        Color(0xff62bf89),
-        Color(0xff62bf89),
+        Color(0xff42bd78),
+        Color(0xff42bd78),
+        Color(0xff70e89a),
+        Color(0xffb3ffca),
+        Color(0xffedfff2),
+        Color(0xffb3ffca),
+        Color(0xff70e89a),
+        Color(0xff42bd78),
+        Color(0xff42bd78),
       ] : const [
         Color(0xff9f6ae8),
         Color(0xff9f6ae8),
@@ -2550,7 +2524,9 @@ class _RunningKeyBorder extends CustomPainter {
         Color(0xff9f6ae8),
         Color(0xff9f6ae8),
       ],
-      stops: const [0, .035, .10, .19, .25, .31, .40, .465, 1],
+      stops: green
+          ? const [0, .035, .10, .21, .32, .43, .54, .61, 1]
+          : const [0, .035, .10, .19, .25, .31, .40, .465, 1],
       transform: GradientRotation(phase.value * 6.283185307179586),
     ).createShader(Offset.zero & size);
     final paint = Paint()
@@ -2564,180 +2540,6 @@ class _RunningKeyBorder extends CustomPainter {
   @override
   bool shouldRepaint(covariant _RunningKeyBorder oldDelegate) =>
       oldDelegate.phase != phase || oldDelegate.green != green;
-}
-
-// A 20–400 Hz onset envelope for the bank name's glyphs only.
-// Real local PCM onsets are matched to the player's media position.
-class _BankBeatLight extends StatefulWidget {
-  const _BankBeatLight({required this.player, required this.path,
-    required this.trimStartMs, required this.builder});
-  final Widget Function(double flash) builder;
-  final AudioPlayer? player;
-  final String? path;
-  final int trimStartMs;
-
-  @override
-  State<_BankBeatLight> createState() => _BankBeatLightState();
-}
-
-class _BankBeatLightState extends State<_BankBeatLight> with WidgetsBindingObserver {
-  static const _channel = MethodChannel('audioxpert/soundboard_support');
-  static const _windowMs = 8000;
-  static const _binMs = 40;
-  final _windows = <int, List<double>>{};
-  Timer? _timer;
-  bool _reducedMotion = false;
-  bool _foreground = true;
-  bool _requesting = false;
-  int _generation = 0;
-  int _lastPosition = -1;
-  int _lastBin = -1;
-  DateTime _retryAfter = DateTime.fromMillisecondsSinceEpoch(0);
-  double _flash = 0;
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    final lifecycle = WidgetsBinding.instance.lifecycleState;
-    _foreground = lifecycle == null || lifecycle == AppLifecycleState.resumed;
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _reducedMotion = MediaQuery.disableAnimationsOf(context);
-    _syncTimer();
-  }
-
-  @override
-  void didUpdateWidget(covariant _BankBeatLight oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (!identical(oldWidget.player, widget.player) ||
-        oldWidget.path != widget.path ||
-        oldWidget.trimStartMs != widget.trimStartMs) {
-      _generation++;
-      _windows.clear();
-      _lastPosition = -1;
-      _lastBin = -1;
-      _retryAfter = DateTime.fromMillisecondsSinceEpoch(0);
-      _flash = 0;
-    }
-    _syncTimer();
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (!mounted) return;
-    _foreground = state == AppLifecycleState.resumed;
-    _syncTimer();
-    if (!_foreground) _setFlash(0);
-  }
-
-  void _syncTimer() {
-    if (!_foreground || _reducedMotion || widget.player == null ||
-        widget.path == null || !Platform.isAndroid) {
-      _timer?.cancel();
-      _timer = null;
-      _flash = 0;
-    } else if (_timer == null) {
-      _timer = Timer.periodic(const Duration(milliseconds: _binMs), (_) => _tick());
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _timer != null) _tick();
-      });
-    }
-  }
-
-  void _setFlash(double value) {
-    if ((value - _flash).abs() < .012 && !(value == 0 && _flash != 0)) return;
-    if (mounted) setState(() => _flash = value);
-  }
-
-  void _tick() {
-    final player = widget.player;
-    final path = widget.path;
-    if (player == null || path == null || !player.playing ||
-        player.processingState != ProcessingState.ready ||
-        !_foreground || _reducedMotion) {
-      _lastPosition = -1;
-      _lastBin = -1;
-      _setFlash(0);
-      return;
-    }
-    // just_audio reports position relative to the current clipped source.
-    final relative = player.position.inMilliseconds;
-    final position = math.max(0, relative + widget.trimStartMs);
-    if (_lastPosition >= 0 && position < _lastPosition) {
-      _lastBin = -1;
-      _setFlash(0);
-    }
-    _lastPosition = position;
-    final start = position ~/ _windowMs * _windowMs;
-    final values = _windows[start];
-    final bin = position ~/ _binMs;
-    double accent = 0;
-    if (values != null && bin != _lastBin) {
-      final local = (position - start) ~/ _binMs;
-      if (local >= 0 && local < values.length) accent = values[local];
-      // Include a skipped bin if a UI frame was delayed.
-      if (_lastBin >= 0 && bin - _lastBin > 1 && local > 0 &&
-          local - 1 < values.length) {
-        accent = math.max(accent, values[local - 1]);
-      }
-      _lastBin = bin;
-    }
-    // Make even moderate bass transients visibly bright, with a fast
-    // attack and a longer decay rather than a barely perceptible flicker.
-    final boosted = accent < .018 ? 0.0 :
-        (math.pow(accent, .55) * 2.25).clamp(0.0, 1.0).toDouble();
-    final flash = math.max(boosted, _flash * .82);
-    _setFlash(flash < .015 ? 0 : flash);
-    if (_requesting || DateTime.now().isBefore(_retryAfter)) return;
-    if (values == null) {
-      unawaited(_loadWindow(path, start));
-    } else if (position - start >= 5000 && !_windows.containsKey(start + _windowMs)) {
-      final duration = player.duration?.inMilliseconds;
-      if (duration == null || widget.trimStartMs + duration > start + _windowMs) {
-        unawaited(_loadWindow(path, start + _windowMs));
-      }
-    }
-  }
-
-  Future<void> _loadWindow(String path, int start) async {
-    _requesting = true;
-    final generation = _generation;
-    try {
-      final data = await _channel.invokeListMethod<num>('readBeatWindow',
-        {'path': path, 'startMs': start}).timeout(const Duration(seconds: 6));
-      if (!mounted || generation != _generation) return;
-      if (data == null || data.length != _windowMs ~/ _binMs) {
-        _retryAfter = DateTime.now().add(const Duration(seconds: 2));
-        return;
-      }
-      _windows[start] = data.map((v) => v.toDouble().clamp(0.0, 1.0).toDouble())
-          .toList(growable: false);
-      while (_windows.length > 4) {
-        _windows.remove(_windows.keys.first);
-      }
-    } catch (_) {
-      if (mounted && generation == _generation) {
-        _retryAfter = DateTime.now().add(const Duration(seconds: 2));
-      }
-    } finally {
-      _requesting = false;
-    }
-  }
-
-  @override
-  void dispose() {
-    _generation++;
-    _timer?.cancel();
-    WidgetsBinding.instance.removeObserver(this);
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => widget.builder(_flash);
 }
 
 class _PhysicalBankKey extends StatefulWidget {
