@@ -16,6 +16,13 @@ app = root.find("application")
 if app is None:
     raise RuntimeError("Android application element not found")
 app.set(attr("label"), "Soundboard X")
+# Install the approved launcher artwork after Flutter generates Android files.
+launcher_source = Path("scripts/soundboard_launcher.webp")
+launcher_target = Path("android/app/src/main/res/mipmap-nodpi/soundboard_launcher.webp")
+launcher_target.parent.mkdir(parents=True, exist_ok=True)
+launcher_target.write_bytes(launcher_source.read_bytes())
+app.set(attr("icon"), "@mipmap/soundboard_launcher")
+app.set(attr("roundIcon"), "@mipmap/soundboard_launcher")
 if not any(e.get(attr("name")) == "android.permission.INTERNET"
            for e in root.findall("uses-permission")):
     root.insert(0, ET.Element("uses-permission", {
