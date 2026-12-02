@@ -44,6 +44,170 @@ object SoundboardWaveform {
         }.start()
     }
 
+    // Short, real PCM windows for the bank-name light. No microphone,
+    // audio-session capture, or changes to the actual playback decoder.
+    fun readBeat(activity: Activity, path: String?, startMs: Long, result: MethodChannel.Result) {
+        if (startMs < 0L || startMs > 86_400_000L || !analyzing.compareAndSet(false, true)) {
+            result.success(null)
+            return
+        }
+        Thread {
+            try {
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+                val file = File(requireNotNull(path)).canonicalFile
+                val root = File(activity.applicationInfo.dataDir).canonicalFile
+                require(file.path.startsWith(root.path + File.separator) && file.isFile)
+                val beats = decodeBeat(file.path, startMs)
+                activity.runOnUiThread { result.success(beats.toList()) }
+            } catch (_: Exception) {
+                activity.runOnUiThread { result.success(null) }
+            } finally {
+                analyzing.set(false)
+            }
+        }.start()
+    }
+
+    private fun decodeBeat(path: String, startMs: Long): DoubleArray {
+        val extractor = MediaExtractor()
+        var codec: MediaCodec? = null
+        var started = false
+        try {
+            extractor.setDataSource(path)
+            val track = (0 until extractor.trackCount).firstOrNull {
+                extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
+            } ?: error("No audio track")
+            extractor.selectTrack(track)
+            val format = extractor.getTrackFormat(track)
+            val start = startMs * 1000L
+            val from = max(0L, start - 400_000L)
+            val end = start + 8_000_000L
+            val bins = ((end - from) / 40_000L).toInt()
+            val power = DoubleArray(bins)
+            val bass = DoubleArray(bins)
+            val count = IntArray(bins)
+            var low = 0.0
+            if (from > 0L) extractor.seekTo(from, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            val decoder = MediaCodec.createDecoderByType(requireNotNull(format.getString(MediaFormat.KEY_MIME)))
+            codec = decoder
+            decoder.configure(format, null, null, 0)
+            decoder.start()
+            started = true
+            var rate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+            var channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+            var encoding = AudioFormat.ENCODING_PCM_16BIT
+            val info = MediaCodec.BufferInfo()
+            val deadline = SystemClock.elapsedRealtime() + 4500L
+            var inputDone = false
+            var outputDone = false
+            while (!outputDone) {
+                check(SystemClock.elapsedRealtime() < deadline)
+                if (!inputDone) {
+                    val i = decoder.dequeueInputBuffer(1000)
+                    if (i >= 0) {
+                        val buffer = requireNotNull(decoder.getInputBuffer(i))
+                        buffer.clear()
+                        val time = extractor.sampleTime
+                        val n = if (time < 0 || time >= end + 100_000L) -1
+                            else extractor.readSampleData(buffer, 0)
+                        if (n < 0) {
+                            decoder.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                            inputDone = true
+                        } else {
+                            decoder.queueInputBuffer(i, 0, n, max(0L, time), 0)
+                            extractor.advance()
+                        }
+                    }
+                }
+                val i = decoder.dequeueOutputBuffer(info, 1000)
+                if (i == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                    val output = decoder.outputFormat
+                    rate = output.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                    channels = output.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                    encoding = if (output.containsKey(MediaFormat.KEY_PCM_ENCODING))
+                        output.getInteger(MediaFormat.KEY_PCM_ENCODING) else AudioFormat.ENCODING_PCM_16BIT
+                } else if (i >= 0) {
+                    try {
+                        if (info.size > 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) {
+                            require(rate > 0 && channels > 0)
+                            val bytes = when (encoding) {
+                                AudioFormat.ENCODING_PCM_FLOAT -> 4
+                                AudioFormat.ENCODING_PCM_16BIT -> 2
+                                AudioFormat.ENCODING_PCM_8BIT -> 1
+                                else -> error("Unsupported PCM")
+                            }
+                            val buffer = requireNotNull(decoder.getOutputBuffer(i)).duplicate().order(ByteOrder.nativeOrder())
+                            buffer.position(info.offset)
+                            buffer.limit(info.offset + info.size)
+                            val base = buffer.position()
+                            val frameBytes = channels * bytes
+                            val frames = buffer.remaining() / frameBytes
+                            val first = ((from - info.presentationTimeUs) * rate / 1_000_000L)
+                                .coerceIn(0L, frames.toLong()).toInt()
+                            val last = ((end - info.presentationTimeUs) * rate / 1_000_000L)
+                                .coerceIn(0L, frames.toLong()).toInt()
+                            val alpha = 1.0 - kotlin.math.exp(-2.0 * Math.PI * 150.0 / rate)
+                            for (frame in first until last) {
+                                buffer.position(base + frame * frameBytes)
+                                var mono = 0.0
+                                var energy = 0.0
+                                repeat(channels) {
+                                    val raw = when (encoding) {
+                                        AudioFormat.ENCODING_PCM_FLOAT -> buffer.float.toDouble()
+                                        AudioFormat.ENCODING_PCM_8BIT -> ((buffer.get().toInt() and 255) - 128) / 128.0
+                                        else -> buffer.short.toInt() / 32768.0
+                                    }
+                                    val sample = if (raw.isFinite()) raw.coerceIn(-1.0, 1.0) else 0.0
+                                    mono += sample
+                                    energy += sample * sample
+                                }
+                                low += alpha * (mono / channels - low)
+                                val time = info.presentationTimeUs + frame * 1_000_000L / rate
+                                val bin = ((time - from) / 40_000L).toInt()
+                                if (time >= from && time < end && bin in power.indices) {
+                                    power[bin] += energy / channels
+                                    bass[bin] += low * low
+                                    count[bin]++
+                                }
+                            }
+                        }
+                        outputDone = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                    } finally {
+                        decoder.releaseOutputBuffer(i, false)
+                    }
+                }
+            }
+            check(count.any { it > 0 })
+            for (i in power.indices) {
+                if (count[i] > 0) {
+                    power[i] = kotlin.math.sqrt(power[i] / count[i])
+                    bass[i] = kotlin.math.sqrt(bass[i] / count[i])
+                }
+            }
+            fun onset(values: DoubleArray, i: Int): Double {
+                var total = 0.0
+                var n = 0
+                for (j in max(0, i - 10) until i) {
+                    total += values[j]
+                    n++
+                }
+                val baseline = if (n > 0) total / n else 0.0
+                val energy = values[i]
+                if (energy < .008) return 0.0
+                return ((energy - baseline * 1.08) / (baseline + .012) * .85)
+                    .coerceIn(0.0, 1.0)
+            }
+            val offset = ((start - from) / 40_000L).toInt()
+            return DoubleArray(200) { i ->
+                val j = i + offset
+                max(onset(bass, j), onset(power, j))
+            }
+        } finally {
+            if (started) try { codec?.stop() } catch (_: Exception) {}
+            try { codec?.release() } catch (_: Exception) {}
+            extractor.release()
+        }
+    }
+
     private fun decode(path: String): DoubleArray {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
