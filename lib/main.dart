@@ -1813,63 +1813,59 @@ class _BoardState extends State<Board> {
     }
   }
 
+  Widget bankKey(IconData icon, String label, VoidCallback? onTap, {required bool running}) {
+    return _PhysicalBankKey(icon: icon, label: label, onTap: onTap, running: running);
+  }
+
   Widget bankPanel() {
     final enabled = ready && !editing && !stopping;
+    // Use real playback state, not pending taps or the MIX toggle. Bank IDs
+    // are persistent and do not necessarily follow the displayed bank order.
     final playingBanks = <int>{};
-    // Each visible bank key follows the highest-volume audible pad in its
-    // own group. In MIX mode the three indicators remain independent.
-    final sources = <int, int>{};
-    final position = bankIndex;
-    final before = banks.take(position).map((bank) => bank.id).toSet();
-    final after = banks.skip(position + 1).map((bank) => bank.id).toSet();
     if (!stopping) {
       for (final index in active) {
         final player = players[index];
-        if ((!mix && soloPad != index) || player == null ||
-            !player.playing || player.processingState != ProcessingState.ready) continue;
-        final id = index ~/ padsPerBank;
-        playingBanks.add(id);
-        final pad = pads[index];
-        if (pad == null || pad.file == null || pad.volume <= 0) continue;
-        final group = id == currentBankId ? 0 : before.contains(id) ? -1 :
-            after.contains(id) ? 1 : null;
-        if (group == null) continue;
-        final previous = sources[group];
-        if (previous == null || pad.volume > pads[previous]!.volume) {
-          sources[group] = index;
+        if ((mix || soloPad == index) &&
+            player?.playing == true &&
+            player?.processingState == ProcessingState.ready) {
+          playingBanks.add(index ~/ padsPerBank);
         }
       }
     }
+    final position = bankIndex;
     final playingHere = playingBanks.contains(currentBankId);
-    final playingBefore = before.any(playingBanks.contains);
-    final playingAfter = after.any(playingBanks.contains);
-
-    Widget beatKey(int group, Widget Function(double flash) builder) {
-      final index = sources[group];
-      final pad = index == null ? null : pads[index];
-      final file = pad?.file;
-      return _BankBeatLight(
-        player: index == null ? null : players[index],
-        path: file == null ? null : pathFor(file),
-        trimStartMs: pad?.trimStartMs ?? 0,
-        builder: builder,
-      );
+    // For mixed playback, follow the loudest audible pad in this bank.
+    // No file decoding happens on the playback command queue.
+    AudioPlayer? beatPlayer;
+    Pad? beatPad;
+    if (playingHere) {
+      for (final index in active) {
+        final player = players[index];
+        final pad = pads[index];
+        if (index ~/ padsPerBank != currentBankId ||
+            (!mix && soloPad != index) || player == null ||
+            !player.playing || player.processingState != ProcessingState.ready ||
+            pad == null || pad.file == null || pad.volume <= 0) continue;
+        if (beatPad == null || pad.volume > beatPad.volume) {
+          beatPlayer = player;
+          beatPad = pad;
+        }
+      }
     }
-
+    final playingBefore = banks.take(position).any((bank) => playingBanks.contains(bank.id));
+    final playingAfter = banks.skip(position + 1).any((bank) => playingBanks.contains(bank.id));
     return Padding(
       padding: const EdgeInsets.fromLTRB(5, 0, 5, 8),
       child: Row(children: [
-        beatKey(-1, (flash) => _PhysicalBankKey(
-          icon: Icons.chevron_left,
-          label: playingBefore ? 'Previous bank. Audio playing in earlier banks' : 'Previous bank',
-          onTap: enabled && banks.length > 1 ? () => stepBank(-1) : null,
-          running: playingBefore, beatFlash: flash)),
+        bankKey(Icons.chevron_left,
+          playingBefore ? 'Previous bank. Audio playing in earlier banks' : 'Previous bank',
+          enabled && banks.length > 1 ? () => stepBank(-1) : null,
+          running: playingBefore),
         const SizedBox(width: 6),
-        Expanded(child: beatKey(0, (flash) => _PhysicalBankKey(
+        Expanded(child: _PhysicalBankKey(
           label: 'Bank ${bankIndex + 1} of ${banks.length}, ${currentBank.name}. '
               '${playingHere ? "Audio playing. " : ""}Manage banks',
           running: playingHere,
-          beatFlash: flash,
           onTap: enabled ? manageBanks : null,
           onLongPress: enabled ? manageBanks : null,
           wide: true,
@@ -1879,21 +1875,25 @@ class _BoardState extends State<Board> {
               style: const TextStyle(fontSize: 9, height: 1.1,
                 fontWeight: FontWeight.w600, letterSpacing: .7)),
             const SizedBox(height: 2),
-            Text(currentBank.name.toUpperCase(), maxLines: 1,
-              overflow: TextOverflow.ellipsis, textScaler: TextScaler.noScaling,
-              style: TextStyle(fontFamily: 'monospace', fontSize: 13, height: 1.1,
-                fontWeight: FontWeight.w700,
-                color: playingHere ? Color.lerp(const Color(0xffa382d9),
-                  const Color(0xfffff5ff), flash) : null,
-                shadows: const <Shadow>[])),
+            _BankBeatLight(
+              player: beatPlayer,
+              path: beatPad == null ? null : pathFor(beatPad.file!),
+              trimStartMs: beatPad?.trimStartMs ?? 0,
+              builder: (flash) => Text(currentBank.name.toUpperCase(), maxLines: 1,
+                overflow: TextOverflow.ellipsis, textScaler: TextScaler.noScaling,
+                style: TextStyle(fontFamily: 'monospace', fontSize: 13, height: 1.1,
+                  fontWeight: FontWeight.w700,
+                  color: playingHere ? Color.lerp(const Color(0xffa382d9),
+                    const Color(0xfffff5ff), flash) : null,
+                  shadows: const <Shadow>[])),
+            ),
           ]),
-        ))),
+        )),
         const SizedBox(width: 6),
-        beatKey(1, (flash) => _PhysicalBankKey(
-          icon: Icons.chevron_right,
-          label: playingAfter ? 'Next bank. Audio playing in later banks' : 'Next bank',
-          onTap: enabled && banks.length > 1 ? () => stepBank(1) : null,
-          running: playingAfter, beatFlash: flash)),
+        bankKey(Icons.chevron_right,
+          playingAfter ? 'Next bank. Audio playing in later banks' : 'Next bank',
+          enabled && banks.length > 1 ? () => stepBank(1) : null,
+          running: playingAfter),
       ]),
     );
   }
@@ -2566,7 +2566,7 @@ class _RunningKeyBorder extends CustomPainter {
       oldDelegate.phase != phase || oldDelegate.green != green;
 }
 
-// A shared bass-onset envelope for each bank key's rim and text.
+// A 20–400 Hz onset envelope for the bank name's glyphs only.
 // Real local PCM onsets are matched to the player's media position.
 class _BankBeatLight extends StatefulWidget {
   const _BankBeatLight({required this.player, required this.path,
@@ -2742,8 +2742,7 @@ class _BankBeatLightState extends State<_BankBeatLight> with WidgetsBindingObser
 
 class _PhysicalBankKey extends StatefulWidget {
   const _PhysicalBankKey({this.icon, this.content, required this.label,
-    this.onTap, this.onLongPress, this.wide = false, this.running = false,
-    this.beatFlash = 0});
+    this.onTap, this.onLongPress, this.wide = false, this.running = false});
   final IconData? icon;
   final Widget? content;
   final String label;
@@ -2751,15 +2750,47 @@ class _PhysicalBankKey extends StatefulWidget {
   final VoidCallback? onLongPress;
   final bool wide;
   final bool running;
-  final double beatFlash;
 
   @override
   State<_PhysicalBankKey> createState() => _PhysicalBankKeyState();
 }
 
-class _PhysicalBankKeyState extends State<_PhysicalBankKey> {
+class _PhysicalBankKeyState extends State<_PhysicalBankKey>
+    with SingleTickerProviderStateMixin {
   bool pressed = false;
   bool activating = false;
+  bool reduceMotion = false;
+  late final AnimationController runningLight;
+
+  @override
+  void initState() {
+    super.initState();
+    runningLight = AnimationController(vsync: this,
+      duration: const Duration(milliseconds: 1500));
+  }
+
+  void syncRunningLight() {
+    if (widget.running && !reduceMotion) {
+      if (!runningLight.isAnimating) runningLight.repeat();
+    } else {
+      runningLight.stop();
+      runningLight.value = 0;
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    reduceMotion = MediaQuery.disableAnimationsOf(context);
+    syncRunningLight();
+  }
+
+  @override
+  void dispose() {
+    runningLight.dispose();
+    super.dispose();
+  }
+
   Future<void> activateWideKey(VoidCallback? action) async {
     if (action == null || activating) return;
     activating = true;
@@ -2780,6 +2811,7 @@ class _PhysicalBankKeyState extends State<_PhysicalBankKey> {
   void didUpdateWidget(covariant _PhysicalBankKey oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.onTap == null && widget.onLongPress == null) pressed = false;
+    if (oldWidget.running != widget.running) syncRunningLight();
   }
 
   @override
@@ -2838,8 +2870,8 @@ class _PhysicalBankKeyState extends State<_PhysicalBankKey> {
                   Positioned(
                     left: 1, right: 1, top: 1 + 3 * travel, height: 40,
                     child: CustomPaint(
-                      foregroundPainter: widget.running
-                          ? _BassBankBorder(widget.beatFlash) : null,
+                      foregroundPainter: widget.running && !reduceMotion
+                          ? _RunningKeyBorder(runningLight, green: true) : null,
                       child: DecoratedBox(
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(2.5),
@@ -2884,33 +2916,6 @@ class _PhysicalBankKeyState extends State<_PhysicalBankKey> {
       ),
     );
   }
-}
-
-// The full existing green LED rim flashes on bass, never rotates.
-// Paint stays on the physical rim; nothing illuminates the dark panel.
-class _BassBankBorder extends CustomPainter {
-  const _BassBankBorder(this.flash);
-  final double flash;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (size.width <= 2.5 || size.height <= 2.5) return;
-    const inset = 1.25;
-    final outline = RRect.fromRectAndRadius(
-      Rect.fromLTWH(inset, inset, size.width - 2 * inset, size.height - 2 * inset),
-      const Radius.circular(1.6),
-    );
-    canvas.drawRRect(outline, Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.4
-      ..color = Color.lerp(const Color(0xff398c5a),
-        const Color(0xffc2ffcf), flash)!
-      ..isAntiAlias = true);
-  }
-
-  @override
-  bool shouldRepaint(covariant _BassBankBorder oldDelegate) =>
-      oldDelegate.flash != flash;
 }
 
 class _PhysicalPadPainter extends CustomPainter {
