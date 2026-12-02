@@ -2837,8 +2837,8 @@ class _PhysicalPadPainter extends CustomPainter {
       radius: math.sqrt(faceRect.width * faceRect.width +
           faceRect.height * faceRect.height) / (2 * faceRect.shortestSide),
       colors: const [
-        Color(0x00000000), Color(0x03000000), Color(0x0a000000),
-        Color(0x1a000000), Color(0x2c000000), Color(0x40000000),
+        Color(0x00000000), Color(0x02000000), Color(0x06000000),
+        Color(0x0f000000), Color(0x1a000000), Color(0x26000000),
       ],
       stops: const [0, .2, .4, .6, .8, 1],
     );
@@ -2861,7 +2861,7 @@ class _PhysicalPadPainter extends CustomPainter {
     if (travel > 0) {
       canvas.drawRect(faceRect, Paint()..shader = LinearGradient(
         begin: Alignment.topCenter, end: Alignment.bottomCenter,
-        colors: [const Color(0xff344052).withValues(alpha: .13 * travel),
+        colors: [const Color(0xff344052).withValues(alpha: .08 * travel),
           const Color(0xff344052).withValues(alpha: 0)],
         stops: const [0, .28],
       ).createShader(faceRect));
