@@ -163,6 +163,9 @@ class _BoardState extends State<Board> {
   bool stopping = false;
   bool mix = false;
   bool adsAllowed = false;
+  // Consent and the remote switch are independent gates.
+  bool remoteAdsEnabled = false;
+  StreamSubscription<dynamic>? _remoteAdsSubscription;
   bool privacyRequired = false;
   int stopEpoch = 0;
   Future<void> saveQueue = Future<void>.value();
@@ -296,6 +299,15 @@ class _BoardState extends State<Board> {
     super.initState();
     initialize();
     if (Platform.isAndroid) {
+      _remoteAdsSubscription = const EventChannel('soundboard/remote_ads')
+          .receiveBroadcastStream().listen((value) {
+        if (mounted && value is bool && remoteAdsEnabled != value) {
+          setState(() => remoteAdsEnabled = value);
+        }
+      }, onError: (Object _) {
+        // Keep the last known decision, including OFF, if the channel fails.
+      });
+
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) unawaited(refreshAdConsent());
       });
@@ -1874,6 +1886,7 @@ class _BoardState extends State<Board> {
 
   @override
   void dispose() {
+    unawaited(_remoteAdsSubscription?.cancel() ?? Future<void>.value());
     for (final sub in playerSubscriptions.values) { unawaited(sub.cancel()); }
     for (final player in players.values) { unawaited(player.dispose()); }
     super.dispose();
@@ -2024,7 +2037,7 @@ class _BoardState extends State<Board> {
               );
             })),
             // Keep ads out of cramped windows so pads and STOP stay usable.
-            if (adsAllowed && viewport.maxHeight >= 320) const _BankBannerPlacement(),
+            if (adsAllowed && remoteAdsEnabled && viewport.maxHeight >= 320) const _BankBannerPlacement(),
           ]),
         ),
         ),

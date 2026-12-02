@@ -15,7 +15,10 @@ Developer: AudioXpert (audioxpert123@gmail.com).
 - Locally stored audio is not transmitted to AudioXpert or AdMob by the app. Do not mark it as off-device collection solely because the app reads it locally. If users choose cloud backup destinations, those providers handle their files under their own terms.
 - Users can remove imported audio and banks, clear app storage or uninstall. Exported ZIPs and Android backups are separate. Google processes ad data under its own policies; privacy requests can be sent to the developer email. Do not claim a Google advertising data deletion mechanism that the app does not provide.
 
+- Firebase Remote Config, when configured, uses Firebase installation IDs and technical app/device information for configuration delivery. Review Firebase's SDK disclosure and update the actual Play Data safety form and hosted privacy policy before release. No separate Analytics or Crashlytics SDK was added for this switch.
+
 ## Official references
+- https://firebase.google.com/docs/android/play-data-disclosure
 - https://support.google.com/googleplay/android-developer/answer/10787469
 - https://support.google.com/googleplay/android-developer/answer/10144311
 - https://developers.google.com/admob/android/privacy/play-data-disclosure

@@ -2,6 +2,7 @@
 from pathlib import Path
 import os
 import re
+import json
 import xml.etree.ElementTree as ET
 
 ANDROID = "http://schemas.android.com/apk/res/android"
@@ -120,6 +121,36 @@ source = re.sub(release_pattern, lambda match: match.group(1) + """
 Path("android/app/proguard-rules.pro").write_text(
     Path("scripts/proguard-rules.pro").read_text(encoding="utf-8"), encoding="utf-8"
 )
+# Remote Config uses the Android SDK; no Flutter dependency or lockfile changes.
+# Firebase configuration is supplied from an Actions secret, never committed.
+firebase_json = os.environ.get("FIREBASE_GOOGLE_SERVICES_JSON", "").strip()
+if firebase_json:
+    firebase = json.loads(firebase_json)
+    package_name = "com.audioxpert.soundpad"
+    clients = [client for client in firebase.get("client", [])
+               if client.get("client_info", {}).get("android_client_info", {}).get("package_name") == package_name]
+    if len(clients) != 1:
+        raise RuntimeError("Firebase config must contain exactly one Android client for " + package_name)
+    client = clients[0]
+    if not firebase.get("project_info", {}).get("project_id") or not client.get("client_info", {}).get("mobilesdk_app_id") or not any(k.get("current_key") for k in client.get("api_key", [])):
+        raise RuntimeError("Firebase config is incomplete")
+    Path("android/app/google-services.json").write_text(firebase_json, encoding="utf-8")
+    settings_path = Path("android/settings.gradle.kts")
+    settings_source = settings_path.read_text(encoding="utf-8")
+    # The generated Flutter settings has a single top-level plugins block.
+    settings_source, count = re.subn(r"(?m)^plugins\s*\{", lambda m: m.group(0) +
+        '\n    id("com.google.gms.google-services") version "4.4.4" apply false',
+        settings_source, count=1)
+    if count != 1:
+        raise RuntimeError("Cannot configure Firebase Gradle plugin")
+    settings_path.write_text(settings_source, encoding="utf-8")
+    source, count = re.subn(r"(?m)^plugins\s*\{", lambda m: m.group(0) +
+        '\n    id("com.google.gms.google-services")', source, count=1)
+    if count != 1:
+        raise RuntimeError("Cannot configure app Firebase Gradle plugin")
+else:
+    print("Firebase config absent: existing consent-controlled ads remain enabled by default.")
+source += '\n\ndependencies {\n    implementation(platform("com.google.firebase:firebase-bom:34.7.0"))\n    implementation("com.google.firebase:firebase-config")\n}\n'
 gradle.write_text(source)
 print("Android API 36, audio-only permissions, advertising and R8 configured.")
 
@@ -141,10 +172,13 @@ import android.media.MediaFormat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import io.flutter.plugin.common.EventChannel
 
 class MainActivity : FlutterActivity() {
     private val backup by lazy { SoundboardBackup(this) }
     private val audioLibrary by lazy { SoundboardAudioLibrary(this) }
+    private var remoteAdsChannel: EventChannel? = null
+    private var remoteAds: SoundboardRemoteAds? = null
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         if (!audioLibrary.onPermissions(requestCode, grantResults)) {
@@ -159,8 +193,26 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        remoteAdsChannel?.setStreamHandler(null)
+        remoteAds?.close()
+        remoteAdsChannel = null
+        remoteAds = null
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        remoteAds?.refresh()
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        val remote = SoundboardRemoteAds(applicationContext)
+        remoteAds = remote
+        remoteAdsChannel = EventChannel(flutterEngine.dartExecutor.binaryMessenger, "soundboard/remote_ads").also {
+            it.setStreamHandler(remote)
+        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "audioxpert/soundboard_support")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -247,3 +299,7 @@ activity.with_name("SoundboardAudioLibrary.kt").write_text(library_source, encod
 waveform_source = Path("scripts/SoundboardWaveform.kt").read_text(encoding="utf-8")
 waveform_source = re.sub(r"(?m)^package\s+[\w.]+", "package " + package.group(1), waveform_source, count=1)
 activity.with_name("SoundboardWaveform.kt").write_text(waveform_source, encoding="utf-8")
+
+remote_ads_source = Path("scripts/SoundboardRemoteAds.kt").read_text(encoding="utf-8")
+remote_ads_source = re.sub(r"(?m)^package\s+[\w.]+", "package " + package.group(1), remote_ads_source, count=1)
+activity.with_name("SoundboardRemoteAds.kt").write_text(remote_ads_source, encoding="utf-8")
