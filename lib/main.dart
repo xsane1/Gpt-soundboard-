@@ -2536,6 +2536,10 @@ class _RunningKeyBorder extends CustomPainter {
       Rect.fromLTWH(inset, inset, size.width - 2 * inset, size.height - 2 * inset),
       const Radius.circular(1.6),
     );
+    if (green) {
+      _paintGreenDistanceSweep(canvas, outline);
+      return;
+    }
     // A continuous sweep shader models light diffused through a translucent
     // key rim. Both ends return to the same base color, including at the seam.
     final illumination = SweepGradient(
@@ -2571,6 +2575,54 @@ class _RunningKeyBorder extends CustomPainter {
       ..isAntiAlias = true
       ..shader = illumination;
     canvas.drawRRect(outline, paint);
+  }
+
+  // Move the bank LED by arc length rather than by angle. The highlight
+  // advances the same distance per frame on straight edges and corners.
+  void _paintGreenDistanceSweep(Canvas canvas, RRect outline) {
+    const base = Color(0xff42bd78);
+    const palette = [
+      base, base, Color(0xff70e89a), Color(0xffb3ffca),
+      Color(0xffedfff2), Color(0xffb3ffca), Color(0xff70e89a),
+      base, base,
+    ];
+    const stops = [0.0, .035, .10, .21, .32, .43, .54, .61, 1.0];
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.4
+      ..isAntiAlias = true
+      ..color = base;
+    canvas.drawRRect(outline, paint);
+
+    final path = Path()..addRRect(outline);
+    final metric = path.computeMetrics().first;
+    final length = metric.length;
+    if (length <= 0) return;
+
+    // Sample the same green gradient along the perimeter. Short overlapping
+    // strokes prevent visible gaps at corners and at the closed-path seam.
+    final count = (length / 1.5).ceil().clamp(48, 160).toInt();
+    final step = length / count;
+    for (var i = 0; i < count; i++) {
+      final t = ((i + .5) / count - phase.value + 1) % 1.0;
+      if (t <= stops[1] || t >= stops[7]) continue;
+      var j = 1;
+      while (j < stops.length - 2 && t > stops[j + 1]) {
+        j++;
+      }
+      paint.color = Color.lerp(palette[j], palette[j + 1],
+        (t - stops[j]) / (stops[j + 1] - stops[j]))!;
+      final start = i * step - .35;
+      final end = (i + 1) * step + .35;
+      canvas.drawPath(metric.extractPath(
+        math.max(0.0, start), math.min(length, end)), paint);
+      if (start < 0) {
+        canvas.drawPath(metric.extractPath(length + start, length), paint);
+      }
+      if (end > length) {
+        canvas.drawPath(metric.extractPath(0, end - length), paint);
+      }
+    }
   }
 
   @override
