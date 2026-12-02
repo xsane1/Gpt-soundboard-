@@ -2938,9 +2938,9 @@ class _PhysicalPadPainter extends CustomPainter {
     final correction = ((.65 - lum) * .24).clamp(-.025, .075).toDouble();
     return [
       HSLColor.fromAHSL(1, hue, .39, .56 + correction).toColor(),
-      HSLColor.fromAHSL(1, hue, .95, .65 + correction).toColor(),
+      HSLColor.fromAHSL(1, hue, .95, .68 + correction).toColor(),
       HSLColor.fromAHSL(1, hue, 1,
-        (.76 + correction).clamp(0.0, .82).toDouble()).toColor(),
+        (.80 + correction).clamp(0.0, .85).toDouble()).toColor(),
     ];
   }
 
@@ -2979,8 +2979,8 @@ class _PhysicalPadPainter extends CustomPainter {
     final intensity = Curves.easeInOut.transform(pulse?.value ?? 1.0);
     final surface = playing
         ? Color.lerp(idle, Color.lerp(active, peak, intensity)!,
-            .28 + .72 * intensity)!
-        : lit ? peak : idle;
+            .34 + .66 * intensity)!
+        : lit ? active : idle;
     canvas.drawRect(faceRect, Paint()..color = surface);
 
     // Fixed soft vignette over the entire cap, identical at every pulse
