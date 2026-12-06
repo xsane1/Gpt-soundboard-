@@ -136,6 +136,22 @@ source = re.sub(release_pattern, lambda match: match.group(1) + """
 Path("android/app/proguard-rules.pro").write_text(
     Path("scripts/proguard-rules.pro").read_text(encoding="utf-8"), encoding="utf-8"
 )
+# AGP 8.13 supports the integrated R8 resource shrinker while retaining the
+# legacy Kotlin/Gradle DSL required by the pinned Flutter 3.41 toolchain.
+settings_path = Path("android/settings.gradle.kts")
+settings_source = settings_path.read_text(encoding="utf-8")
+settings_source, agp_count = re.subn(
+    r'(id\("com\.android\.application"\)\s+version\s+")[^"]+(")',
+    r'\g<1>8.13.2\g<2>', settings_source, count=1)
+if agp_count != 1:
+    raise RuntimeError("Cannot configure Android Gradle plugin 8.13.2")
+settings_path.write_text(settings_source, encoding="utf-8")
+properties_path = Path("android/gradle.properties")
+properties = properties_path.read_text(encoding="utf-8")
+properties = re.sub(r"(?m)^\s*android\.r8\.optimizedResourceShrinking\s*=.*$", "", properties)
+properties_path.write_text(properties.rstrip() + "\nandroid.r8.optimizedResourceShrinking=true\n", encoding="utf-8")
+print("AGP 8.13.2 and optimized R8 resource shrinking configured.")
+
 # Remote Config uses the Android SDK; no Flutter dependency or lockfile changes.
 # Firebase configuration is supplied from an Actions secret, never committed.
 firebase_json = os.environ.get("FIREBASE_GOOGLE_SERVICES_JSON", "").strip()
@@ -165,7 +181,7 @@ if firebase_json:
         raise RuntimeError("Cannot configure app Firebase Gradle plugin")
 else:
     print("Firebase config absent: existing consent-controlled ads remain enabled by default.")
-source += '\n\ndependencies {\n    implementation(platform("com.google.firebase:firebase-bom:34.7.0"))\n    implementation("com.google.firebase:firebase-config")\n}\n'
+source += '\n\ndependencies {\n    implementation("androidx.core:core:1.17.0")\n    implementation(platform("com.google.firebase:firebase-bom:34.7.0"))\n    implementation("com.google.firebase:firebase-config")\n}\n'
 gradle.write_text(source)
 print("Android API 36, audio-only permissions, advertising and R8 configured.")
 
@@ -183,6 +199,8 @@ activity.write_text("package " + PACKAGE_NAME + "\n" + r"""
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
+import android.os.Bundle
+import androidx.core.view.WindowCompat
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import io.flutter.embedding.android.FlutterActivity
@@ -195,6 +213,12 @@ class MainActivity : FlutterActivity() {
     private val audioLibrary by lazy { SoundboardAudioLibrary(this) }
     private var remoteAdsChannel: EventChannel? = null
     private var remoteAds: SoundboardRemoteAds? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        // FlutterActivity is not a ComponentActivity. WindowCompat supports its Window.
+        WindowCompat.enableEdgeToEdge(window)
+    }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         if (!audioLibrary.onPermissions(requestCode, grantResults)) {

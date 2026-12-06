@@ -18,7 +18,7 @@ import 'audio_library.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
-  await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  // Edge-to-edge is enabled natively, including on older Android versions.
   var charcoal = false;
   try {
     charcoal = (await SharedPreferences.getInstance()).getBool(_charcoalThemeKey) ?? false;
@@ -29,24 +29,19 @@ Future<void> main() async {
   runApp(SoundPadApp(initialCharcoal: charcoal));
 }
 
-// Keep the Android system bars separate from the playable surface.
+// Android WindowCompat owns edge-to-edge window setup; Flutter owns icon contrast.
+// SafeArea keeps the playable surface outside system bars and display cutouts.
 const _systemBars = SystemUiOverlayStyle(
-  statusBarColor: Colors.transparent,
   statusBarIconBrightness: Brightness.dark,
   statusBarBrightness: Brightness.light,
-  systemNavigationBarColor: Colors.transparent,
-  systemNavigationBarDividerColor: Colors.transparent,
   systemNavigationBarIconBrightness: Brightness.dark,
   systemNavigationBarContrastEnforced: false,
 );
 
 const _charcoalThemeKey = 'soundboard_charcoal_theme';
 const _charcoalSystemBars = SystemUiOverlayStyle(
-  statusBarColor: Colors.transparent,
   statusBarIconBrightness: Brightness.light,
   statusBarBrightness: Brightness.dark,
-  systemNavigationBarColor: Colors.transparent,
-  systemNavigationBarDividerColor: Colors.transparent,
   systemNavigationBarIconBrightness: Brightness.light,
   systemNavigationBarContrastEnforced: false,
 );
