@@ -19,8 +19,14 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
   await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-  SystemChrome.setSystemUIOverlayStyle(_systemBars);
-  runApp(const SoundPadApp());
+  var charcoal = false;
+  try {
+    charcoal = (await SharedPreferences.getInstance()).getBool(_charcoalThemeKey) ?? false;
+  } catch (_) {
+    // Keep the existing light theme if the preference is unavailable.
+  }
+  SystemChrome.setSystemUIOverlayStyle(charcoal ? _charcoalSystemBars : _systemBars);
+  runApp(SoundPadApp(initialCharcoal: charcoal));
 }
 
 // Keep the Android system bars separate from the playable surface.
@@ -33,6 +39,19 @@ const _systemBars = SystemUiOverlayStyle(
   systemNavigationBarIconBrightness: Brightness.dark,
   systemNavigationBarContrastEnforced: false,
 );
+
+const _charcoalThemeKey = 'soundboard_charcoal_theme';
+const _charcoalSystemBars = SystemUiOverlayStyle(
+  statusBarColor: Colors.transparent,
+  statusBarIconBrightness: Brightness.light,
+  statusBarBrightness: Brightness.dark,
+  systemNavigationBarColor: Colors.transparent,
+  systemNavigationBarDividerColor: Colors.transparent,
+  systemNavigationBarIconBrightness: Brightness.light,
+  systemNavigationBarContrastEnforced: false,
+);
+bool _isCharcoal(BuildContext context) =>
+    Theme.of(context).brightness == Brightness.dark;
 
 const colors = <Color>[
   Color(0xffff55d8), Color(0xff9775ff), Color(0xff328aff),
@@ -51,8 +70,23 @@ const padsPerBank = 50;
 const legacyPadsPerBank = 24;
 const padPalette = [0,1,2,3,4,2,1,0,6,4,0,1,3,1,6,4,2,0,0,1,4,3,2,6];
 
-class SoundPadApp extends StatelessWidget {
-  const SoundPadApp({super.key});
+class SoundPadApp extends StatefulWidget {
+  const SoundPadApp({super.key, this.initialCharcoal = false});
+  final bool initialCharcoal;
+
+  @override
+  State<SoundPadApp> createState() => _SoundPadAppState();
+}
+
+class _SoundPadAppState extends State<SoundPadApp> {
+  late bool charcoal = widget.initialCharcoal;
+
+  void _changeTheme(bool value) {
+    if (charcoal == value) return;
+    setState(() => charcoal = value);
+    SystemChrome.setSystemUIOverlayStyle(value ? _charcoalSystemBars : _systemBars);
+  }
+
   @override
   Widget build(BuildContext context) => MaterialApp(
     debugShowCheckedModeBanner: false,
@@ -63,11 +97,32 @@ class SoundPadApp extends StatelessWidget {
       colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff8794b1)),
       scaffoldBackgroundColor: const Color(0xffe2e6ef),
     ),
+    darkTheme: ThemeData(
+      useMaterial3: true,
+      fontFamily: 'Roboto',
+      colorScheme: ColorScheme.fromSeed(
+        seedColor: const Color(0xffb29be7),
+        brightness: Brightness.dark,
+        surface: const Color(0xff252330),
+      ),
+      scaffoldBackgroundColor: const Color(0xff111014),
+      bottomSheetTheme: const BottomSheetThemeData(
+        backgroundColor: Color(0xff252330),
+        modalBackgroundColor: Color(0xff252330),
+        surfaceTintColor: Colors.transparent,
+      ),
+      dialogTheme: const DialogThemeData(
+        backgroundColor: Color(0xff252330),
+        surfaceTintColor: Colors.transparent,
+      ),
+    ),
+    themeMode: charcoal ? ThemeMode.dark : ThemeMode.light,
+    themeAnimationDuration: Duration.zero,
     builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
-      value: _systemBars,
+      value: charcoal ? _charcoalSystemBars : _systemBars,
       child: child ?? const SizedBox.shrink(),
     ),
-    home: const Board(),
+    home: Board(onThemeChanged: _changeTheme),
   );
 }
 
@@ -104,7 +159,8 @@ class PadBank {
 }
 
 class Board extends StatefulWidget {
-  const Board({super.key});
+  const Board({super.key, this.onThemeChanged});
+  final ValueChanged<bool>? onThemeChanged;
   @override
   State<Board> createState() => _BoardState();
 }
@@ -364,13 +420,15 @@ class _BoardState extends State<Board> {
   }
 
   Widget connectRow(IconData icon, String title, String detail, Color color, String target) {
+    final dark = _isCharcoal(context);
+    final accent = dark ? Color.lerp(color, Colors.white, .38)! : color;
     return Padding(
       padding: const EdgeInsets.only(top: 8),
       child: Material(
-        color: const Color(0xfff5f6fa),
+        color: dark ? const Color(0xff302e39) : const Color(0xfff5f6fa),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(8),
-          side: const BorderSide(color: Color(0xffd8dbe6)),
+          side: BorderSide(color: dark ? const Color(0xff4b4757) : const Color(0xffd8dbe6)),
         ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
@@ -378,14 +436,15 @@ class _BoardState extends State<Board> {
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
             child: Row(children: [
-              Icon(icon, color: color, size: 22),
+              Icon(icon, color: accent, size: 22),
               const SizedBox(width: 12),
               Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(title, style: const TextStyle(fontWeight: FontWeight.w700, color: _headerInk)),
+                Text(title, style: TextStyle(fontWeight: FontWeight.w700,
+                  color: dark ? const Color(0xffe3dced) : _headerInk)),
                 const SizedBox(height: 3),
-                Text(detail, style: TextStyle(fontSize: 12, color: color)),
+                Text(detail, style: TextStyle(fontSize: 12, color: accent)),
               ])),
-              Icon(Icons.open_in_new, size: 16, color: color),
+              Icon(Icons.open_in_new, size: 16, color: accent),
             ]),
           ),
         ),
@@ -395,6 +454,7 @@ class _BoardState extends State<Board> {
 
   Future<void> openSetup() async {
     if (!ready || editing || stopping) return;
+    final dark = _isCharcoal(context);
     setState(() => editing = true);
     try {
       final action = await showModalBottomSheet<String>(
@@ -402,7 +462,7 @@ class _BoardState extends State<Board> {
         useSafeArea: true,
         showDragHandle: true,
         isScrollControlled: true,
-        backgroundColor: const Color(0xffeef0f5),
+        backgroundColor: dark ? const Color(0xff252330) : const Color(0xffeef0f5),
         builder: (sheetContext) => SafeArea(
           child: ConstrainedBox(
             constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(sheetContext).height * .78),
@@ -417,6 +477,13 @@ class _BoardState extends State<Board> {
               subtitle: const Text('Play multiple pads together'),
               value: mix,
               onChanged: (value) => Navigator.pop(sheetContext, value ? 'mix-on' : 'mix-off'),
+            ),
+            SwitchListTile(
+              secondary: const Icon(Icons.dark_mode_outlined),
+              title: const Text('Charcoal theme'),
+              subtitle: const Text('Switch between light and charcoal'),
+              value: dark,
+              onChanged: (value) => Navigator.pop(sheetContext, value ? 'charcoal-on' : 'charcoal-off'),
             ),
             ListTile(
               leading: const Icon(Icons.library_music_outlined),
@@ -453,14 +520,16 @@ class _BoardState extends State<Board> {
               width: double.infinity,
               padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
-                color: const Color(0xfffbfbfd),
+                color: dark ? const Color(0xff1f1d27) : const Color(0xfffbfbfd),
                 borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: const Color(0xffd8dbe6)),
+                border: Border.all(color: dark ? const Color(0xff4b4757) : const Color(0xffd8dbe6)),
               ),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                const Text('Connect', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: _headerInk)),
+                Text('Connect', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700,
+                  color: dark ? const Color(0xffe3dced) : _headerInk)),
                 const SizedBox(height: 4),
-                const Text('Follow official AudioXpert channels', style: TextStyle(fontSize: 12, color: Color(0xff657085))),
+                Text('Follow official AudioXpert channels', style: TextStyle(fontSize: 12,
+                  color: dark ? const Color(0xffb9b3c5) : const Color(0xff657085))),
                 connectRow(Icons.camera_alt_outlined, 'Instagram', '@audio_xpert', const Color(0xffbc376e), 'instagram'),
                 connectRow(Icons.ondemand_video, 'YouTube', '@audioxpertt', const Color(0xffc83b42), 'youtube'),
                 connectRow(Icons.mail_outline, 'Email', 'audioxpert123@gmail.com', const Color(0xff365fba), 'email'),
@@ -472,7 +541,16 @@ class _BoardState extends State<Board> {
         ),
       );
       if (!mounted) return;
-      if (action == 'mix-on' || action == 'mix-off') {
+      if (action == 'charcoal-on' || action == 'charcoal-off') {
+        final value = action == 'charcoal-on';
+        final saved = await prefs!.setBool(_charcoalThemeKey, value);
+        if (!mounted) return;
+        if (!saved) {
+          message('Could not save theme preference.');
+          return;
+        }
+        widget.onThemeChanged?.call(value);
+      } else if (action == 'mix-on' || action == 'mix-off') {
         await stopAll();
         if (!mounted) return;
         setState(() => mix = action == 'mix-on');
@@ -1894,6 +1972,7 @@ class _BoardState extends State<Board> {
 
   @override
   Widget build(BuildContext context) {
+    final dark = _isCharcoal(context);
     return Scaffold(
       body: SafeArea(
         top: true,
@@ -1914,11 +1993,16 @@ class _BoardState extends State<Board> {
           padding: const EdgeInsets.fromLTRB(7, 4, 7, 8),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(24),
-            gradient: const LinearGradient(
+            gradient: LinearGradient(
               begin: Alignment.topLeft, end: Alignment.bottomRight,
-              colors: [Color(0xfff7f8fc), Color(0xffdce1ec), Color(0xfff0f2f8)]),
-            border: Border.all(color: Colors.white, width: 1.8),
-            boxShadow: const [
+              colors: dark
+                  ? const [Color(0xff34323c), Color(0xff1c1b22), Color(0xff25232c)]
+                  : const [Color(0xfff7f8fc), Color(0xffdce1ec), Color(0xfff0f2f8)]),
+            border: Border.all(color: dark ? const Color(0xff494653) : Colors.white, width: 1.8),
+            boxShadow: dark ? const [
+              BoxShadow(color: Color(0xff09090c), offset: Offset(0, 4), blurRadius: 12),
+              BoxShadow(color: Color(0xff41404a), offset: Offset(0, -2), blurRadius: 5),
+            ] : const [
               BoxShadow(color: Color(0xffaeb7c9), offset: Offset(0, 4), blurRadius: 12),
               BoxShadow(color: Colors.white, offset: Offset(0, -2), blurRadius: 5),
             ],
@@ -1930,14 +2014,14 @@ class _BoardState extends State<Board> {
                 const SizedBox(width: 20, height: 14, child: CustomPaint(painter: _HeaderMark())),
                 const SizedBox(width: 6),
                 Expanded(child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text.rich(
-                  const TextSpan(
+                  TextSpan(
                     text: 'SOUNDBOARD',
-                    style: TextStyle(fontFamily: 'Roboto', color: Color(0xff414654),
+                    style: TextStyle(fontFamily: 'Roboto', color: dark ? const Color(0xffe2deea) : const Color(0xff414654),
                       fontSize: 14, fontWeight: FontWeight.w600,
                       fontStyle: FontStyle.normal, letterSpacing: 1.15, height: 1.0),
                     children: [
                       TextSpan(text: ' X', style: TextStyle(
-                        color: Color(0xff716397), fontWeight: FontWeight.w800,
+                        color: dark ? const Color(0xffc6afff) : const Color(0xff716397), fontWeight: FontWeight.w800,
                         fontSize: 15, letterSpacing: .65)),
                     ],
                   ),
@@ -1989,10 +2073,12 @@ class _BoardState extends State<Board> {
                   padding: const EdgeInsets.all(inset),
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(19),
-                    gradient: const LinearGradient(
+                    gradient: LinearGradient(
                       begin: Alignment.topLeft, end: Alignment.bottomRight,
-                      colors: [Color(0xffd1d7e4), Color(0xffe9edf5), Color(0xffcdd4e2)]),
-                    border: Border.all(color: Colors.white.withValues(alpha: .92), width: border),
+                      colors: dark
+                          ? const [Color(0xff14131a), Color(0xff22212a), Color(0xff14131a)]
+                          : const [Color(0xffd1d7e4), Color(0xffe9edf5), Color(0xffcdd4e2)]),
+                    border: Border.all(color: dark ? const Color(0xff45424e) : Colors.white.withValues(alpha: .92), width: border),
                   ),
                   child: !ready ? Center(child: _storageError
                     ? SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -2271,7 +2357,10 @@ class _FrostPadState extends State<FrostPad> with SingleTickerProviderStateMixin
   Widget build(BuildContext context) {
     final pad = widget.pad;
     final lit = widget.lit || pressed;
-    const labelColor = Color(0xff29313e);
+    final dark = _isCharcoal(context);
+    final labelColor = dark
+        ? _PhysicalPadPainter.charcoalLabel(colors[pad.colorIndex], lit, widget.playing)
+        : const Color(0xff29313e);
 
     return Semantics(
       button: true,
@@ -2299,6 +2388,7 @@ class _FrostPadState extends State<FrostPad> with SingleTickerProviderStateMixin
                     lit: lit,
                     playing: widget.playing,
                     travel: travel,
+                    charcoal: dark,
                     pulse: widget.playing && !pressed && !reduceMotion ? pulse : null,
                   ),
                   child: Padding(
@@ -2312,7 +2402,7 @@ class _FrostPadState extends State<FrostPad> with SingleTickerProviderStateMixin
                           children: [
                             Text('P${widget.number.toString().padLeft(2, '0')}',
                               maxLines: 1, textScaler: TextScaler.noScaling,
-                              style: const TextStyle(fontFamily: 'monospace',
+                              style: TextStyle(fontFamily: 'monospace',
                                 fontSize: 9, height: 1.1,
                                 fontWeight: FontWeight.w700, color: labelColor,
                                 shadows: <Shadow>[])),
@@ -2320,7 +2410,7 @@ class _FrostPadState extends State<FrostPad> with SingleTickerProviderStateMixin
                               const SizedBox(height: 3),
                               _SlidingPadLabel(
                                 text: (pad.name.isEmpty ? 'Audio' : pad.name).toUpperCase(),
-                                style: const TextStyle(fontFamily: 'Roboto', fontSize: 10,
+                                style: TextStyle(fontFamily: 'Roboto', fontSize: 10,
                                   height: 1.15, letterSpacing: .15, color: labelColor,
                                   fontWeight: FontWeight.w400, fontStyle: FontStyle.italic),
                               ),
@@ -2406,6 +2496,7 @@ class _UtilityKeyState extends State<_UtilityKey> with SingleTickerProviderState
   @override
   Widget build(BuildContext context) {
     final enabled = widget.onTap != null;
+    final dark = _isCharcoal(context);
     return Semantics(
       button: true,
       enabled: enabled,
@@ -2435,9 +2526,9 @@ class _UtilityKeyState extends State<_UtilityKey> with SingleTickerProviderState
                     Positioned.fill(
                       child: DecoratedBox(
                         decoration: BoxDecoration(
-                          color: const Color(0xff9690a8),
+                          color: dark ? const Color(0xff17161d) : const Color(0xff9690a8),
                           borderRadius: BorderRadius.circular(3),
-                          border: Border.all(color: const Color(0xff81758f), width: .7),
+                          border: Border.all(color: dark ? const Color(0xff494653) : const Color(0xff81758f), width: .7),
                         ),
                       ),
                     ),
@@ -2685,6 +2776,7 @@ class _PhysicalBankKeyState extends State<_PhysicalBankKey>
   @override
   Widget build(BuildContext context) {
     final enabled = widget.onTap != null || widget.onLongPress != null;
+    final dark = _isCharcoal(context);
     return Semantics(
       button: true,
       enabled: enabled,
@@ -2729,9 +2821,9 @@ class _PhysicalBankKeyState extends State<_PhysicalBankKey>
                   Positioned.fill(
                     child: DecoratedBox(
                       decoration: BoxDecoration(
-                        color: const Color(0xff9690a8),
+                        color: dark ? const Color(0xff17161d) : const Color(0xff9690a8),
                         borderRadius: BorderRadius.circular(3),
-                        border: Border.all(color: const Color(0xff81758f), width: .7),
+                        border: Border.all(color: dark ? const Color(0xff494653) : const Color(0xff81758f), width: .7),
                       ),
                     ),
                   ),
@@ -2789,13 +2881,15 @@ class _PhysicalBankKeyState extends State<_PhysicalBankKey>
 class _PhysicalPadPainter extends CustomPainter {
   _PhysicalPadPainter({
     required this.light, required this.tint,
-    required this.lit, required this.playing, required this.travel, this.pulse,
+    required this.lit, required this.playing, required this.travel,
+    this.charcoal = false, this.pulse,
   }) : super(repaint: pulse);
   final Color light;
   final Color tint;
   final bool lit;
   final bool playing;
   final double travel;
+  final bool charcoal;
   final Animation<double>? pulse;
 
   static final _rgbProfiles = <Color, List<Color>>{};
@@ -2856,6 +2950,20 @@ class _PhysicalPadPainter extends CustomPainter {
     ];
   }
 
+  // The charcoal cap has the same hardware gradient as the bank keys.
+  // Its assigned RGB hue is visible as a subtle tinted rim at rest and
+  // the original full-surface illumination while playing.
+  static Color charcoalLabel(Color rgb, bool lit, bool playing) {
+    if (!lit && !playing) return const Color(0xffe3dced);
+    final profile = _rgbProfiles.putIfAbsent(rgb, () => _makeRgbProfile(rgb));
+    final low = playing ? profile[2] : profile[1];
+    final high = playing ? profile[3] : profile[1];
+    final darkContrast = (low.computeLuminance() + .05) / .05;
+    final lightContrast = 1.05 / (high.computeLuminance() + .05);
+    return darkContrast >= lightContrast
+        ? const Color(0xff15131b) : const Color(0xfff5f2fa);
+  }
+
   @override
   void paint(Canvas canvas, Size size) {
     if (size.width < 12 || size.height < 12) return;
@@ -2869,11 +2977,15 @@ class _PhysicalPadPainter extends CustomPainter {
       Radius.circular(radius),
     );
     // Neutral hard socket and visible lower sidewall, not a glow.
-    canvas.drawRRect(base, Paint()..color = const Color(0xffa8b1c0));
+    canvas.drawRRect(base, Paint()..color = charcoal
+        ? const Color(0xff100f15) : const Color(0xffa8b1c0));
     final wall = base.deflate(.8);
-    canvas.drawRRect(wall, Paint()..shader = const LinearGradient(
+    canvas.drawRRect(wall, Paint()..shader = LinearGradient(
       begin: Alignment.topCenter, end: Alignment.bottomCenter,
-      colors: [Color(0xfff4f5f8), Color(0xffb5bfcc)],
+      colors: charcoal
+          ? [Color.lerp(const Color(0xff494653), light, .28)!,
+             Color.lerp(const Color(0xff252330), light, .16)!]
+          : const [Color(0xfff4f5f8), Color(0xffb5bfcc)],
     ).createShader(wall.outerRect));
 
     final faceRect = Rect.fromLTRB(1.6, 1.0 + 3.0 * travel,
@@ -2893,7 +3005,18 @@ class _PhysicalPadPainter extends CustomPainter {
     final surface = playing
         ? Color.lerp(trough, peak, intensity)!
         : lit ? active : idle;
-    canvas.drawRect(faceRect, Paint()..color = surface);
+    if (charcoal && !lit && !playing) {
+      canvas.drawRect(faceRect, Paint()..shader = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [
+          Color.lerp(const Color(0xff494653), light, .10)!,
+          Color.lerp(const Color(0xff252330), light, .06)!,
+        ],
+      ).createShader(faceRect));
+    } else {
+      canvas.drawRect(faceRect, Paint()..color = surface);
+    }
 
     // Fixed soft vignette over the entire cap, identical at every pulse
     // phase. No LED outline, separate glowing disc or changing radius.
@@ -2914,7 +3037,9 @@ class _PhysicalPadPainter extends CustomPainter {
       begin: const Alignment(-.574, -.819), end: const Alignment(.574, .819),
       colors: playing
           ? [peak.withValues(alpha: .12), peak.withValues(alpha: 0)]
-          : const [Color(0x20ffffff), Color(0x00ffffff)],
+          : charcoal
+              ? const [Color(0x0cffffff), Color(0x00ffffff)]
+              : const [Color(0x20ffffff), Color(0x00ffffff)],
       stops: const [0, .65],
     ).createShader(faceRect));
     final topReflection = Rect.fromLTWH(faceRect.left, faceRect.top,
@@ -2923,7 +3048,9 @@ class _PhysicalPadPainter extends CustomPainter {
       begin: Alignment.topCenter, end: Alignment.bottomCenter,
       colors: playing
           ? [peak.withValues(alpha: .27), peak.withValues(alpha: 0)]
-          : const [Color(0x45ffffff), Color(0x00ffffff)],
+          : charcoal
+              ? const [Color(0x24ffffff), Color(0x00ffffff)]
+              : const [Color(0x45ffffff), Color(0x00ffffff)],
     ).createShader(topReflection));
 
     // Subtle inset shading follows actual travel of the cap.
@@ -2969,7 +3096,8 @@ class _PhysicalPadPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _PhysicalPadPainter old) =>
       old.light != light || old.tint != tint || old.lit != lit ||
-      old.playing != playing || old.travel != travel || old.pulse != pulse;
+      old.playing != playing || old.travel != travel || old.pulse != pulse ||
+      old.charcoal != charcoal;
 }
 
 // Animate only overflowing labels. Text is clipped to its own pad.
