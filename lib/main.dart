@@ -2383,6 +2383,12 @@ class _FrostPadState extends State<FrostPad> with SingleTickerProviderStateMixin
     final labelColor = dark
         ? const Color(0xffd9c7ff)
         : const Color(0xff29313e);
+    final songLabel = _SlidingPadLabel(
+      text: (pad.name.isEmpty ? 'Audio' : pad.name).toUpperCase(),
+      style: TextStyle(fontFamily: 'Roboto', fontSize: 10,
+        height: 1.15, letterSpacing: .15, color: labelColor,
+        fontWeight: FontWeight.w400, fontStyle: FontStyle.italic),
+    );
 
     return Semantics(
       button: true,
@@ -2430,12 +2436,39 @@ class _FrostPadState extends State<FrostPad> with SingleTickerProviderStateMixin
                                 shadows: <Shadow>[])),
                             if (pad.file != null) ...[
                               const SizedBox(height: 3),
-                              _SlidingPadLabel(
-                                text: (pad.name.isEmpty ? 'Audio' : pad.name).toUpperCase(),
-                                style: TextStyle(fontFamily: 'Roboto', fontSize: 10,
-                                  height: 1.15, letterSpacing: .15, color: labelColor,
-                                  fontWeight: FontWeight.w400, fontStyle: FontStyle.italic),
-                              ),
+                              if (dark)
+                                AnimatedBuilder(
+                                  animation: pulse,
+                                  child: songLabel,
+                                  builder: (context, child) {
+                                    if (!widget.playing) {
+                                      return ColorFiltered(
+                                        colorFilter: ColorFilter.mode(labelColor, BlendMode.srcIn),
+                                        child: child!,
+                                      );
+                                    }
+                                    final rgb = colors[pad.colorIndex];
+                                    final profile = _PhysicalPadPainter._rgbProfiles
+                                        .putIfAbsent(rgb, () => _PhysicalPadPainter._makeRgbProfile(rgb));
+                                    // Follow the rim's exact pulse phase. Keep
+                                    // a readable colour floor on the dark cap.
+                                    final intensity = Curves.easeInOut.transform(
+                                      pressed || reduceMotion ? 1.0 : pulse.value,
+                                    );
+                                    final high = Color.lerp(profile[3],
+                                      const Color(0xfff5f2fa), .30)!;
+                                    final low = Color.lerp(const Color(0xff494653), high, .65)!;
+                                    return ColorFiltered(
+                                      colorFilter: ColorFilter.mode(
+                                        Color.lerp(low, high, intensity)!,
+                                        BlendMode.srcIn,
+                                      ),
+                                      child: child!,
+                                    );
+                                  },
+                                )
+                              else
+                                songLabel,
                             ],
                           ],
                         ),
