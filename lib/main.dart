@@ -2359,7 +2359,7 @@ class _FrostPadState extends State<FrostPad> with SingleTickerProviderStateMixin
     final lit = widget.lit || pressed;
     final dark = _isCharcoal(context);
     final labelColor = dark
-        ? _PhysicalPadPainter.charcoalLabel(colors[pad.colorIndex], lit, widget.playing)
+        ? const Color(0xffd9c7ff)
         : const Color(0xff29313e);
 
     return Semantics(
@@ -2950,23 +2950,55 @@ class _PhysicalPadPainter extends CustomPainter {
     ];
   }
 
-  // The charcoal cap has the same hardware gradient as the bank keys.
-  // Its assigned RGB hue is visible as a subtle tinted rim at rest and
-  // the original full-surface illumination while playing.
-  static Color charcoalLabel(Color rgb, bool lit, bool playing) {
-    if (!lit && !playing) return const Color(0xffe3dced);
-    final profile = _rgbProfiles.putIfAbsent(rgb, () => _makeRgbProfile(rgb));
-    final low = playing ? profile[2] : profile[1];
-    final high = playing ? profile[3] : profile[1];
-    final darkContrast = (low.computeLuminance() + .05) / .05;
-    final lightContrast = 1.05 / (high.computeLuminance() + .05);
-    return darkContrast >= lightContrast
-        ? const Color(0xff15131b) : const Color(0xfff5f2fa);
+  // Match the physical bank key: dark socket, illuminated rim and a
+  // permanently charcoal centre. Only the rim brightness pulses.
+  void _paintCharcoalPad(Canvas canvas, Size size) {
+    final bounds = Offset.zero & size;
+    canvas.save();
+    canvas.clipRect(bounds);
+    final socket = RRect.fromRectAndRadius(
+      Rect.fromLTRB(1, 1, size.width - 1, size.height - 1),
+      const Radius.circular(3),
+    );
+    canvas.drawRRect(socket, Paint()..color = const Color(0xff17161d));
+    canvas.drawRRect(socket.deflate(.35), Paint()
+      ..color = const Color(0xff494653)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = .7);
+
+    final capRect = Rect.fromLTRB(1.6, 1 + 3 * travel,
+      size.width - 1.6, size.height - 4.3 + 3 * travel);
+    final cap = RRect.fromRectAndRadius(capRect, const Radius.circular(2.5));
+    final profile = _rgbProfiles.putIfAbsent(light, () => _makeRgbProfile(light));
+    final intensity = Curves.easeInOut.transform(pulse?.value ?? 1.0);
+    final restingRim = Color.lerp(const Color(0xff494653), light, .46)!;
+    final lowRim = Color.lerp(const Color(0xff252330), light, .62)!;
+    final brightRim = profile[3];
+    final rim = playing
+        ? Color.lerp(lowRim, brightRim, intensity)!
+        : lit ? brightRim : restingRim;
+    canvas.drawRRect(cap, Paint()..color = rim);
+
+    // The rim is a fitted 2 dp light pipe, not an exterior halo.
+    // The inner cap always uses the same finish as STOP and bank keys.
+    final inner = RRect.fromRectAndRadius(
+      capRect.deflate(2), const Radius.circular(1.3),
+    );
+    canvas.drawRRect(inner, Paint()..shader = const LinearGradient(
+      begin: Alignment.topCenter,
+      end: Alignment.bottomCenter,
+      colors: [Color(0xff494653), Color(0xff252330)],
+    ).createShader(inner.outerRect));
+    canvas.restore();
   }
 
   @override
   void paint(Canvas canvas, Size size) {
     if (size.width < 12 || size.height < 12) return;
+    if (charcoal) {
+      _paintCharcoalPad(canvas, size);
+      return;
+    }
     final bounds = Offset.zero & size;
     canvas.save();
     canvas.clipRect(bounds);
@@ -2977,15 +3009,11 @@ class _PhysicalPadPainter extends CustomPainter {
       Radius.circular(radius),
     );
     // Neutral hard socket and visible lower sidewall, not a glow.
-    canvas.drawRRect(base, Paint()..color = charcoal
-        ? const Color(0xff100f15) : const Color(0xffa8b1c0));
+    canvas.drawRRect(base, Paint()..color = const Color(0xffa8b1c0));
     final wall = base.deflate(.8);
-    canvas.drawRRect(wall, Paint()..shader = LinearGradient(
+    canvas.drawRRect(wall, Paint()..shader = const LinearGradient(
       begin: Alignment.topCenter, end: Alignment.bottomCenter,
-      colors: charcoal
-          ? [Color.lerp(const Color(0xff494653), light, .28)!,
-             Color.lerp(const Color(0xff252330), light, .16)!]
-          : const [Color(0xfff4f5f8), Color(0xffb5bfcc)],
+      colors: [Color(0xfff4f5f8), Color(0xffb5bfcc)],
     ).createShader(wall.outerRect));
 
     final faceRect = Rect.fromLTRB(1.6, 1.0 + 3.0 * travel,
@@ -3005,18 +3033,7 @@ class _PhysicalPadPainter extends CustomPainter {
     final surface = playing
         ? Color.lerp(trough, peak, intensity)!
         : lit ? active : idle;
-    if (charcoal && !lit && !playing) {
-      canvas.drawRect(faceRect, Paint()..shader = LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: [
-          Color.lerp(const Color(0xff494653), light, .10)!,
-          Color.lerp(const Color(0xff252330), light, .06)!,
-        ],
-      ).createShader(faceRect));
-    } else {
-      canvas.drawRect(faceRect, Paint()..color = surface);
-    }
+    canvas.drawRect(faceRect, Paint()..color = surface);
 
     // Fixed soft vignette over the entire cap, identical at every pulse
     // phase. No LED outline, separate glowing disc or changing radius.
@@ -3037,9 +3054,7 @@ class _PhysicalPadPainter extends CustomPainter {
       begin: const Alignment(-.574, -.819), end: const Alignment(.574, .819),
       colors: playing
           ? [peak.withValues(alpha: .12), peak.withValues(alpha: 0)]
-          : charcoal
-              ? const [Color(0x0cffffff), Color(0x00ffffff)]
-              : const [Color(0x20ffffff), Color(0x00ffffff)],
+          : const [Color(0x20ffffff), Color(0x00ffffff)],
       stops: const [0, .65],
     ).createShader(faceRect));
     final topReflection = Rect.fromLTWH(faceRect.left, faceRect.top,
@@ -3048,9 +3063,7 @@ class _PhysicalPadPainter extends CustomPainter {
       begin: Alignment.topCenter, end: Alignment.bottomCenter,
       colors: playing
           ? [peak.withValues(alpha: .27), peak.withValues(alpha: 0)]
-          : charcoal
-              ? const [Color(0x24ffffff), Color(0x00ffffff)]
-              : const [Color(0x45ffffff), Color(0x00ffffff)],
+          : const [Color(0x45ffffff), Color(0x00ffffff)],
     ).createShader(topReflection));
 
     // Subtle inset shading follows actual travel of the cap.
