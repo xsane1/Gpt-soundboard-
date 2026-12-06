@@ -478,29 +478,12 @@ class _BoardState extends State<Board> {
               value: mix,
               onChanged: (value) => Navigator.pop(sheetContext, value ? 'mix-on' : 'mix-off'),
             ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const Text('Theme'),
-                  const SizedBox(height: 8),
-                  SegmentedButton<bool>(
-                    segments: const [
-                      ButtonSegment<bool>(value: false, label: Text('Light Mode')),
-                      ButtonSegment<bool>(value: true, label: Text('Dark Mode')),
-                    ],
-                    selected: {dark},
-                    showSelectedIcon: false,
-                    onSelectionChanged: (selection) {
-                      if (selection.first != dark) {
-                        Navigator.pop(sheetContext,
-                          selection.first ? 'charcoal-on' : 'charcoal-off');
-                      }
-                    },
-                  ),
-                ],
-              ),
+            ListTile(
+              leading: const Icon(Icons.palette_outlined),
+              title: const Text('Theme'),
+              subtitle: Text(dark ? 'Dark Mode' : 'Light Mode'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.pop(sheetContext, 'theme-select'),
             ),
             ListTile(
               leading: const Icon(Icons.library_music_outlined),
@@ -558,8 +541,30 @@ class _BoardState extends State<Board> {
         ),
       );
       if (!mounted) return;
-      if (action == 'charcoal-on' || action == 'charcoal-off') {
-        final value = action == 'charcoal-on';
+      if (action == 'theme-select') {
+        final value = await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => SimpleDialog(
+            title: const Text('Choose theme'),
+            children: [
+              for (final option in [false, true])
+                ListTile(
+                  leading: Icon(option ? Icons.dark_mode_outlined : Icons.light_mode_outlined),
+                  title: Text(option ? 'Dark Mode' : 'Light Mode'),
+                  selected: option == dark,
+                  trailing: Icon(
+                    option == dark ? Icons.radio_button_checked : Icons.radio_button_unchecked,
+                    color: option == dark
+                        ? Theme.of(dialogContext).colorScheme.primary
+                        : Theme.of(dialogContext).colorScheme.onSurfaceVariant,
+                  ),
+                  onTap: () => Navigator.pop(dialogContext, option),
+                ),
+              const SizedBox(height: 8),
+            ],
+          ),
+        );
+        if (!mounted || value == null || value == dark) return;
         final saved = await prefs!.setBool(_charcoalThemeKey, value);
         if (!mounted) return;
         if (!saved) {
