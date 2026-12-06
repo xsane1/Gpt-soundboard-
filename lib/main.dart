@@ -2310,34 +2310,12 @@ class _FrostPadState extends State<FrostPad> with SingleTickerProviderStateMixin
                         Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            if (widget.playing)
-                              ShaderMask(
-                                blendMode: BlendMode.srcIn,
-                                shaderCallback: (bounds) => const LinearGradient(
-                                  begin: Alignment.topCenter,
-                                  end: Alignment.bottomCenter,
-                                  colors: [
-                                    Color(0xff008f32),
-                                    Color(0xff14ed50),
-                                    Color(0xff42ff79),
-                                    Color(0xff009d38),
-                                  ],
-                                  stops: [0, .19, .72, 1],
-                                ).createShader(bounds),
-                                child: Text('P${widget.number.toString().padLeft(2, '0')}',
-                                  maxLines: 1, textScaler: TextScaler.noScaling,
-                                  style: const TextStyle(fontFamily: 'monospace',
-                                    fontSize: 9, height: 1.1,
-                                    fontWeight: FontWeight.w700,
-                                    color: Colors.white, shadows: <Shadow>[])),
-                              )
-                            else
-                              Text('P${widget.number.toString().padLeft(2, '0')}',
-                                maxLines: 1, textScaler: TextScaler.noScaling,
-                                style: const TextStyle(fontFamily: 'monospace',
-                                  fontSize: 9, height: 1.1,
-                                  fontWeight: FontWeight.w700, color: labelColor,
-                                  shadows: <Shadow>[])),
+                            Text('P${widget.number.toString().padLeft(2, '0')}',
+                              maxLines: 1, textScaler: TextScaler.noScaling,
+                              style: const TextStyle(fontFamily: 'monospace',
+                                fontSize: 9, height: 1.1,
+                                fontWeight: FontWeight.w700, color: labelColor,
+                                shadows: <Shadow>[])),
                             if (pad.file != null) ...[
                               const SizedBox(height: 3),
                               _SlidingPadLabel(
