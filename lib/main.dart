@@ -2331,16 +2331,20 @@ class FrostPad extends StatefulWidget {
   State<FrostPad> createState() => _FrostPadState();
 }
 
-class _FrostPadState extends State<FrostPad> with SingleTickerProviderStateMixin {
+class _FrostPadState extends State<FrostPad> with TickerProviderStateMixin {
   bool pressed = false;
   late final AnimationController pulse;
+  late final AnimationController runningLight;
   bool reduceMotion = false;
+  bool charcoal = false;
 
   @override
   void initState() {
     super.initState();
     pulse = AnimationController(vsync: this,
       duration: const Duration(milliseconds: 625), value: 1);
+    runningLight = AnimationController(vsync: this,
+      duration: const Duration(milliseconds: 1500));
   }
 
   void syncPulse() {
@@ -2350,12 +2354,19 @@ class _FrostPadState extends State<FrostPad> with SingleTickerProviderStateMixin
       pulse.stop();
       pulse.value = 1;
     }
+    if (charcoal && widget.playing && !reduceMotion) {
+      if (!runningLight.isAnimating) runningLight.repeat();
+    } else {
+      runningLight.stop();
+      runningLight.value = 0;
+    }
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     reduceMotion = MediaQuery.disableAnimationsOf(context);
+    charcoal = _isCharcoal(context);
     syncPulse();
   }
 
@@ -2368,6 +2379,7 @@ class _FrostPadState extends State<FrostPad> with SingleTickerProviderStateMixin
   @override
   void dispose() {
     pulse.dispose();
+    runningLight.dispose();
     super.dispose();
   }
 
@@ -2417,6 +2429,7 @@ class _FrostPadState extends State<FrostPad> with SingleTickerProviderStateMixin
                     playing: widget.playing,
                     travel: travel,
                     charcoal: dark,
+                    runningLight: dark && widget.playing && !reduceMotion ? runningLight : null,
                     pulse: widget.playing && !pressed && !reduceMotion ? pulse : null,
                   ),
                   child: Padding(
@@ -2933,8 +2946,8 @@ class _PhysicalPadPainter extends CustomPainter {
   _PhysicalPadPainter({
     required this.light, required this.tint,
     required this.lit, required this.playing, required this.travel,
-    this.charcoal = false, this.pulse,
-  }) : super(repaint: pulse);
+    this.charcoal = false, this.pulse, this.runningLight,
+  }) : super(repaint: charcoal ? runningLight : pulse);
   final Color light;
   final Color tint;
   final bool lit;
@@ -2942,6 +2955,7 @@ class _PhysicalPadPainter extends CustomPainter {
   final double travel;
   final bool charcoal;
   final Animation<double>? pulse;
+  final Animation<double>? runningLight;
 
   static final _rgbProfiles = <Color, List<Color>>{};
 
@@ -3002,7 +3016,7 @@ class _PhysicalPadPainter extends CustomPainter {
   }
 
   // Match the physical bank key: dark socket, illuminated rim and a
-  // permanently charcoal centre. Only the rim brightness pulses.
+  // permanently charcoal centre. Playing rims use the bank's green sweep.
   void _paintCharcoalPad(Canvas canvas, Size size) {
     final bounds = Offset.zero & size;
     canvas.save();
@@ -3020,15 +3034,10 @@ class _PhysicalPadPainter extends CustomPainter {
     final capRect = Rect.fromLTRB(1.6, 1 + 3 * travel,
       size.width - 1.6, size.height - 4.3 + 3 * travel);
     final cap = RRect.fromRectAndRadius(capRect, const Radius.circular(2.5));
-    final intensity = Curves.easeInOut.transform(pulse?.value ?? 1.0);
-    // All dark pads share the bank key's exact idle rim colour.
-    // Playing pads pulse through the brighter STOP-key lavender palette.
-    const restingRim = Color(0xffb29be7);
-    const lowRim = Color(0xff9f6ae8);
-    const brightRim = Color(0xfff2ddff);
+    // Same base rim colours as the bank key in both states.
     final rim = playing
-        ? Color.lerp(lowRim, brightRim, intensity)!
-        : Color.lerp(restingRim, const Color(0xffad65ff), travel)!;
+        ? Color.lerp(const Color(0xff62bf89), const Color(0xff419d68), travel)!
+        : Color.lerp(const Color(0xffb29be7), const Color(0xffad65ff), travel)!;
     canvas.drawRRect(cap, Paint()..color = rim);
 
     // The rim is a fitted 2 dp light pipe, not an exterior halo.
@@ -3041,6 +3050,14 @@ class _PhysicalPadPainter extends CustomPainter {
       end: Alignment.bottomCenter,
       colors: [Color(0xff494653), Color(0xff252330)],
     ).createShader(inner.outerRect));
+    if (playing && runningLight != null) {
+      // Reuse the bank painter itself: identical green palette, brightness,
+      // 2.4 dp stroke and constant-distance movement around the cap.
+      canvas.save();
+      canvas.translate(capRect.left, capRect.top);
+      _RunningKeyBorder(runningLight!, green: true).paint(canvas, capRect.size);
+      canvas.restore();
+    }
     canvas.restore();
   }
 
@@ -3162,7 +3179,7 @@ class _PhysicalPadPainter extends CustomPainter {
   bool shouldRepaint(covariant _PhysicalPadPainter old) =>
       old.light != light || old.tint != tint || old.lit != lit ||
       old.playing != playing || old.travel != travel || old.pulse != pulse ||
-      old.charcoal != charcoal;
+      old.charcoal != charcoal || old.runningLight != runningLight;
 }
 
 // Animate only overflowing labels. Text is clipped to its own pad.
