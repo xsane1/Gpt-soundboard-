@@ -2447,17 +2447,13 @@ class _FrostPadState extends State<FrostPad> with SingleTickerProviderStateMixin
                                         child: child!,
                                       );
                                     }
-                                    final rgb = colors[pad.colorIndex];
-                                    final profile = _PhysicalPadPainter._rgbProfiles
-                                        .putIfAbsent(rgb, () => _PhysicalPadPainter._makeRgbProfile(rgb));
-                                    // Follow the rim's exact pulse phase. Keep
-                                    // a readable colour floor on the dark cap.
+                                    // Match the bank key's lavender ink and
+                                    // pulse in sync with the brighter rim.
                                     final intensity = Curves.easeInOut.transform(
                                       pressed || reduceMotion ? 1.0 : pulse.value,
                                     );
-                                    final high = Color.lerp(profile[3],
-                                      const Color(0xfff5f2fa), .30)!;
-                                    final low = Color.lerp(const Color(0xff494653), high, .65)!;
+                                    const low = Color(0xffc6a6f4);
+                                    const high = Color(0xfff4dfff);
                                     return ColorFiltered(
                                       colorFilter: ColorFilter.mode(
                                         Color.lerp(low, high, intensity)!,
@@ -3024,14 +3020,15 @@ class _PhysicalPadPainter extends CustomPainter {
     final capRect = Rect.fromLTRB(1.6, 1 + 3 * travel,
       size.width - 1.6, size.height - 4.3 + 3 * travel);
     final cap = RRect.fromRectAndRadius(capRect, const Radius.circular(2.5));
-    final profile = _rgbProfiles.putIfAbsent(light, () => _makeRgbProfile(light));
     final intensity = Curves.easeInOut.transform(pulse?.value ?? 1.0);
-    final restingRim = Color.lerp(const Color(0xff494653), light, .46)!;
-    final lowRim = Color.lerp(const Color(0xff252330), light, .62)!;
-    final brightRim = profile[3];
+    // All dark pads share the bank key's exact idle rim colour.
+    // Playing pads pulse through the brighter STOP-key lavender palette.
+    const restingRim = Color(0xffb29be7);
+    const lowRim = Color(0xff9f6ae8);
+    const brightRim = Color(0xfff2ddff);
     final rim = playing
         ? Color.lerp(lowRim, brightRim, intensity)!
-        : lit ? brightRim : restingRim;
+        : Color.lerp(restingRim, const Color(0xffad65ff), travel)!;
     canvas.drawRRect(cap, Paint()..color = rim);
 
     // The rim is a fitted 2 dp light pipe, not an exterior halo.
