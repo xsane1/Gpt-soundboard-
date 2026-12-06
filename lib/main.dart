@@ -2936,6 +2936,32 @@ class _PhysicalPadPainter extends CustomPainter {
       ).createShader(faceRect));
     }
 
+    // Recessed status LED follows the cap's mechanical travel, but its
+    // brightness is independent of the RGB pulse. Keep the light inside
+    // the dark housing for clear contrast on every pad colour.
+    if (faceRect.width >= 32 && faceRect.height >= 24) {
+      final slotWidth = faceRect.width * .32;
+      final slot = RRect.fromRectAndRadius(
+        Rect.fromLTWH(faceRect.center.dx - slotWidth / 2,
+          faceRect.top + 1.5, slotWidth, 3.8),
+        const Radius.circular(1.3),
+      );
+      canvas.drawRRect(slot, Paint()..color = const Color(0xff30363a));
+      final lens = slot.deflate(.65);
+      final ledPaint = Paint();
+      if (playing) {
+        ledPaint.shader = const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xff9affad), Color(0xff32ff60), Color(0xff08b93b)],
+          stops: [0, .5, 1],
+        ).createShader(lens.outerRect);
+      } else {
+        ledPaint.color = const Color(0xff49564e);
+      }
+      canvas.drawRRect(lens, ledPaint);
+    }
+
     canvas.restore();
     canvas.restore();
   }
