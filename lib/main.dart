@@ -478,12 +478,29 @@ class _BoardState extends State<Board> {
               value: mix,
               onChanged: (value) => Navigator.pop(sheetContext, value ? 'mix-on' : 'mix-off'),
             ),
-            SwitchListTile(
-              secondary: const Icon(Icons.dark_mode_outlined),
-              title: const Text('Charcoal theme'),
-              subtitle: const Text('Switch between light and charcoal'),
-              value: dark,
-              onChanged: (value) => Navigator.pop(sheetContext, value ? 'charcoal-on' : 'charcoal-off'),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text('Theme'),
+                  const SizedBox(height: 8),
+                  SegmentedButton<bool>(
+                    segments: const [
+                      ButtonSegment<bool>(value: false, label: Text('Light Mode')),
+                      ButtonSegment<bool>(value: true, label: Text('Dark Mode')),
+                    ],
+                    selected: {dark},
+                    showSelectedIcon: false,
+                    onSelectionChanged: (selection) {
+                      if (selection.first != dark) {
+                        Navigator.pop(sheetContext,
+                          selection.first ? 'charcoal-on' : 'charcoal-off');
+                      }
+                    },
+                  ),
+                ],
+              ),
             ),
             ListTile(
               leading: const Icon(Icons.library_music_outlined),
