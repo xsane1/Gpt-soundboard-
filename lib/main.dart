@@ -2418,7 +2418,7 @@ class _FrostPadState extends State<FrostPad> with SingleTickerProviderStateMixin
                           ],
                         ),
                         if (pad.loop)
-                          const Align(alignment: Alignment.bottomRight,
+                          Align(alignment: Alignment.bottomRight,
                             child: Icon(Icons.repeat, size: 10, color: labelColor)),
                       ],
                     ),
