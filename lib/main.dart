@@ -2193,10 +2193,17 @@ class _BoardState extends State<Board> {
           // Keep the existing board proportions on normal phones. In very
           // short split-screen windows allow vertical scrolling of the frame.
           final shortWindow = viewport.maxHeight < 300;
-          final boardHeight = shortWindow ? 300.0 : viewport.maxHeight;
+          final boardWidth = viewport.maxWidth.clamp(0.0, 620.0).toDouble();
+          // Reserve a distinct, non-interactive footer on supported screens.
+          // Its height never changes when an ad loads or refreshes.
+          final showBanner = Platform.isAndroid && ready && adsAllowed &&
+              remoteAdsEnabled && viewport.maxHeight >= 440 && boardWidth >= 320;
+          const bannerFooterHeight = 90.0;
+          final boardHeight = shortWindow ? 300.0 :
+              viewport.maxHeight - (showBanner ? bannerFooterHeight : 0.0);
           final board = SizedBox(
             height: boardHeight,
-            width: viewport.maxWidth.clamp(0.0, 620.0).toDouble(),
+            width: boardWidth,
             child: Padding(
           padding: const EdgeInsets.only(bottom: 4),
           child: Container(
@@ -2332,58 +2339,65 @@ class _BoardState extends State<Board> {
                 ),
               );
             })),
-            // Keep ads out of cramped windows so pads and STOP stay usable.
-            if (adsAllowed && remoteAdsEnabled && viewport.maxHeight >= 320) const _BankBannerPlacement(),
           ]),
         ),
         ),
           );
           return shortWindow
               ? SingleChildScrollView(child: Center(child: board))
-              : Center(child: board);
+              : Center(child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    board,
+                    if (showBanner) const _BankBannerPlacement(),
+                  ],
+                ));
         }),
       ),
     );
   }
 }
 
-// The same banner stays mounted while the selected bank changes.
+// Fixed banner outside the board. Switching banks does not recreate it.
 class _BankBannerPlacement extends StatelessWidget {
   const _BankBannerPlacement();
 
   @override
   Widget build(BuildContext context) {
-    if (!Platform.isAndroid) return const SizedBox.shrink();
-    return Padding(
-      padding: const EdgeInsets.only(top: 14, bottom: 18),
-      child: LayoutBuilder(builder: (context, constraints) {
-        final width = constraints.maxWidth.floor();
-        if (width < 200) return const SizedBox.shrink();
-        return _TestBankBanner(key: ValueKey(width), availableWidth: width);
-      }),
+    return SizedBox(
+      height: 90,
+      child: Column(
+        children: [
+          const SizedBox(height: 24),
+          const Divider(height: 1, thickness: 1, indent: 12, endIndent: 12),
+          const SizedBox(height: 7),
+          const _BoardBanner(),
+          const SizedBox(height: 8),
+        ],
+      ),
     );
   }
 }
 
-class _TestBankBanner extends StatefulWidget {
-  const _TestBankBanner({super.key, required this.availableWidth});
-  final int availableWidth;
+class _BoardBanner extends StatefulWidget {
+  const _BoardBanner();
 
   @override
-  State<_TestBankBanner> createState() => _TestBankBannerState();
+  State<_BoardBanner> createState() => _BoardBannerState();
 }
 
-class _TestBankBannerState extends State<_TestBankBanner> with WidgetsBindingObserver {
-  // Production IDs are supplied only by the signed Play build workflow.
+class _BoardBannerState extends State<_BoardBanner> with WidgetsBindingObserver {
+  // Production ID is injected by the existing signed Play build workflow.
   static const _productionBannerId = String.fromEnvironment('ADMOB_BANNER_ID');
-  static const _fixedTestId = 'ca-app-pub-3940256099942544/6300978111';
-  static const _adaptiveTestId = 'ca-app-pub-3940256099942544/9214589741';
+  static const _testBannerId = 'ca-app-pub-3940256099942544/6300978111';
+  static const _retryDelays = <int>[60, 120, 240];
+  static Future<InitializationStatus>? _initialization;
   BannerAd? _banner;
-  AdSize? _size;
   bool _loaded = false;
   bool _requesting = false;
   Timer? _retry;
   int _failures = 0;
+  DateTime? _lastFailure;
   bool get _foreground => WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed ||
       WidgetsBinding.instance.lifecycleState == null;
 
@@ -2392,7 +2406,6 @@ class _TestBankBannerState extends State<_TestBankBanner> with WidgetsBindingObs
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     if (_foreground) unawaited(_load());
-    else _scheduleRetry();
   }
 
   @override
@@ -2401,6 +2414,12 @@ class _TestBankBannerState extends State<_TestBankBanner> with WidgetsBindingObs
       _retry?.cancel();
       _retry = null;
     } else if (!_loaded && _banner == null && !_requesting) {
+      // After the bounded retries, allow a new cycle only on a later resume.
+      if (_failures > _retryDelays.length &&
+          _lastFailure != null &&
+          DateTime.now().difference(_lastFailure!) >= const Duration(minutes: 5)) {
+        _failures = 0;
+      }
       if (_failures == 0) {
         unawaited(_load());
       } else {
@@ -2409,23 +2428,24 @@ class _TestBankBannerState extends State<_TestBankBanner> with WidgetsBindingObs
     }
   }
 
-  // Manual retry for the sample/test banner only. For production units with
-  // AdMob automatic refresh enabled, rely on the SDK's refresh instead.
   void _scheduleRetry() {
-    if (!mounted || !_foreground || _loaded || _banner != null || _retry != null) return;
-    const delays = <int>[60, 120, 240, 300];
-    final step = (_failures - 1).clamp(0, delays.length - 1).toInt();
-    _retry = Timer(Duration(seconds: delays[step]), () {
+    if (!mounted || !_foreground || _loaded || _banner != null ||
+        _requesting || _retry != null || _failures == 0 ||
+        _failures > _retryDelays.length) return;
+    // Only failed loads are retried. Successful banners use SDK refresh.
+    _retry = Timer(Duration(seconds: _retryDelays[_failures - 1]), () {
       _retry = null;
       if (mounted && _foreground) unawaited(_load());
     });
   }
 
-  void _failed(BannerAd? banner) {
+  void _failed(BannerAd? banner, Object error) {
     if (!mounted || (banner != null && !identical(_banner, banner))) return;
+    debugPrint('Soundboard banner load failed: $error');
     final wasLoaded = _loaded;
     _banner = null;
     _failures++;
+    _lastFailure = DateTime.now();
     setState(() => _loaded = false);
     if (banner != null) {
       if (wasLoaded) {
@@ -2438,21 +2458,24 @@ class _TestBankBannerState extends State<_TestBankBanner> with WidgetsBindingObs
   }
 
   Future<void> _load() async {
-    if (!mounted || !_foreground || _requesting || _banner != null) return;
+    if (!mounted || !_foreground || _requesting || _banner != null ||
+        _failures > _retryDelays.length) return;
     _requesting = true;
     try {
-      await MobileAds.instance.initialize();
-      if (!mounted) return;
-      final fixed = widget.availableWidth >= AdSize.banner.width;
-      final AdSize? size = fixed ? AdSize.banner :
-          await AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize(widget.availableWidth);
+      // Recheck consent immediately before requesting an ad.
+      if (!await ConsentInformation.instance.canRequestAds()) return;
+      try {
+        await (_initialization ??= MobileAds.instance.initialize());
+      } catch (_) {
+        _initialization = null;
+        rethrow;
+      }
       if (!mounted || !_foreground) return;
-      if (size == null) { _failed(null); return; }
-      setState(() => _size = size);
+      if (!await ConsentInformation.instance.canRequestAds()) return;
+      if (!mounted || !_foreground) return;
       final banner = BannerAd(
-        adUnitId: _productionBannerId.isNotEmpty ? _productionBannerId :
-            (fixed ? _fixedTestId : _adaptiveTestId),
-        size: size,
+        adUnitId: _productionBannerId.isNotEmpty ? _productionBannerId : _testBannerId,
+        size: AdSize.banner,
         request: const AdRequest(),
         listener: BannerAdListener(
           onAdLoaded: (ad) {
@@ -2460,17 +2483,18 @@ class _TestBankBannerState extends State<_TestBankBanner> with WidgetsBindingObs
             _retry?.cancel();
             _retry = null;
             _failures = 0;
+            _lastFailure = null;
             setState(() => _loaded = true);
           },
           onAdFailedToLoad: (ad, error) {
-            if (identical(_banner, ad)) _failed(_banner);
+            if (identical(_banner, ad)) _failed(_banner, error);
           },
         ),
       );
       _banner = banner;
       await banner.load();
-    } catch (_) {
-      if (mounted) _failed(_banner);
+    } catch (error) {
+      if (mounted) _failed(_banner, error);
     } finally {
       _requesting = false;
       if (mounted && !_loaded && _banner == null) _scheduleRetry();
@@ -2491,15 +2515,11 @@ class _TestBankBannerState extends State<_TestBankBanner> with WidgetsBindingObs
   @override
   Widget build(BuildContext context) {
     final banner = _banner;
-    final size = _size;
     return SizedBox(
-      height: (size?.height ?? 50).toDouble(),
+      height: 50,
       child: Center(
-        child: _loaded && banner != null && size != null
-          ? SizedBox(
-              width: size.width.toDouble(), height: size.height.toDouble(),
-              child: AdWidget(ad: banner),
-            )
+        child: _loaded && banner != null
+          ? SizedBox(width: 320, height: 50, child: AdWidget(ad: banner))
           : const SizedBox.shrink(),
       ),
     );
