@@ -69,6 +69,20 @@ for permission_name in ("MANAGE_EXTERNAL_STORAGE", "WRITE_EXTERNAL_STORAGE",
     root.insert(0, ET.Element("uses-permission", {
         attr("name"): name, "{" + TOOLS + "}node": "remove"
     }))
+# Expose only temporary shared bank ZIPs, with per-intent read permission.
+share_provider = ET.SubElement(app, "provider", {
+    attr("name"): "androidx.core.content.FileProvider",
+    attr("authorities"): PACKAGE_NAME + ".bankshare",
+    attr("exported"): "false",
+    attr("grantUriPermissions"): "true",
+})
+ET.SubElement(share_provider, "meta-data", {
+    attr("name"): "android.support.FILE_PROVIDER_PATHS",
+    attr("resource"): "@xml/soundboard_bank_share_paths",
+})
+share_paths = Path("android/app/src/main/res/xml/soundboard_bank_share_paths.xml")
+share_paths.parent.mkdir(parents=True, exist_ok=True)
+share_paths.write_text('<paths><cache-path name="bank_shares" path="shared_banks/" /></paths>\n', encoding="utf-8")
 ET.indent(tree, space="    ")
 tree.write(path, encoding="utf-8", xml_declaration=True)
 
@@ -200,6 +214,7 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.core.view.WindowCompat
 import android.media.MediaExtractor
 import android.media.MediaFormat
@@ -218,6 +233,14 @@ class MainActivity : FlutterActivity() {
         super.onCreate(savedInstanceState)
         // FlutterActivity is not a ComponentActivity. WindowCompat supports its Window.
         WindowCompat.enableEdgeToEdge(window)
+        applyKeepScreenAwake(screenPreferences().getBoolean("keep_awake", true))
+    }
+
+    private fun screenPreferences() = getSharedPreferences("soundboard_screen", MODE_PRIVATE)
+
+    private fun applyKeepScreenAwake(enabled: Boolean) {
+        if (enabled) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
@@ -256,7 +279,17 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "audioxpert/soundboard_support")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
-                    "backupCreate", "backupRestore" -> backup.start(call.method, call.arguments as? Map<*, *>, result)
+                    "backupCreate", "backupRestore", "backupShare" -> backup.start(call.method, call.arguments as? Map<*, *>, result)
+                    "getKeepScreenAwake" -> result.success(screenPreferences().getBoolean("keep_awake", true))
+                    "setKeepScreenAwake" -> {
+                        val enabled = call.argument<Boolean>("enabled")
+                        if (enabled == null) result.error("invalid", "Missing screen preference.", null)
+                        else {
+                            val saved = screenPreferences().edit().putBoolean("keep_awake", enabled).commit()
+                            if (saved) applyKeepScreenAwake(enabled)
+                            result.success(saved)
+                        }
+                    }
                     "listAudio" -> audioLibrary.list(call.argument<Boolean>("requestPermission") == true, result)
                     "copyLibraryAudio" -> audioLibrary.copy(call.argument<String>("uri"), call.argument<String>("destination"), result)
                     "readWaveform" -> SoundboardWaveform.read(this, call.argument<String>("path"), result)

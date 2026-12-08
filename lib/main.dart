@@ -213,6 +213,7 @@ class _BoardState extends State<Board> {
   bool editing = false;
   bool stopping = false;
   bool mix = false;
+  bool keepScreenAwake = true;
   bool adsAllowed = false;
   // Consent and the remote switch are independent gates.
   bool remoteAdsEnabled = false;
@@ -473,6 +474,15 @@ class _BoardState extends State<Board> {
               value: mix,
               onChanged: (value) => Navigator.pop(sheetContext, value ? 'mix-on' : 'mix-off'),
             ),
+            SwitchListTile(
+              secondary: const Icon(Icons.screen_lock_portrait_outlined),
+              title: const Text('Keep screen awake'),
+              subtitle: const Text('Prevent screen timeout during performances'),
+              value: keepScreenAwake,
+              onChanged: Platform.isAndroid
+                  ? (value) => Navigator.pop(sheetContext, value ? 'awake-on' : 'awake-off')
+                  : null,
+            ),
             ListTile(
               leading: const Icon(Icons.palette_outlined),
               title: const Text('Theme'),
@@ -567,6 +577,15 @@ class _BoardState extends State<Board> {
           return;
         }
         widget.onThemeChanged?.call(value);
+      } else if (action == 'awake-on' || action == 'awake-off') {
+        final value = action == 'awake-on';
+        final saved = await _supportChannel.invokeMethod<bool>('setKeepScreenAwake', {'enabled': value});
+        if (!mounted) return;
+        if (saved == true) {
+          setState(() => keepScreenAwake = value);
+        } else {
+          message('Could not save screen awake preference.');
+        }
       } else if (action == 'mix-on' || action == 'mix-off') {
         await stopAll();
         if (!mounted) return;
@@ -625,6 +644,11 @@ class _BoardState extends State<Board> {
   Future<void> initialize() async {
     try {
       prefs = await SharedPreferences.getInstance();
+      if (Platform.isAndroid) {
+        try {
+          keepScreenAwake = await _supportChannel.invokeMethod<bool>('getKeepScreenAwake') ?? true;
+        } catch (_) {}
+      }
       final root = await getApplicationDocumentsDirectory();
       audioDirectory = await Directory('${root.path}/soundpad_audio').create(recursive: true);
       final primaryExists = await _boardFile.exists();
@@ -849,6 +873,71 @@ class _BoardState extends State<Board> {
     }
   }
 
+  Future<void> shareBank(PadBank bank) async {
+    try {
+      await saveQueue.catchError((Object _) {});
+      await save();
+      final bankPads = List.generate(padsPerBank, (slot) => pads[bank.padKey(slot)]!);
+      final files = bankPads.map((pad) => pad.file).whereType<String>().toSet().toList();
+      if (files.isEmpty) {
+        message('This bank has no sounds to share.');
+        return;
+      }
+      if (!mounted) return;
+      final confirm = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('Share ${bank.name}?'),
+          content: Text('Share ${files.length} audio files and their pad settings as a ZIP. '
+            'The ZIP contains the original full audio files, including audio outside any trim range. '
+            'Only share audio you have permission to distribute.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Share')),
+          ],
+        ),
+      );
+      if (confirm != true || !mounted) return;
+      final safe = bank.name.replaceAll(RegExp(r'[^A-Za-z0-9_-]+'), '_');
+      final shortName = safe.isEmpty ? 'Bank' : safe.substring(0, math.min(safe.length, 48));
+      final shareText = 'Soundboard X - Shared Sound Bank\n'
+          'Bank: ${bank.name} (${files.length} sounds)\n\n'
+          'Soundboard X is a soundboard for brass bands, DJs and live performances, '
+          'with instant playback, sound banks, audio trim and ZIP backup.\n\n'
+          'Download on Google Play:\nhttps://play.google.com/store/apps/details?id=com.soundboardx\n\n'
+          'To import: open Soundboard X > SET > Restore Backup, select this ZIP '
+          'and choose Merge & Keep Existing.';
+      final opened = await _supportChannel.invokeMethod<bool>('backupShare', {
+        'name': 'SoundboardX_${shortName}.zip',
+        'root': audioDirectory!.path,
+        'text': shareText,
+        'manifest': jsonEncode({
+          'format': 'soundboard-x-backup',
+          'schema': 2,
+          'kind': 'bank',
+          'shareInfo': shareText,
+          'board': {
+            'selected': 0,
+            'nextId': 1,
+            'factorySoundsInstalled': false,
+            'mix': mix,
+            'banks': [{
+              'id': 0,
+              'name': bank.name,
+              'pads': bankPads.map((pad) => pad.toJson()).toList(),
+            }],
+          },
+        }),
+        'files': files,
+      });
+      if (opened != true) message('Could not open bank sharing.');
+    } on PlatformException catch (e) {
+      message(e.message ?? 'Could not share bank.');
+    } catch (_) {
+      message('Could not share bank. Check available storage.');
+    }
+  }
+
   bool validBackupName(String name) =>
       RegExp(r'^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}$').hasMatch(name) && !name.contains('..');
 
@@ -874,11 +963,15 @@ class _BoardState extends State<Board> {
       final board = manifest['board'];
       if (board is! Map<String, dynamic>) throw const FormatException('Missing board settings.');
       final entries = board['banks'];
+      final sharedBank = manifest['kind'] == 'bank';
       if (entries is! List || entries.isEmpty || entries.length > 256 ||
           board['mix'] is! bool || board['factorySoundsInstalled'] is! bool) {
         throw const FormatException('Invalid bank settings.');
       }
 
+      if (sharedBank && entries.length != 1) {
+        throw const FormatException('Invalid shared bank.');
+      }
       final incomingBanks = <PadBank>[];
       final incomingPads = <int, Pad>{};
       final ids = <int>{};
@@ -945,7 +1038,7 @@ class _BoardState extends State<Board> {
       final mode = await showDialog<String>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: const Text('Restore backup'),
+          title: Text(sharedBank ? 'Import shared bank' : 'Restore backup'),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -960,14 +1053,16 @@ class _BoardState extends State<Board> {
                   subtitle: const Text('Keep all current sounds and banks. Add backup banks as new banks.'),
                   onTap: () => Navigator.pop(ctx, 'merge'),
                 ),
-                const Divider(),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.swap_horiz),
+                if (!sharedBank) ...[
+                  const Divider(),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.swap_horiz),
                   title: const Text('Replace Existing'),
                   subtitle: const Text('Replace all current banks, sounds and board settings with this backup.'),
-                  onTap: () => Navigator.pop(ctx, 'replace'),
-                ),
+                    onTap: () => Navigator.pop(ctx, 'replace'),
+                  ),
+                ],
               ],
             ),
           ),
@@ -977,7 +1072,7 @@ class _BoardState extends State<Board> {
         ),
       );
       if (mode == null || !mounted) return;
-      final merge = mode == 'merge';
+      final merge = sharedBank || mode == 'merge';
       if (!merge) {
         final confirm = await showDialog<bool>(
           context: context,
@@ -1919,6 +2014,11 @@ class _BoardState extends State<Board> {
                   leading: Icon(bank.id == currentBankId ? Icons.radio_button_checked : Icons.radio_button_off),
                   title: Text(bank.name),
                   subtitle: Text('$count / $padsPerBank sounds'),
+                  trailing: IconButton(
+                    tooltip: 'Share bank',
+                    icon: const Icon(Icons.share_outlined),
+                    onPressed: count == 0 ? null : () => Navigator.pop(sheetContext, 'share:${bank.id}'),
+                  ),
                   onTap: () => Navigator.pop(sheetContext, 'select:${bank.id}'),
                 );
               },
@@ -1938,6 +2038,11 @@ class _BoardState extends State<Board> {
       if (action.startsWith('select:')) {
         final id = int.parse(action.substring(7));
         if (banks.any((bank) => bank.id == id)) setState(() => currentBankId = id);
+      } else if (action.startsWith('share:')) {
+        final id = int.parse(action.substring(6));
+        final bank = banks.firstWhere((bank) => bank.id == id);
+        await shareBank(bank);
+        return;
       } else if (action == 'add' || action == 'rename') {
         final name = await askBankName(initial: action == 'rename' ? currentBank.name : '');
         if (!mounted || name == null || name.isEmpty) return;

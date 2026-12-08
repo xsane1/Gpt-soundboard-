@@ -2,6 +2,8 @@ package com.soundboardx
 
 import android.app.Activity
 import android.content.Intent
+import android.content.ClipData
+import androidx.core.content.FileProvider
 import android.net.Uri
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
@@ -35,6 +37,10 @@ class SoundboardBackup(private val activity: Activity) {
         }
         pending = result
         args = arguments
+        if (method == "backupShare") {
+            shareZip(arguments)
+            return
+        }
         try {
             val export = method == "backupCreate"
             val intent = Intent(if (export) Intent.ACTION_CREATE_DOCUMENT else Intent.ACTION_OPEN_DOCUMENT)
@@ -94,6 +100,54 @@ class SoundboardBackup(private val activity: Activity) {
     private fun validName(name: String): Boolean = safeName.matches(name) && !name.contains("..")
 
     private fun exportZip(uri: Uri, options: Map<*, *>) {
+        val output = activity.contentResolver.openOutputStream(uri, "wt")
+            ?: error("Cannot open backup destination.")
+        output.use { writeZip(it, options) }
+    }
+
+    private fun shareZip(options: Map<*, *>) {
+        Thread {
+            var folder: File? = null
+            try {
+                val root = File(activity.cacheDir, "shared_banks")
+                require(root.isDirectory || root.mkdirs()) { "Cannot prepare share storage." }
+                // Retain recent shares while receiving apps finish reading their URIs.
+                val cutoff = System.currentTimeMillis() - 7L * 24 * 60 * 60 * 1000
+                root.listFiles()?.filter { it.lastModified() < cutoff }?.forEach { it.deleteRecursively() }
+                val temp = File.createTempFile("bank_", ".tmp", root)
+                require(temp.delete() && temp.mkdir()) { "Cannot prepare bank ZIP." }
+                folder = temp
+                val name = options["name"] as String
+                require(validName(name) && name.endsWith(".zip")) { "Invalid ZIP filename." }
+                val zip = File(temp, name)
+                zip.outputStream().use { writeZip(it, options) }
+                val uri = FileProvider.getUriForFile(activity, activity.packageName + ".bankshare", zip)
+                val text = options["text"] as String
+                activity.runOnUiThread {
+                    try {
+                        val intent = Intent(Intent.ACTION_SEND).apply {
+                            type = "application/zip"
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            putExtra(Intent.EXTRA_TEXT, text)
+                            putExtra(Intent.EXTRA_SUBJECT, "Soundboard X - Shared Sound Bank")
+                            clipData = ClipData.newUri(activity.contentResolver, name, uri)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        activity.startActivity(Intent.createChooser(intent, "Share sound bank"))
+                        finish(true, null)
+                    } catch (e: Exception) {
+                        temp.deleteRecursively()
+                        finish(null, e)
+                    }
+                }
+            } catch (e: Exception) {
+                folder?.deleteRecursively()
+                activity.runOnUiThread { finish(null, e) }
+            }
+        }.start()
+    }
+
+    private fun writeZip(output: OutputStream, options: Map<*, *>) {
         val root = File(options["root"] as String)
         val manifest = (options["manifest"] as String).toByteArray(Charsets.UTF_8)
         val names = (options["files"] as List<*>).map { it as String }
@@ -106,8 +160,6 @@ class SoundboardBackup(private val activity: Activity) {
             total += file.length()
             require(total <= maxTotal) { "Backup exceeds 2 GB." }
         }
-        val output = activity.contentResolver.openOutputStream(uri, "wt")
-            ?: error("Cannot open backup destination.")
         ZipOutputStream(output.buffered()).use { zip ->
             zip.putNextEntry(ZipEntry("manifest.json"))
             zip.write(manifest)
