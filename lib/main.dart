@@ -213,7 +213,7 @@ class _BoardState extends State<Board> {
   bool editing = false;
   bool stopping = false;
   bool mix = false;
-  bool keepScreenAwake = true;
+  bool keepScreenAwake = false;
   bool adsAllowed = false;
   // Consent and the remote switch are independent gates.
   bool remoteAdsEnabled = false;
@@ -646,7 +646,7 @@ class _BoardState extends State<Board> {
       prefs = await SharedPreferences.getInstance();
       if (Platform.isAndroid) {
         try {
-          keepScreenAwake = await _supportChannel.invokeMethod<bool>('getKeepScreenAwake') ?? true;
+          keepScreenAwake = await _supportChannel.invokeMethod<bool>('getKeepScreenAwake') ?? false;
         } catch (_) {}
       }
       final root = await getApplicationDocumentsDirectory();

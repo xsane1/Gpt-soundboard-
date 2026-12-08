@@ -233,7 +233,7 @@ class MainActivity : FlutterActivity() {
         super.onCreate(savedInstanceState)
         // FlutterActivity is not a ComponentActivity. WindowCompat supports its Window.
         WindowCompat.enableEdgeToEdge(window)
-        applyKeepScreenAwake(screenPreferences().getBoolean("keep_awake", true))
+        applyKeepScreenAwake(screenPreferences().getBoolean("keep_awake", false))
     }
 
     private fun screenPreferences() = getSharedPreferences("soundboard_screen", MODE_PRIVATE)
@@ -280,7 +280,7 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "backupCreate", "backupRestore", "backupShare" -> backup.start(call.method, call.arguments as? Map<*, *>, result)
-                    "getKeepScreenAwake" -> result.success(screenPreferences().getBoolean("keep_awake", true))
+                    "getKeepScreenAwake" -> result.success(screenPreferences().getBoolean("keep_awake", false))
                     "setKeepScreenAwake" -> {
                         val enabled = call.argument<Boolean>("enabled")
                         if (enabled == null) result.error("invalid", "Missing screen preference.", null)
