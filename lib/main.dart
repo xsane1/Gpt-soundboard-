@@ -497,7 +497,7 @@ class _BoardState extends State<Board> {
             ListTile(
               leading: const Icon(Icons.upload_outlined),
               title: const Text('Restore Backup'),
-              subtitle: const Text('Restore from a Soundboard X ZIP'),
+              subtitle: const Text('Replace or merge from a Soundboard X ZIP'),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => Navigator.pop(sheetContext, 'backup-restore'),
             ),
@@ -942,20 +942,104 @@ class _BoardState extends State<Board> {
       }
 
       if (!mounted) return;
-      final confirm = await showDialog<bool>(
+      final mode = await showDialog<String>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: const Text('Restore backup?'),
-          content: Text('This backup contains ${incomingBanks.length} banks and ${files.length} sounds. '
-            'Restoring replaces your current banks, audio copies and settings. '
-            'Create a backup first if you want to keep them.'),
+          title: const Text('Restore backup'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('This backup contains ${incomingBanks.length} banks and ${files.length} sounds.'),
+                const SizedBox(height: 12),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.layers_outlined),
+                  title: const Text('Merge & Keep Existing'),
+                  subtitle: const Text('Keep all current sounds and banks. Add backup banks as new banks.'),
+                  onTap: () => Navigator.pop(ctx, 'merge'),
+                ),
+                const Divider(),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.swap_horiz),
+                  title: const Text('Replace Existing'),
+                  subtitle: const Text('Replace all current banks, sounds and board settings with this backup.'),
+                  onTap: () => Navigator.pop(ctx, 'replace'),
+                ),
+              ],
+            ),
+          ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Restore')),
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
           ],
         ),
       );
-      if (confirm != true || !mounted) return;
+      if (mode == null || !mounted) return;
+      final merge = mode == 'merge';
+      if (!merge) {
+        final confirm = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Replace existing banks?'),
+            content: const Text('This removes your current bank and sound assignments. '
+              'Create a backup first if you want to keep them.'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+              FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Replace')),
+            ],
+          ),
+        );
+        if (confirm != true || !mounted) return;
+      }
+
+      // Assign fresh IDs and unique names to imported banks without changing
+      // existing pads or their positions. Keep the restore format compatible.
+      final resultBanks = <PadBank>[];
+      final resultPads = <int, Pad>{};
+      var resultNextId = nextId;
+      final resultSelected = merge ? currentBankId : selected;
+      final resultMix = merge ? mix : board['mix'] as bool;
+      final resultFactoryInstalled = merge
+          ? factorySoundsInstalled || (board['factorySoundsInstalled'] as bool)
+          : board['factorySoundsInstalled'] as bool;
+      if (merge) {
+        if (banks.length + incomingBanks.length > 256) {
+          throw const FormatException('Merge would exceed the 256-bank backup limit.');
+        }
+        resultBanks.addAll(banks);
+        resultPads.addAll(pads);
+        resultNextId = nextBankId;
+        for (final bank in banks) {
+          if (resultNextId <= bank.id) resultNextId = bank.id + 1;
+        }
+        if (resultNextId < 0 || resultNextId + incomingBanks.length >= 1000000000) {
+          throw const FormatException('No available bank IDs for this merge.');
+        }
+        final usedNames = banks.map((bank) => bank.name.toLowerCase()).toSet();
+        for (final source in incomingBanks) {
+          var name = source.name;
+          var suffix = 2;
+          while (usedNames.contains(name.toLowerCase())) {
+            final ending = ' (${suffix++})';
+            var base = source.name;
+            while (base.length + ending.length > 128) {
+              base = String.fromCharCodes(base.runes.take(base.runes.length - 1));
+            }
+            name = '$base$ending';
+          }
+          usedNames.add(name.toLowerCase());
+          final bank = PadBank(resultNextId++, name);
+          resultBanks.add(bank);
+          for (var slot = 0; slot < padsPerBank; slot++) {
+            resultPads[bank.padKey(slot)] = incomingPads[source.padKey(slot)]!;
+          }
+        }
+      } else {
+        resultBanks.addAll(incomingBanks);
+        resultPads.addAll(incomingPads);
+      }
 
       // Move verified files to fresh names. Current audio is untouched until
       // the new board has been saved successfully.
@@ -999,14 +1083,14 @@ class _BoardState extends State<Board> {
       await saveQueue.catchError((Object _) {});
       final oldFiles = pads.values.map((pad) => pad.file).whereType<String>().toSet();
       final restored = jsonEncode({
-        'selected': selected,
-        'nextId': nextId,
-        'factorySoundsInstalled': board['factorySoundsInstalled'],
-        'mix': board['mix'],
-        'banks': incomingBanks.map((bank) => {
+        'selected': resultSelected,
+        'nextId': resultNextId,
+        'factorySoundsInstalled': resultFactoryInstalled,
+        'mix': resultMix,
+        'banks': resultBanks.map((bank) => {
           'id': bank.id,
           'name': bank.name,
-          'pads': List.generate(padsPerBank, (slot) => incomingPads[bank.padKey(slot)]!.toJson()),
+          'pads': List.generate(padsPerBank, (slot) => resultPads[bank.padKey(slot)]!.toJson()),
         }).toList(),
       });
       if (!mounted) return;
@@ -1015,18 +1099,22 @@ class _BoardState extends State<Board> {
       committed = true;
       if (mounted) {
         setState(() {
-          banks..clear()..addAll(incomingBanks);
-          pads..clear()..addAll(incomingPads);
-          currentBankId = selected;
-          nextBankId = nextId;
-          mix = board['mix'] as bool;
-          factorySoundsInstalled = board['factorySoundsInstalled'] as bool;
+          banks..clear()..addAll(resultBanks);
+          pads..clear()..addAll(resultPads);
+          currentBankId = resultSelected;
+          nextBankId = resultNextId;
+          mix = resultMix;
+          factorySoundsInstalled = resultFactoryInstalled;
         });
       }
-      for (final file in oldFiles) {
-        if (!newFiles.contains(file)) await deleteAudio(file);
+      if (!merge) {
+        for (final file in oldFiles) {
+          if (!newFiles.contains(file)) await deleteAudio(file);
+        }
       }
-      message('Backup restored successfully.');
+      message(merge
+          ? 'Backup merged: ${incomingBanks.length} banks added. Existing sounds kept.'
+          : 'Backup restored successfully.');
     } on FormatException catch (e) {
       message(e.message);
     } on PlatformException catch (e) {
