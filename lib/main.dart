@@ -2928,12 +2928,12 @@ class _UtilityKeyState extends State<_UtilityKey> with SingleTickerProviderState
         onTapCancel: enabled ? () => setPressed(false) : null,
         onTap: widget.onTap,
         child: SizedBox(
-          width: 48,
-          height: 44,
+          width: 54,
+          height: 50,
           child: Center(
             child: SizedBox(
-              width: 43,
-              height: 25,
+              width: 49,
+              height: 31,
               child: TweenAnimationBuilder<double>(
                 tween: Tween<double>(end: pressed ? 1.0 : 0.0),
                 duration: Duration(milliseconds: pressed ? 35 : 90),
@@ -2954,7 +2954,7 @@ class _UtilityKeyState extends State<_UtilityKey> with SingleTickerProviderState
                       left: 1,
                       right: 1,
                       top: 1 + 3 * travel,
-                      height: 21,
+                      height: 27,
                       child: CustomPaint(
                         foregroundPainter: widget.running && enabled && !reduceMotion
                             ? _RunningKeyBorder(runningLight) : null,
@@ -2979,14 +2979,14 @@ class _UtilityKeyState extends State<_UtilityKey> with SingleTickerProviderState
                             ),
                             child: Center(
                               child: widget.icon != null
-                                ? Icon(widget.icon, size: 16, color: enabled
+                                ? Icon(widget.icon, size: 18, color: enabled
                                     ? const Color(0xffd9c7ff) : const Color(0xffa6a0b2))
                                 : Text(
                                 widget.text,
                                 maxLines: 1,
                                 textScaler: TextScaler.noScaling,
                                 style: TextStyle(
-                                  fontSize: 9,
+                                  fontSize: 11,
                                   fontWeight: FontWeight.w800,
                                   letterSpacing: .25,
                                   color: enabled
