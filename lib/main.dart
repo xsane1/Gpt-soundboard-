@@ -208,10 +208,10 @@ Set<String> _decodeSnapshotFiles(String encoded) =>
 
 String _encodeBoardSnapshot(Map<String, dynamic> data) => jsonEncode(data);
 
-Future<Map<String, dynamic>> _readBoardSnapshot(String encoded) async =>
-    encoded.length >= 131072
-        ? compute(_decodeBoard, encoded)
-        : _decodeBoard(encoded);
+Future<Map<String, dynamic>> _readBoardSnapshot(String encoded) async {
+  if (encoded.length >= 131072) return await compute(_decodeBoard, encoded);
+  return _decodeBoard(encoded);
+}
 
 class Board extends StatefulWidget {
   const Board({super.key, this.onThemeChanged});
@@ -1231,6 +1231,7 @@ class _BoardState extends State<Board> {
       });
       if (!mounted) return;
       verifiedAudioFiles.clear();
+      _audioLengths.clear();
       await _commitBoard(restored);
       committed = true;
       if (mounted) {
@@ -1291,6 +1292,7 @@ class _BoardState extends State<Board> {
     // A failed mutation or a retained recovery generation must not lose audio.
     if (_committedFiles.contains(filename) || _previousFiles.contains(filename)) return;
     verifiedAudioFiles.remove(filename);
+    _audioLengths.remove(filename);
     try {
       final f = File(pathFor(filename));
       if (await f.exists()) await f.delete();
@@ -1301,10 +1303,24 @@ class _BoardState extends State<Board> {
     'mp3', 'wav', 'm4a', 'aac', 'flac', 'ogg', 'opus', 'amr',
   ];
   final verifiedAudioFiles = <String>{};
+  // Imported files are immutable; replacement always uses a fresh filename.
+  final _audioLengths = <String, int>{};
+
+  Future<int> _audioLength(String name) async {
+    final cached = _audioLengths[name];
+    if (cached != null) return cached;
+    final stat = await File(pathFor(name)).stat();
+    if (stat.type != FileSystemEntityType.file) return -1;
+    return _audioLengths[name] = stat.size;
+  }
 
   Future<bool> validateAudioFile(String filename) async {
     final file = File(pathFor(filename));
-    if (!await file.exists() || await file.length() == 0) return false;
+    if (!await file.exists()) return false;
+    final size = await file.length();
+    if (size == 0) return false;
+    if (_audioLengths[filename] != size) verifiedAudioFiles.remove(filename);
+    _audioLengths[filename] = size;
     final dot = filename.lastIndexOf('.');
     if (dot < 0 || !supportedAudioExtensions.contains(
         filename.substring(dot + 1).toLowerCase())) return false;
@@ -1347,8 +1363,18 @@ class _BoardState extends State<Board> {
   Future<bool> confirmDuplicateAudio(String filename, int targetIndex) async {
     final candidate = File(pathFor(filename));
     final size = await candidate.length();
+    _audioLengths[filename] = size;
     final matches = <(String, int, String)>[];
     final checked = <String, bool>{};
+    final existingNames = pads.entries.where((entry) => entry.key != targetIndex)
+        .map((entry) => entry.value.file).whereType<String>().toSet();
+    // Warm file-size metadata in bounded batches; never open every song
+    // again for each import. Exact byte comparison still decides duplicates.
+    final uncached = existingNames.where((name) => !_audioLengths.containsKey(name)).toList();
+    for (var offset = 0; offset < uncached.length; offset += 24) {
+      await Future.wait(uncached.skip(offset).take(24).map(_audioLength));
+      if (!mounted) return false;
+    }
     for (final bank in banks) {
       for (var slot = 0; slot < padsPerBank; slot++) {
         final key = bank.padKey(slot);
@@ -1359,8 +1385,8 @@ class _BoardState extends State<Board> {
         var identicalAudio = checked[existing];
         if (identicalAudio == null) {
           final file = File(pathFor(existing));
-          identicalAudio = await file.exists() &&
-              await file.length() == size &&
+          identicalAudio = await _audioLength(existing) == size &&
+              await file.exists() &&
               await sameAudioContent(candidate, file, size);
           checked[existing] = identicalAudio;
         }
@@ -1742,6 +1768,20 @@ class _BoardState extends State<Board> {
           }
         }
         if (!isCurrent()) return;
+
+        // Bound native decoder resources, not the number of stored songs.
+        if (mix && !players.containsKey(index)) {
+          for (final entry in players.entries.toList()) {
+            if (entry.value.processingState == ProcessingState.completed) {
+              await halt(entry.key);
+            }
+          }
+          if (!isCurrent()) return;
+          if (players.length >= 12) {
+            message('12 sounds are already playing. Stop playback or use Solo mode.');
+            return;
+          }
+        }
 
         // Pause before seeking; explicitly start again even when the same
         // pad is tapped repeatedly or its last playback has completed.
@@ -2445,17 +2485,16 @@ class _BoardState extends State<Board> {
 }
 
 class _BoardSearchHit {
-  const _BoardSearchHit(this.bankId, this.bankName, {this.slot, this.song, this.play = false});
+  _BoardSearchHit(this.bankId, this.bankName, {this.slot, this.song, this.play = false})
+      : searchText = (song == null ? bankName : '$bankName $song').toLowerCase();
   final int bankId;
   final String bankName;
   final int? slot;
   final String? song;
   final bool play;
+  final String searchText;
 
-  bool matches(List<String> terms) {
-    final value = (song == null ? bankName : '$bankName $song').toLowerCase();
-    return terms.every(value.contains);
-  }
+  bool matches(List<String> terms) => terms.every(searchText.contains);
   _BoardSearchHit forPlayback() => _BoardSearchHit(bankId, bankName,
     slot: slot, song: song, play: true);
 }
@@ -2468,17 +2507,34 @@ class _BoardSearchDialog extends StatefulWidget {
 }
 
 class _BoardSearchDialogState extends State<_BoardSearchDialog> {
-  String query = '';
+  Timer? _searchTimer;
+  late List<_BoardSearchHit> results = widget.hits.where((hit) => hit.slot == null).toList();
+  final _wordBreak = RegExp(r'\s+');
+
+  void _search(String query) {
+    _searchTimer?.cancel();
+    _searchTimer = Timer(const Duration(milliseconds: 100), () {
+      if (!mounted) return;
+      final terms = query.trim().toLowerCase().split(_wordBreak)
+          .where((s) => s.isNotEmpty).toList();
+      final bankHits = <_BoardSearchHit>[];
+      final songHits = <_BoardSearchHit>[];
+      for (final hit in widget.hits) {
+        if (terms.isEmpty ? hit.slot != null : !hit.matches(terms)) continue;
+        (hit.slot == null ? bankHits : songHits).add(hit);
+      }
+      setState(() => results = [...bankHits, ...songHits]);
+    });
+  }
+
+  @override
+  void dispose() {
+    _searchTimer?.cancel();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
-    final terms = query.trim().toLowerCase().split(RegExp(r'\s+')).where((s) => s.isNotEmpty).toList();
-    final matches = widget.hits.where((hit) =>
-      terms.isEmpty ? hit.slot == null : hit.matches(terms)).toList();
-    // Banks first, followed by matching assigned pads across every bank.
-    final results = [
-      ...matches.where((hit) => hit.slot == null),
-      ...matches.where((hit) => hit.slot != null),
-    ];
     return Dialog(
       insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
       child: SizedBox(width: 460, height: 480,
@@ -2498,7 +2554,7 @@ class _BoardSearchDialogState extends State<_BoardSearchDialog> {
                   key: const ValueKey('board-search-input'),
                   autofocus: true,
                   textInputAction: TextInputAction.search,
-                  onChanged: (value) => setState(() => query = value),
+                  onChanged: _search,
                   decoration: const InputDecoration(
                     prefixIcon: Icon(Icons.search),
                     hintText: 'Bank or song name',
