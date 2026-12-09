@@ -150,21 +150,35 @@ source = re.sub(release_pattern, lambda match: match.group(1) + """
 Path("android/app/proguard-rules.pro").write_text(
     Path("scripts/proguard-rules.pro").read_text(encoding="utf-8"), encoding="utf-8"
 )
-# AGP 8.13 supports the integrated R8 resource shrinker while retaining the
-# legacy Kotlin/Gradle DSL required by the pinned Flutter 3.41 toolchain.
+# Flutter 3.50 supports AGP 9 with the compatibility DSL. Existing audio,
+# storage and ads plugins still use the legacy Kotlin Gradle plugin.
 settings_path = Path("android/settings.gradle.kts")
 settings_source = settings_path.read_text(encoding="utf-8")
 settings_source, agp_count = re.subn(
     r'(id\("com\.android\.application"\)\s+version\s+")[^"]+(")',
-    r'\g<1>8.13.2\g<2>', settings_source, count=1)
+    r'\g<1>9.3.1\g<2>', settings_source, count=1)
 if agp_count != 1:
-    raise RuntimeError("Cannot configure Android Gradle plugin 8.13.2")
+    raise RuntimeError("Cannot configure Android Gradle plugin 9.3.1")
 settings_path.write_text(settings_source, encoding="utf-8")
+if 'id("org.jetbrains.kotlin.android")' not in source and 'id("kotlin-android")' not in source:
+    marker = 'id("dev.flutter.flutter-gradle-plugin")'
+    if source.count(marker) != 1:
+        raise RuntimeError("Cannot configure compatibility Kotlin plugin")
+    source = source.replace(marker, 'id("org.jetbrains.kotlin.android")\n    ' + marker, 1)
 properties_path = Path("android/gradle.properties")
 properties = properties_path.read_text(encoding="utf-8")
-properties = re.sub(r"(?m)^\s*android\.r8\.optimizedResourceShrinking\s*=.*$", "", properties)
-properties_path.write_text(properties.rstrip() + "\nandroid.r8.optimizedResourceShrinking=true\n", encoding="utf-8")
-print("AGP 8.13.2 and optimized R8 resource shrinking configured.")
+for key in ("android.newDsl", "android.builtInKotlin", "android.r8.optimizedResourceShrinking"):
+    properties = re.sub(r"(?m)^[ \t]*" + re.escape(key) + r"[ \t]*=.*$", "", properties)
+properties_path.write_text(properties.rstrip() + "\nandroid.newDsl=false\nandroid.builtInKotlin=false\n", encoding="utf-8")
+# Optimized resource shrinking is built in to AGP 9. Keep minification and
+# resource shrinking enabled above; do not turn off R8 or lint checks.
+wrapper_path = Path("android/gradle/wrapper/gradle-wrapper.properties")
+wrapper = wrapper_path.read_text(encoding="utf-8")
+wrapper, count = re.subn(r"gradle-[0-9.]+-(?:all|bin)\.zip", "gradle-9.5.0-all.zip", wrapper, count=1)
+if count != 1:
+    raise RuntimeError("Cannot configure Gradle 9.5.0 wrapper")
+wrapper_path.write_text(wrapper, encoding="utf-8")
+print("AGP 9.3.1, Gradle 9.5.0, optimized R8 and legacy Kotlin compatibility configured.")
 
 # Remote Config uses the Android SDK; no Flutter dependency or lockfile changes.
 # Firebase configuration is supplied from an Actions secret, never committed.
@@ -214,6 +228,7 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.Build
 import android.view.WindowManager
 import androidx.core.view.WindowCompat
 import android.media.MediaExtractor
@@ -231,8 +246,10 @@ class MainActivity : FlutterActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // FlutterActivity is not a ComponentActivity. WindowCompat supports its Window.
-        WindowCompat.enableEdgeToEdge(window)
+        // API 35+ enforces edge-to-edge for our target SDK. The AndroidX
+        // helper handles compatibility on older Android releases.
+        if (Build.VERSION.SDK_INT < 35) WindowCompat.enableEdgeToEdge(window)
+        else WindowCompat.setDecorFitsSystemWindows(window, false)
         applyKeepScreenAwake(screenPreferences().getBoolean("keep_awake", false))
     }
 

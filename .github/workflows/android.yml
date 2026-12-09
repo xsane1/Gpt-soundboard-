@@ -27,7 +27,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-          flutter-version: '3.41.9'
+          flutter-version: '3.50.2'
       - name: Configure and report Flutter toolchain
         run: |
           flutter config --jdk-dir="$JAVA_HOME"
@@ -92,7 +92,7 @@ jobs:
           dirname "$manager" >> "$GITHUB_PATH"
           echo "Using SDK manager: $manager"
           "$manager" --sdk_root="$sdk_root" --version
-          "$manager" --sdk_root="$sdk_root" 'platforms;android-36' 'build-tools;35.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
+          "$manager" --sdk_root="$sdk_root" 'platforms;android-36' 'build-tools;35.0.0' 'build-tools;36.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
       - name: Prepare Play upload signing
         if: inputs.build_type == 'play-aab'
         env:
@@ -138,6 +138,9 @@ jobs:
           cp /tmp/soundpad-pubspec.yaml pubspec.yaml
           rm -f test/widget_test.dart
           python3 scripts/configure_android_ads.py
+          grep -F 'id("com.android.application") version "9.3.1"' android/settings.gradle.kts
+          grep -F 'android.builtInKotlin=false' android/gradle.properties
+          grep -F 'android.newDsl=false' android/gradle.properties
           printf '\norg.gradle.java.home=%s\n' "$JAVA_HOME" >> android/gradle.properties
           (cd android && ./gradlew --version)
       - name: Resolve and record dependencies

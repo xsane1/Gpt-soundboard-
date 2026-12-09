@@ -3,8 +3,8 @@ description: A local audio performance soundboard.
 publish_to: 'none'
 version: 1.0.1+2
 environment:
-  sdk: '>=3.11.5 <3.12.0'
-  flutter: '3.41.9'
+  sdk: '>=3.14.0 <3.15.0'
+  flutter: '3.50.2'
 dependencies:
   flutter:
     sdk: flutter
@@ -17,7 +17,7 @@ dependencies:
   webview_flutter: 4.10.0
   webview_flutter_android: 4.10.9
   webview_flutter_wkwebview: 3.23.4
-  # Keep Android platform implementations on their pre-AGP-9 versions.
+  # Retain tested plugin versions during the AGP 9 compatibility migration.
   path_provider_android: 2.2.22
   shared_preferences_android: 2.4.17
   flutter_plugin_android_lifecycle: 2.0.33

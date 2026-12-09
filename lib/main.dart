@@ -18,7 +18,9 @@ import 'audio_library.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
-  // Edge-to-edge is enabled natively, including on older Android versions.
+  // The native activity configures backwards-compatible edge-to-edge.
+  // Explicitly keep Flutter in the same mode after the engine attaches.
+  await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   var charcoal = false;
   try {
     charcoal = (await SharedPreferences.getInstance()).getBool(_charcoalThemeKey) ?? false;
