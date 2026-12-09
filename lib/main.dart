@@ -3317,7 +3317,7 @@ class _PhysicalPadPainter extends CustomPainter {
     final lum = .2126 * rgb.r + .7152 * rgb.g + .0722 * rgb.b;
     final correction = ((.65 - lum) * .24).clamp(-.025, .075).toDouble();
     return [
-      HSLColor.fromAHSL(1, hue, .39, .56 + correction).toColor(),
+      HSLColor.fromAHSL(1, hue, .55, .56 + correction).toColor(),
       HSLColor.fromAHSL(1, hue, .95, .68 + correction).toColor(),
       HSLColor.fromAHSL(1, hue, 1,
         (.80 + correction).clamp(0.0, .85).toDouble()).toColor(),
