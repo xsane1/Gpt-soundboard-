@@ -890,7 +890,8 @@ class _BoardState extends State<Board> {
           title: Text('Share ${bank.name}?'),
           content: Text('Share ${files.length} audio files and their pad settings as a ZIP. '
             'The ZIP contains the original full audio files, including audio outside any trim range. '
-            'Only share audio you have permission to distribute.'),
+            'Only share audio you have permission to distribute.\n\n'
+            'The app message and Play Store link will also be copied. If WhatsApp does not attach them automatically, paste them into the caption or chat.'),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
             FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Share')),
@@ -900,13 +901,15 @@ class _BoardState extends State<Board> {
       if (confirm != true || !mounted) return;
       final safe = bank.name.replaceAll(RegExp(r'[^A-Za-z0-9_-]+'), '_');
       final shortName = safe.isEmpty ? 'Bank' : safe.substring(0, math.min(safe.length, 48));
-      final shareText = 'Soundboard X - Shared Sound Bank\n'
-          'Bank: ${bank.name} (${files.length} sounds)\n\n'
-          'Soundboard X is a soundboard for brass bands, DJs and live performances, '
-          'with instant playback, sound banks, audio trim and ZIP backup.\n\n'
-          'Download on Google Play:\nhttps://play.google.com/store/apps/details?id=com.soundboardx\n\n'
-          'To import: open Soundboard X > SET > Restore Backup, select this ZIP '
-          'and choose Merge & Keep Existing.';
+      final shareText = '🎵 Soundboard X – Professional Soundboard App\n\n'
+          'Designed for Band, Banjo, DJ, Band Competitions & Live Performances.\n\n'
+          '• Instant Audio Playback & Restart\n'
+          '• Multiple Sound Banks\n'
+          '• ZIP Import & Sharing\n'
+          '• Backup & Restore\n\n'
+          '📲 Download Soundboard X on Google Play Store:\n'
+          'https://play.google.com/store/apps/details?id=com.soundboardx';
+      await Clipboard.setData(ClipboardData(text: shareText));
       final opened = await _supportChannel.invokeMethod<bool>('backupShare', {
         'name': 'SoundboardX_${shortName}.zip',
         'root': audioDirectory!.path,
