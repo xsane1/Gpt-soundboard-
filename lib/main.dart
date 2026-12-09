@@ -2795,7 +2795,7 @@ class _FrostPadState extends State<FrostPad> with TickerProviderStateMixin {
                                 shadows: <Shadow>[])),
                             if (pad.file != null) ...[
                               const SizedBox(height: 3),
-                              if (widget.playing)
+                              if (dark && widget.playing)
                                 AnimatedBuilder(
                                   animation: pulse,
                                   child: songLabel,
@@ -2805,26 +2805,17 @@ class _FrostPadState extends State<FrostPad> with TickerProviderStateMixin {
                                     );
                                     // Shade only the opaque letter shapes, never
                                     // the pad background. Preserve marquee clipping.
-                                    // On coloured light-mode caps, keep the ink
-                                    // dark enough to read even at the RGB trough.
-                                    // Only a narrow inner stripe brightens; the
-                                    // dark glyph edges remain stable throughout.
-                                    final edge = dark
-                                        ? Color.lerp(const Color(0xffb28ce7), const Color(0xffe1c5ff), intensity)!
-                                        : const Color(0xff102019);
-                                    final center = dark
-                                        ? Color.lerp(const Color(0xffdfc8ff), Colors.white, intensity)!
-                                        : _PhysicalPadPainter.lightModeTextCenter(
-                                            colors[pad.colorIndex], intensity);
+                                    final edge = Color.lerp(
+                                      const Color(0xffb28ce7), const Color(0xffe1c5ff), intensity)!;
+                                    final center = Color.lerp(
+                                      const Color(0xffdfc8ff), Colors.white, intensity)!;
                                     return ShaderMask(
                                       blendMode: BlendMode.srcIn,
                                       shaderCallback: (bounds) => LinearGradient(
                                         begin: Alignment.topCenter,
                                         end: Alignment.bottomCenter,
                                         colors: [edge, center, center, edge],
-                                        stops: dark
-                                            ? const [0, .38, .62, 1]
-                                            : const [0, .46, .54, 1],
+                                        stops: const [0, .38, .62, 1],
                                       ).createShader(bounds),
                                       child: child!,
                                     );
@@ -3373,33 +3364,6 @@ class _PhysicalPadPainter extends CustomPainter {
       peak.withValue(.78).toColor(),
       peak.toColor(),
     ];
-  }
-
-  // Derive a stable contrast budget from the dimmest playing cap colour.
-  // Never switch between white and dark ink during a pulse.
-  static Color lightModeTextCenter(Color rgb, double intensity) {
-    final profile = _rgbProfiles.putIfAbsent(rgb, () => _makeRgbProfile(rgb));
-    final background = Color.alphaBlend(
-      const Color(0x1a000000), profile[2],
-    ).computeLuminance();
-    const ink = Color(0xff102019);
-    final desired = Color.lerp(
-      const Color(0xff245438), const Color(0xff459b61), intensity,
-    )!;
-    final maxInkLuminance = (background + .05) / 4.5 - .05;
-    if (desired.computeLuminance() <= maxInkLuminance) return desired;
-    if (maxInkLuminance <= ink.computeLuminance()) return ink;
-    var low = 0.0;
-    var high = 1.0;
-    for (var i = 0; i < 10; i++) {
-      final mid = (low + high) / 2;
-      if (Color.lerp(ink, desired, mid)!.computeLuminance() <= maxInkLuminance) {
-        low = mid;
-      } else {
-        high = mid;
-      }
-    }
-    return Color.lerp(ink, desired, low)!;
   }
 
   // Match the physical bank key: dark socket, illuminated rim and a
