@@ -2795,29 +2795,30 @@ class _FrostPadState extends State<FrostPad> with TickerProviderStateMixin {
                                 shadows: <Shadow>[])),
                             if (pad.file != null) ...[
                               const SizedBox(height: 3),
-                              if (dark)
+                              if (widget.playing)
                                 AnimatedBuilder(
                                   animation: pulse,
                                   child: songLabel,
                                   builder: (context, child) {
-                                    if (!widget.playing) {
-                                      return ColorFiltered(
-                                        colorFilter: ColorFilter.mode(labelColor, BlendMode.srcIn),
-                                        child: child!,
-                                      );
-                                    }
-                                    // Match the bank key's lavender ink and
-                                    // pulse in sync with the brighter rim.
                                     final intensity = Curves.easeInOut.transform(
                                       pressed || reduceMotion ? 1.0 : pulse.value,
                                     );
-                                    const low = Color(0xffc6a6f4);
-                                    const high = Color(0xfff4dfff);
-                                    return ColorFiltered(
-                                      colorFilter: ColorFilter.mode(
-                                        Color.lerp(low, high, intensity)!,
-                                        BlendMode.srcIn,
-                                      ),
+                                    // Shade only the opaque letter shapes, never
+                                    // the pad background. Preserve marquee clipping.
+                                    final edge = dark
+                                        ? Color.lerp(const Color(0xffb28ce7), const Color(0xffe1c5ff), intensity)!
+                                        : Color.lerp(const Color(0xff5d348e), const Color(0xffa578d7), intensity)!;
+                                    final center = dark
+                                        ? Color.lerp(const Color(0xffdfc8ff), Colors.white, intensity)!
+                                        : Color.lerp(const Color(0xffe0c5ff), Colors.white, intensity)!;
+                                    return ShaderMask(
+                                      blendMode: BlendMode.srcIn,
+                                      shaderCallback: (bounds) => LinearGradient(
+                                        begin: Alignment.topCenter,
+                                        end: Alignment.bottomCenter,
+                                        colors: [edge, center, center, edge],
+                                        stops: const [0, .38, .62, 1],
+                                      ).createShader(bounds),
                                       child: child!,
                                     );
                                   },
@@ -3497,9 +3498,8 @@ class _PhysicalPadPainter extends CustomPainter {
       ).createShader(faceRect));
     }
 
-    // Recessed status LED follows the cap's mechanical travel, but its
-    // brightness is independent of the RGB pulse. Keep the light inside
-    // the dark housing for clear contrast on every pad colour.
+    // A flush green status lens, with no black surround when illuminated.
+    // The light follows cap travel and stays independent of the RGB pulse.
     if (faceRect.width >= 32 && faceRect.height >= 24) {
       final slotWidth = faceRect.width * .32;
       final slot = RRect.fromRectAndRadius(
@@ -3507,20 +3507,19 @@ class _PhysicalPadPainter extends CustomPainter {
           faceRect.top + 1.5, slotWidth, 3.8),
         const Radius.circular(1.3),
       );
-      canvas.drawRRect(slot, Paint()..color = const Color(0xff30363a));
-      final lens = slot.deflate(.65);
       final ledPaint = Paint();
       if (playing) {
         ledPaint.shader = const LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
-          colors: [Color(0xff9affad), Color(0xff32ff60), Color(0xff08b93b)],
-          stops: [0, .5, 1],
-        ).createShader(lens.outerRect);
+          colors: [Color(0xff9afdb4), Color(0xff49ed7d),
+            Color(0xff0bce49), Color(0xff079b35)],
+          stops: [0, .35, .75, 1],
+        ).createShader(slot.outerRect);
       } else {
-        ledPaint.color = const Color(0xff49564e);
+        ledPaint.color = const Color(0xff65736b);
       }
-      canvas.drawRRect(lens, ledPaint);
+      canvas.drawRRect(slot, ledPaint);
     }
 
     canvas.restore();
