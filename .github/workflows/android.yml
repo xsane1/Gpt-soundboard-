@@ -176,7 +176,7 @@ jobs:
         if: inputs.build_type != 'play-aab'
         env:
           LINT_PRINT_STACKTRACE: 'true'
-        run: flutter build apk --release --no-pub
+        run: flutter build apk --release --no-pub --dart-define=USE_NEXT_GEN_SDK=true
       - name: Verify test APK native alignment and manifest
         if: inputs.build_type != 'play-aab'
         run: |
@@ -196,7 +196,7 @@ jobs:
           ADMOB_BANNER_ID: ${{ vars.ADMOB_BANNER_ID || 'ca-app-pub-2773244009790944/4701194033' }}
           VERSION_CODE: ${{ inputs.version_code }}
         run: |
-          flutter build appbundle --release --no-pub --build-number="$VERSION_CODE" --dart-define="ADMOB_BANNER_ID=$ADMOB_BANNER_ID"
+          flutter build appbundle --release --no-pub --dart-define=USE_NEXT_GEN_SDK=true --build-number="$VERSION_CODE" --dart-define="ADMOB_BANNER_ID=$ADMOB_BANNER_ID"
           aab=build/app/outputs/bundle/release/app-release.aab
           python3 scripts/check_native_alignment.py "$aab"
           jarsigner -verify "$aab"

@@ -86,7 +86,7 @@ share_paths.write_text('<paths><cache-path name="bank_shares" path="shared_banks
 ET.indent(tree, space="    ")
 tree.write(path, encoding="utf-8", xml_declaration=True)
 
-# Google Mobile Ads 24.x requires Android API 23 or higher.
+# GMA Next-Gen SDK requires Android API 24 or higher.
 kotlin = Path("android/app/build.gradle.kts")
 groovy = Path("android/app/build.gradle")
 gradle = kotlin if kotlin.exists() else groovy
@@ -101,10 +101,10 @@ for key in ("namespace", "applicationId"):
         raise RuntimeError("Cannot set Android " + key)
 if kotlin.exists():
     source = re.sub(r"(?m)^(\s*minSdk\s*=\s*)flutter\.minSdkVersion\s*$",
-                    r"\g<1>maxOf(flutter.minSdkVersion, 23)", source)
+                    r"\g<1>maxOf(flutter.minSdkVersion, 24)", source)
 else:
     source = re.sub(r"(?m)^(\s*minSdk(?:Version)?\s*(?:=\s*)?)flutter\.minSdkVersion\s*$",
-                    r"\g<1>Math.max(flutter.minSdkVersion, 23)", source)
+                    r"\g<1>Math.max(flutter.minSdkVersion, 24)", source)
 # Explicitly pin the Play target rather than rely on Flutter defaults.
 if kotlin.exists():
     source, compile_count = re.subn(r"(?m)^(\s*compileSdk\s*=\s*)[^\n]+", r"\g<1>36", source, count=1)
