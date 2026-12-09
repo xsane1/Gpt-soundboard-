@@ -2246,13 +2246,12 @@ class _BoardState extends State<Board> {
           // short split-screen windows allow vertical scrolling of the frame.
           final shortWindow = viewport.maxHeight < 300;
           final boardWidth = viewport.maxWidth.clamp(0.0, 620.0).toDouble();
-          // Reserve a distinct, non-interactive footer on supported screens.
-          // Its height never changes when an ad loads or refreshes.
+          // The fixed, non-interactive ad footer shares the outer hardware
+          // chassis, but remains separated from the playable pad grid.
+          // Allow for the chassis border and padding around the 320 dp ad.
           final showBanner = Platform.isAndroid && ready && adsAllowed &&
-              remoteAdsEnabled && viewport.maxHeight >= 440 && boardWidth >= 320;
-          const bannerFooterHeight = 98.0;
-          final boardHeight = shortWindow ? 300.0 :
-              viewport.maxHeight - (showBanner ? bannerFooterHeight : 0.0);
+              remoteAdsEnabled && viewport.maxHeight >= 440 && boardWidth >= 340;
+          final boardHeight = shortWindow ? 300.0 : viewport.maxHeight;
           final board = SizedBox(
             height: boardHeight,
             width: boardWidth,
@@ -2396,19 +2395,14 @@ class _BoardState extends State<Board> {
                 ),
               );
             })),
+            if (showBanner) const _BankBannerPlacement(),
           ]),
         ),
         ),
           );
           return shortWindow
               ? SingleChildScrollView(child: Center(child: board))
-              : Center(child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    board,
-                    if (showBanner) const _BankBannerPlacement(),
-                  ],
-                ));
+              : Center(child: board);
         }),
       ),
     );
@@ -2503,7 +2497,8 @@ class _BoardSearchDialogState extends State<_BoardSearchDialog> {
   }
 }
 
-// Fixed banner outside the board. Switching banks does not recreate it.
+// Fixed banner below the pad grid inside the outer chassis.
+// Switching banks does not recreate it.
 class _BankBannerPlacement extends StatelessWidget {
   const _BankBannerPlacement();
 
