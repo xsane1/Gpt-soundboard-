@@ -220,7 +220,7 @@ class Board extends StatefulWidget {
   State<Board> createState() => _BoardState();
 }
 
-class _BoardState extends State<Board> {
+class _BoardState extends State<Board> with WidgetsBindingObserver {
   final banks = <PadBank>[PadBank(0, 'Main')];
   final pads = <int, Pad>{for (var i = 0; i < padsPerBank; i++) i: Pad(padPalette[i % padPalette.length])};
   final players = <int, AudioPlayer>{};
@@ -368,6 +368,7 @@ class _BoardState extends State<Board> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     initialize();
     if (Platform.isAndroid) {
       _remoteAdsSubscription = const EventChannel('soundboard/remote_ads')
@@ -382,6 +383,25 @@ class _BoardState extends State<Board> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) unawaited(refreshAdConsent());
       });
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.hidden || state == AppLifecycleState.paused) {
+      // Release unused decoded images without affecting active audio or saved banks.
+      PaintingBinding.instance.imageCache.clear();
+    }
+  }
+
+  @override
+  void didHaveMemoryPressure() {
+    PaintingBinding.instance.imageCache.clear();
+    // These are derived metadata only. Do not interrupt playback or an import
+    // that is comparing files while the device is under memory pressure.
+    if (!editing && !stopping && pending.isEmpty && active.isEmpty && players.isEmpty) {
+      verifiedAudioFiles.clear();
+      _audioLengths.clear();
     }
   }
 
@@ -1477,6 +1497,7 @@ class _BoardState extends State<Board> {
       final result = await FilePicker.platform.pickFiles(
         type: FileType.custom, allowedExtensions: supportedAudioExtensions,
         allowMultiple: true,
+        withData: false,
       );
       if (result == null || !mounted) return;
       for (final file in result.files) {
@@ -1614,6 +1635,7 @@ class _BoardState extends State<Board> {
           type: FileType.custom,
           allowedExtensions: supportedAudioExtensions,
           allowMultiple: false,
+          withData: false,
         );
         if (result == null || result.files.single.path == null) return;
         final picked = result.files.single;
@@ -2326,6 +2348,7 @@ class _BoardState extends State<Board> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _padScroll.dispose();
     unawaited(_remoteAdsSubscription?.cancel() ?? Future<void>.value());
     for (final sub in playerSubscriptions.values) { unawaited(sub.cancel()); }
