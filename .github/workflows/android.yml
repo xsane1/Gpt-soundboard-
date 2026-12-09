@@ -147,17 +147,24 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -e
-          mkdir -p /tmp/soundpad-deps
-          if [ ! -f pubspec.lock ]; then
-            if gh release download --repo "$GITHUB_REPOSITORY" --pattern pubspec.lock --pattern pubspec.sha256 --dir /tmp/soundpad-deps && sha256sum --check /tmp/soundpad-deps/pubspec.sha256; then
-              cp /tmp/soundpad-deps/pubspec.lock pubspec.lock
-            fi
-          fi
-          if [ -f pubspec.lock ]; then
+          set -euo pipefail
+          # flutter create can generate a lockfile for the template, not our app.
+          # Only trust a checked-in lock or an artifact matching our pinned pubspec.
+          if git ls-files --error-unmatch pubspec.lock >/dev/null 2>&1; then
+            git show HEAD:pubspec.lock > pubspec.lock
             flutter pub get --enforce-lockfile
           else
+            rm -f pubspec.lock
+            deps_dir="$(mktemp -d)"
+            if gh release download --repo "$GITHUB_REPOSITORY" --pattern pubspec.lock --pattern pubspec.sha256 --dir "$deps_dir" &&
+               sha256sum --check "$deps_dir/pubspec.sha256"; then
+              cp "$deps_dir/pubspec.lock" pubspec.lock
+            fi
+            rm -rf "$deps_dir"
+            # Resolve against the existing exact direct dependency pins.
+            # If a matching cached lock exists, pub get retains compatible entries.
             flutter pub get
+            flutter pub get --enforce-lockfile
           fi
           sha256sum pubspec.yaml > pubspec.sha256
           flutter pub deps --style=compact
