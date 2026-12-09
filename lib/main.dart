@@ -155,6 +155,64 @@ class PadBank {
   int padKey(int slot) => id * padsPerBank + slot;
 }
 
+final _safeAudioName = RegExp(r'^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}$');
+bool validBackupName(String name) =>
+    _safeAudioName.hasMatch(name) && !name.contains('..');
+
+// Parse the entire snapshot before changing any live state.
+Map<String, dynamic> _decodeBoard(String encoded) {
+  final data = jsonDecode(encoded) as Map<String, dynamic>;
+  final entries = data['banks'] as List<dynamic>;
+  if (entries.isEmpty) throw const FormatException('Empty board');
+  final ids = <int>{};
+  for (final entry in entries) {
+    final item = Map<String, dynamic>.from(entry as Map);
+    final id = item['id'] as int;
+    if (id < 0 || id >= 1000000000 || !ids.add(id) ||
+        (item['name'] as String).trim().isEmpty) {
+      throw const FormatException('Invalid bank');
+    }
+    final list = item['pads'] as List<dynamic>;
+    if (list.length != legacyPadsPerBank && list.length != padsPerBank) {
+      throw const FormatException('Invalid pad count');
+    }
+    for (final value in list) {
+      final pad = Pad.fromJson(Map<String, dynamic>.from(value as Map));
+      if (pad.file != null && !validBackupName(pad.file!)) {
+        throw const FormatException('Invalid audio path');
+      }
+    }
+  }
+  if (data['nextId'] != null && data['nextId'] is! int ||
+      data['selected'] != null && data['selected'] is! int ||
+      data['mix'] != null && data['mix'] is! bool) {
+    throw const FormatException('Invalid board settings');
+  }
+  return data;
+}
+
+
+Set<String> _snapshotFilesFromData(Map<String, dynamic> data) {
+  final files = <String>{};
+  for (final bank in data['banks'] as List<dynamic>) {
+    for (final pad in (bank as Map)['pads'] as List<dynamic>) {
+      final file = (pad as Map)['file'];
+      if (file is String) files.add(file);
+    }
+  }
+  return files;
+}
+
+Set<String> _decodeSnapshotFiles(String encoded) =>
+    _snapshotFilesFromData(_decodeBoard(encoded));
+
+String _encodeBoardSnapshot(Map<String, dynamic> data) => jsonEncode(data);
+
+Future<Map<String, dynamic>> _readBoardSnapshot(String encoded) async =>
+    encoded.length >= 131072
+        ? compute(_decodeBoard, encoded)
+        : _decodeBoard(encoded);
+
 class Board extends StatefulWidget {
   const Board({super.key, this.onThemeChanged});
   final ValueChanged<bool>? onThemeChanged;
@@ -236,38 +294,6 @@ class _BoardState extends State<Board> {
   File get _boardFile => File('${audioDirectory!.parent.path}/soundboard_state.json');
   File get _previousFile => File('${audioDirectory!.parent.path}/soundboard_state.previous.json');
 
-  // Parse the entire snapshot before changing any live state.
-  Map<String, dynamic> _decodeBoard(String encoded) {
-    final data = jsonDecode(encoded) as Map<String, dynamic>;
-    final entries = data['banks'] as List<dynamic>;
-    if (entries.isEmpty) throw const FormatException('Empty board');
-    final ids = <int>{};
-    for (final entry in entries) {
-      final item = Map<String, dynamic>.from(entry as Map);
-      final id = item['id'] as int;
-      if (id < 0 || id >= 1000000000 || !ids.add(id) ||
-          (item['name'] as String).trim().isEmpty) {
-        throw const FormatException('Invalid bank');
-      }
-      final list = item['pads'] as List<dynamic>;
-      if (list.length != legacyPadsPerBank && list.length != padsPerBank) {
-        throw const FormatException('Invalid pad count');
-      }
-      for (final value in list) {
-        final pad = Pad.fromJson(Map<String, dynamic>.from(value as Map));
-        if (pad.file != null && !validBackupName(pad.file!)) {
-          throw const FormatException('Invalid audio path');
-        }
-      }
-    }
-    if (data['nextId'] != null && data['nextId'] is! int ||
-        data['selected'] != null && data['selected'] is! int ||
-        data['mix'] != null && data['mix'] is! bool) {
-      throw const FormatException('Invalid board settings');
-    }
-    return data;
-  }
-
   void _applyBoard(Map<String, dynamic> data) {
     final nextBanks = <PadBank>[];
     final nextPads = <int, Pad>{};
@@ -296,19 +322,6 @@ class _BoardState extends State<Board> {
     mix = (data['mix'] as bool?) ?? prefs?.getBool('mix') ?? false;
   }
 
-  Set<String> _snapshotFiles(String? encoded) {
-    if (encoded == null) return <String>{};
-    final data = _decodeBoard(encoded);
-    final files = <String>{};
-    for (final bank in data['banks'] as List<dynamic>) {
-      for (final pad in (bank as Map)['pads'] as List<dynamic>) {
-        final file = (pad as Map)['file'];
-        if (file is String) files.add(file);
-      }
-    }
-    return files;
-  }
-
   Future<void> _atomicWrite(File target, String encoded) async {
     final temp = File('${target.path}.tmp');
     // The temporary file is on the same filesystem; Android rename replaces
@@ -318,11 +331,12 @@ class _BoardState extends State<Board> {
   }
 
   Future<void> _commitBoard(String encoded) async {
-    _decodeBoard(encoded);
     if (!_repairBoard && encoded == _committedBoard) return;
     final old = _committedBoard;
     final expired = _previousFiles;
-    final nextFiles = _snapshotFiles(encoded);
+    final nextFiles = encoded.length >= 131072
+        ? await compute(_decodeSnapshotFiles, encoded)
+        : _decodeSnapshotFiles(encoded);
     if (old != null) {
       await _atomicWrite(_previousFile, old);
       _previousBoard = old;
@@ -339,7 +353,7 @@ class _BoardState extends State<Board> {
     _repairBoard = false;
     // Keep files referenced by either recovery generation. Only expired
     // references are reclaimed, never arbitrary unrecognized files.
-    for (final name in expired) {
+    for (final name in expired.difference(_previousFiles).difference(_committedFiles)) {
       await deleteAudio(name);
     }
   }
@@ -661,6 +675,8 @@ class _BoardState extends State<Board> {
       final legacy = prefs!.getString('soundpad_banks_v1');
       final rawPads = prefs!.getString('pads_v1');
       String? bankData;
+      Map<String, dynamic>? decodedBoard;
+      Map<String, dynamic>? decodedPrevious;
       _committedBoard = null;
       _previousBoard = null;
       _committedFiles = <String>{};
@@ -669,20 +685,21 @@ class _BoardState extends State<Board> {
       if (previousExists) {
         try {
           final value = await _previousFile.readAsString();
-          _decodeBoard(value);
+          decodedPrevious = await _readBoardSnapshot(value);
           _previousBoard = value;
-          _previousFiles = _snapshotFiles(value);
+          _previousFiles = _snapshotFilesFromData(decodedPrevious);
         } catch (_) {}
       }
       if (primaryExists) {
         try {
           final value = await _boardFile.readAsString();
-          _decodeBoard(value);
+          decodedBoard = await _readBoardSnapshot(value);
           bankData = value;
         } catch (_) {}
       }
       if (bankData == null && (primaryExists || previousExists)) {
         bankData = _previousBoard;
+        decodedBoard = decodedPrevious;
         if (bankData == null) {
           throw const FormatException('Saved board needs recovery');
         }
@@ -690,11 +707,15 @@ class _BoardState extends State<Board> {
         if (mounted) message('Recovered the previous saved board.');
       }
       if (bankData != null) {
-        _applyBoard(_decodeBoard(bankData));
+        final data = decodedBoard!;
+        _applyBoard(data);
         _committedBoard = bankData;
+        _committedFiles = _snapshotFilesFromData(data);
       } else if (legacy != null) {
-        _applyBoard(_decodeBoard(legacy));
+        final data = await _readBoardSnapshot(legacy);
+        _applyBoard(data);
         _committedBoard = legacy;
+        _committedFiles = _snapshotFilesFromData(data);
         _repairBoard = true;
       } else {
         banks..clear()..add(PadBank(0, 'Main'));
@@ -714,11 +735,12 @@ class _BoardState extends State<Board> {
             }
             pads[i] = pad;
           }
-          _committedBoard = jsonEncode(boardSnapshot());
+          final data = boardSnapshot();
+          _committedBoard = jsonEncode(data);
+          _committedFiles = _snapshotFilesFromData(data);
           _repairBoard = true;
         }
       }
-      _committedFiles = _snapshotFiles(_committedBoard);
       // Persist the original migrated state before optional starter installation.
       if (_committedBoard != null && _repairBoard) {
         await _commitBoard(_committedBoard!);
@@ -771,13 +793,13 @@ class _BoardState extends State<Board> {
         }
       }
       await save();
-      var missing = 0;
-      for (final name in _committedFiles) {
-        if (!await File(pathFor(name)).exists()) missing++;
+      final missing = Set<String>.of(_committedFiles);
+      await for (final entry in audioDirectory!.list(followLinks: false)) {
+        if (entry is File) missing.remove(entry.uri.pathSegments.last);
       }
       if (mounted) {
         setState(() { ready = true; _storageError = false; });
-        if (missing > 0) message('$missing audio files are missing. Their pad assignments were preserved.');
+        if (missing.isNotEmpty) message('${missing.length} audio files are missing. Their pad assignments were preserved.');
       }
     } catch (_) {
       if (mounted) {
@@ -847,9 +869,21 @@ class _BoardState extends State<Board> {
       }).toList(),
     };
 
-  Future<void> save() {
-    final encoded = jsonEncode(boardSnapshot());
-    saveQueue = saveQueue.catchError((Object _) {}).then((_) => _commitBoard(encoded));
+  int _selectionRevision = 0;
+
+  Future<void> save({bool selectionOnly = false}) {
+    final snapshot = boardSnapshot();
+    final revision = ++_selectionRevision;
+    final large = banks.length >= 24;
+    saveQueue = saveQueue.catchError((Object _) {}).then((_) async {
+      // Coalesce only obsolete bank selections, never edits or imports.
+      if (selectionOnly && revision != _selectionRevision) return;
+      final encoded = large
+          ? await compute(_encodeBoardSnapshot, snapshot)
+          : _encodeBoardSnapshot(snapshot);
+      if (selectionOnly && revision != _selectionRevision) return;
+      await _commitBoard(encoded);
+    });
     return saveQueue;
   }
 
@@ -946,8 +980,7 @@ class _BoardState extends State<Board> {
     }
   }
 
-  bool validBackupName(String name) =>
-      RegExp(r'^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}$').hasMatch(name) && !name.contains('..');
+
 
   Future<void> restoreBackup() async {
     Directory? stage;
@@ -1958,11 +1991,13 @@ class _BoardState extends State<Board> {
 
   Future<void> selectBank(int id) async {
     if (!ready || editing || stopping || !banks.any((bank) => bank.id == id)) return;
+    if (currentBankId == id) return;
     setState(() => currentBankId = id);
-    try { await save(); } catch (_) {
+    try { await save(selectionOnly: true); } catch (_) {
       final encoded = _committedBoard;
       if (mounted && currentBankId == id && encoded != null) {
-        final selected = _decodeBoard(encoded)['selected'];
+        final selected = (await _readBoardSnapshot(encoded))['selected'];
+        if (!mounted || currentBankId != id) return;
         if (banks.any((bank) => bank.id == selected)) {
           setState(() => currentBankId = selected as int);
         }
