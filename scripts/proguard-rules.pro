@@ -10,3 +10,15 @@
 # Flutter, AdMob, Media3/just_audio and other dependencies supply their own
 # consumer rules. Do not keep entire SDK packages or disable shrinking,
 # optimization, obfuscation or missing-class diagnostics globally.
+
+# Room and WorkManager instantiate generated classes by reflection.
+# Keep the database implementation name and constructor under AGP 9 R8 full mode.
+-keep class androidx.work.impl.WorkDatabase { *; }
+-keep class androidx.work.impl.WorkDatabase_Impl { *; }
+-keep class * extends androidx.room.RoomDatabase { <init>(); }
+
+# WorkManager also constructs input mergers and workers reflectively.
+-keep class * extends androidx.work.InputMerger { <init>(); }
+-keep class * extends androidx.work.ListenableWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
