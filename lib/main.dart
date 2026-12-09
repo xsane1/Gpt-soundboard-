@@ -1277,6 +1277,20 @@ class _BoardState extends State<Board> {
 
   String pathFor(String filename) => '${audioDirectory!.path}/$filename';
 
+  Future<void> _copyAudioFromPath(String source, String filename) async {
+    final file = File(source);
+    if (Platform.isAndroid) {
+      final size = await file.length();
+      final available = await _supportChannel.invokeMethod<int>('availableAudioStorage');
+      // Keep a small reserve for the board journal and Android bookkeeping.
+      if (available != null && available < size + 16 * 1024 * 1024) {
+        throw PlatformException(code: 'storage_full',
+          message: 'Not enough phone storage. Free some space before importing.');
+      }
+    }
+    await file.copy(pathFor(filename));
+  }
+
   Future<void> _flushAudio(String filename) async {
     // Ensure copied bytes are flushed before a snapshot can reference them.
     final handle = await File(pathFor(filename)).open(mode: FileMode.append);
@@ -1500,6 +1514,7 @@ class _BoardState extends State<Board> {
     var added = 0;
     var skipped = 0;
     var failed = 0;
+    var storageFull = false;
     try {
       for (var i = 0; i < sources.length && added < empty.length && !cancelled && mounted; i++) {
         final source = sources[i];
@@ -1519,7 +1534,7 @@ class _BoardState extends State<Board> {
             });
             if (success != true) throw StateError('Unable to copy audio.');
           } else {
-            await File(source.$3!).copy(pathFor(copied));
+            await _copyAudioFromPath(source.$3!, copied);
           }
           await _flushAudio(copied);
           if (!await validateAudioFile(copied)) { failed++; continue; }
@@ -1547,6 +1562,12 @@ class _BoardState extends State<Board> {
           }
           copied = null;
           added++;
+        } on PlatformException catch (error) {
+          failed++;
+          if (error.code == 'storage_full') {
+            storageFull = true;
+            break;
+          }
         } catch (_) {
           failed++;
         } finally {
@@ -1561,7 +1582,8 @@ class _BoardState extends State<Board> {
     if (mounted) {
       final remaining = sources.length - added - skipped - failed;
       message('Imported $added • Skipped $skipped • Failed $failed'
-        '${remaining > 0 ? ' • Not imported $remaining' : ''}');
+        '${remaining > 0 ? ' • Not imported $remaining' : ''}'
+        '${storageFull ? ' • Storage full. Free space to continue.' : ''}');
     }
   }
 
@@ -1610,7 +1632,7 @@ class _BoardState extends State<Board> {
         });
         if (success != true) throw StateError('Unable to copy audio.');
       } else {
-        await File(sourcePath!).copy(pathFor(copied));
+        await _copyAudioFromPath(sourcePath!, copied);
       }
       await _flushAudio(copied);
       if (!await validateAudioFile(copied)) {
@@ -1648,6 +1670,10 @@ class _BoardState extends State<Board> {
       }
       copied = null;
       await deleteAudio(oldFile);
+    } on PlatformException catch (error) {
+      message(error.code == 'storage_full'
+          ? 'Not enough phone storage. Existing sounds were kept.'
+          : 'Unable to import this audio file. Select a supported audio format.');
     } catch (_) {
       message('Unable to import this audio file. Select a supported audio format.');
     } finally {

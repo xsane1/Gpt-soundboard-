@@ -6,12 +6,16 @@ import android.content.ContentUris
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.StatFs
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 
 class SoundboardAudioLibrary(private val activity: Activity) {
     private val permissionCode = 7313
+    private val storageReserve = 16L * 1024 * 1024
+    private class StorageFull : java.io.IOException("Not enough phone storage.")
     private var pending: MethodChannel.Result? = null
     private val extensions = setOf("mp3", "wav", "m4a", "aac", "flac", "ogg", "opus", "amr")
     private val permission: String
@@ -91,16 +95,44 @@ class SoundboardAudioLibrary(private val activity: Activity) {
                 val target = File(requireNotNull(destination)).canonicalFile
                 val root = File(activity.applicationInfo.dataDir).canonicalFile
                 require(target.path.startsWith(root.path + File.separator) && !target.exists())
+                val expected = try {
+                    activity.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE),
+                        null, null, null)?.use { cursor ->
+                        if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getLong(0) else -1L
+                    } ?: -1L
+                } catch (_: Exception) { -1L }
+                fun freeBytes(): Long = StatFs(target.parentFile!!.absolutePath).availableBytes
+                val free = freeBytes()
+                if (free < storageReserve || (expected >= 0L && expected > free - storageReserve)) {
+                    throw StorageFull()
+                }
                 val stream = activity.contentResolver.openInputStream(uri)
                     ?: error("Audio no longer available.")
                 try {
-                    stream.use { input -> target.outputStream().use { output -> input.copyTo(output) } }
+                    stream.use { input ->
+                        target.outputStream().use { output ->
+                            val buffer = ByteArray(64 * 1024)
+                            var sinceCheck = 0L
+                            while (true) {
+                                val count = input.read(buffer)
+                                if (count < 0) break
+                                output.write(buffer, 0, count)
+                                sinceCheck += count.toLong()
+                                if (sinceCheck >= 4L * 1024 * 1024) {
+                                    if (freeBytes() < storageReserve) throw StorageFull()
+                                    sinceCheck = 0L
+                                }
+                            }
+                        }
+                    }
                     require(target.length() > 0) { "Empty audio file." }
                 } catch (e: Exception) {
                     target.delete()
                     throw e
                 }
                 activity.runOnUiThread { result.success(true) }
+            } catch (e: StorageFull) {
+                activity.runOnUiThread { result.error("storage_full", e.message, null) }
             } catch (e: Exception) {
                 activity.runOnUiThread { result.error("audio_copy", e.message, null) }
             }

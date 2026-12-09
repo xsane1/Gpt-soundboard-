@@ -307,6 +307,13 @@ class MainActivity : FlutterActivity() {
                             result.success(saved)
                         }
                     }
+                    "availableAudioStorage" -> {
+                        try {
+                            result.success(android.os.StatFs(filesDir.absolutePath).availableBytes)
+                        } catch (_: Exception) {
+                            result.success(null)
+                        }
+                    }
                     "listAudio" -> audioLibrary.list(call.argument<Boolean>("requestPermission") == true, result)
                     "copyLibraryAudio" -> audioLibrary.copy(call.argument<String>("uri"), call.argument<String>("destination"), result)
                     "readWaveform" -> SoundboardWaveform.read(this, call.argument<String>("path"), result)
