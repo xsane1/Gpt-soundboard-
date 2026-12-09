@@ -173,6 +173,9 @@ class _BoardState extends State<Board> {
   int get bankIndex => banks.indexWhere((bank) => bank.id == currentBankId);
   PadBank get currentBank => banks[bankIndex];
   final playerSubscriptions = <int, StreamSubscription<PlayerState>>{};
+  final _padScroll = ScrollController();
+  int _gridColumns = 3;
+  double _gridStride = 0;
 
   AudioPlayer playerFor(int index) => players.putIfAbsent(index, () {
     final player = AudioPlayer();
@@ -1968,6 +1971,49 @@ class _BoardState extends State<Board> {
     }
   }
 
+  Future<void> searchBoard() async {
+    if (!ready || editing || stopping) return;
+    final hits = <_BoardSearchHit>[];
+    for (final bank in banks) {
+      hits.add(_BoardSearchHit(bank.id, bank.name));
+      for (var slot = 0; slot < padsPerBank; slot++) {
+        final pad = pads[bank.padKey(slot)];
+        if (pad == null || pad.file == null) continue;
+        final name = pad.name.trim().isEmpty ? 'Audio' : pad.name;
+        hits.add(_BoardSearchHit(bank.id, bank.name, slot: slot, song: name));
+      }
+    }
+    setState(() => editing = true);
+    _BoardSearchHit? result;
+    try {
+      result = await showDialog<_BoardSearchHit>(
+        context: context,
+        builder: (context) => _BoardSearchDialog(hits: hits),
+      );
+    } finally {
+      if (mounted) setState(() => editing = false);
+    }
+    if (!mounted || result == null || stopping || !ready) return;
+    final hit = result;
+    final bankId = hit.bankId;
+    if (!banks.any((b) => b.id == bankId)) return;
+    await selectBank(bankId);
+    if (!mounted || currentBankId != bankId || stopping || editing) return;
+    final slot = hit.slot;
+    if (slot != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || currentBankId != bankId || !_padScroll.hasClients ||
+            _gridStride <= 0 || !_padScroll.position.hasContentDimensions) return;
+        final offset = (slot ~/ _gridColumns) * _gridStride;
+        _padScroll.jumpTo(offset.clamp(0.0, _padScroll.position.maxScrollExtent).toDouble());
+      });
+      WidgetsBinding.instance.ensureVisualUpdate();
+      if (hit.play && pads[bankId * padsPerBank + slot]?.file != null) {
+        await trigger(bankId * padsPerBank + slot);
+      }
+    }
+  }
+
   Future<void> stepBank(int direction) async {
     if (!ready || editing || stopping || banks.length < 2) return;
     final next = (bankIndex + direction + banks.length) % banks.length;
@@ -2179,6 +2225,7 @@ class _BoardState extends State<Board> {
 
   @override
   void dispose() {
+    _padScroll.dispose();
     unawaited(_remoteAdsSubscription?.cancel() ?? Future<void>.value());
     for (final sub in playerSubscriptions.values) { unawaited(sub.cancel()); }
     for (final player in players.values) { unawaited(player.dispose()); }
@@ -2249,7 +2296,14 @@ class _BoardState extends State<Board> {
                   ),
                   maxLines: 1, softWrap: false, textScaler: TextScaler.noScaling,
                 ))),
-                const SizedBox(width: 8),
+                const SizedBox(width: 4),
+                _UtilityKey(
+                  text: 'FIND',
+                  label: 'Search banks and sounds',
+                  icon: Icons.search,
+                  onTap: ready && !editing && !stopping ? searchBoard : null,
+                ),
+                const SizedBox(width: 4),
                 _UtilityKey(
                   text: 'STOP',
                   label: 'Stop all sounds',
@@ -2274,18 +2328,15 @@ class _BoardState extends State<Board> {
               const inset = 5.0;
               const border = 1.4;
               const frameSpace = 2 * (inset + border);
-              final columns = size.maxWidth >= 224 ? 4 :
-                  (size.maxWidth >= 168 ? 3 : 2);
-              final widthSide = (size.maxWidth - frameSpace - (columns - 1) * gap) / columns;
-              final heightSide = (size.maxHeight - frameSpace - 5 * gap) / 6;
-              // Short displays show fewer rows, instead of shrinking buttons
-              // until their labels or touch targets no longer fit.
-              final usableHeightSide = heightSide.clamp(48.0, double.infinity).toDouble();
-              final side = (widthSide < usableHeightSide ? widthSide : usableHeightSide)
+              // Larger square pads without reducing the stored 50-pad bank.
+              final columns = size.maxWidth >= 500 ? 4 :
+                  (size.maxWidth >= 210 ? 3 : 2);
+              final side = ((size.maxWidth - frameSpace - (columns - 1) * gap) / columns)
                   .clamp(1.0, double.infinity).toDouble();
               final gridWidth = columns * side + (columns - 1) * gap;
-              final gridHeight = (6 * side + 5 * gap)
-                  .clamp(0.0, (size.maxHeight - frameSpace).clamp(0.0, double.infinity)).toDouble();
+              final gridHeight = math.max(0.0, size.maxHeight - frameSpace);
+              _gridColumns = columns;
+              _gridStride = side + gap;
               // Keep every inter-pad gap identical, regardless of screen ratio.
               return Align(
                 alignment: Alignment.topCenter,
@@ -2318,6 +2369,7 @@ class _BoardState extends State<Board> {
                       ),
                       child: GridView.builder(
                       key: PageStorageKey<int>(currentBankId),
+                      controller: _padScroll,
                       primary: false,
                       padding: EdgeInsets.zero,
                       physics: const ClampingScrollPhysics(),
@@ -2358,6 +2410,94 @@ class _BoardState extends State<Board> {
                   ],
                 ));
         }),
+      ),
+    );
+  }
+}
+
+class _BoardSearchHit {
+  const _BoardSearchHit(this.bankId, this.bankName, {this.slot, this.song, this.play = false});
+  final int bankId;
+  final String bankName;
+  final int? slot;
+  final String? song;
+  final bool play;
+
+  bool matches(List<String> terms) {
+    final value = (song == null ? bankName : '$bankName $song').toLowerCase();
+    return terms.every(value.contains);
+  }
+  _BoardSearchHit forPlayback() => _BoardSearchHit(bankId, bankName,
+    slot: slot, song: song, play: true);
+}
+
+class _BoardSearchDialog extends StatefulWidget {
+  const _BoardSearchDialog({required this.hits});
+  final List<_BoardSearchHit> hits;
+  @override
+  State<_BoardSearchDialog> createState() => _BoardSearchDialogState();
+}
+
+class _BoardSearchDialogState extends State<_BoardSearchDialog> {
+  String query = '';
+  @override
+  Widget build(BuildContext context) {
+    final terms = query.trim().toLowerCase().split(RegExp(r'\s+')).where((s) => s.isNotEmpty).toList();
+    final matches = widget.hits.where((hit) =>
+      terms.isEmpty ? hit.slot == null : hit.matches(terms)).toList();
+    // Banks first, followed by matching assigned pads across every bank.
+    final results = [
+      ...matches.where((hit) => hit.slot == null),
+      ...matches.where((hit) => hit.slot != null),
+    ];
+    return Dialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+      child: SizedBox(width: 460, height: 480,
+        child: ListView.builder(
+          padding: const EdgeInsets.all(12),
+          itemCount: results.isEmpty ? 2 : results.length + 1,
+          itemBuilder: (context, i) {
+            if (i == 0) {
+              return Column(children: [
+                Row(children: [
+                  const Expanded(child: Text('Search Banks & Sounds',
+                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700))),
+                  IconButton(tooltip: 'Close search', onPressed: () => Navigator.pop(context),
+                    icon: const Icon(Icons.close)),
+                ]),
+                TextField(
+                  key: const ValueKey('board-search-input'),
+                  autofocus: true,
+                  textInputAction: TextInputAction.search,
+                  onChanged: (value) => setState(() => query = value),
+                  decoration: const InputDecoration(
+                    prefixIcon: Icon(Icons.search),
+                    hintText: 'Bank or song name',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 6),
+              ]);
+            }
+            if (results.isEmpty) return const Padding(
+              padding: EdgeInsets.all(16),
+              child: Text('No matching banks or sounds.', textAlign: TextAlign.center));
+            final hit = results[i - 1];
+            final isBank = hit.slot == null;
+            return ListTile(
+              leading: Icon(isBank ? Icons.folder_outlined : Icons.music_note_outlined),
+              title: Text(hit.song ?? hit.bankName, maxLines: 2, overflow: TextOverflow.ellipsis),
+              subtitle: Text(isBank ? 'Bank' : '${hit.bankName} · Pad ${hit.slot! + 1}',
+                maxLines: 1, overflow: TextOverflow.ellipsis),
+              trailing: isBank ? const Icon(Icons.chevron_right) : IconButton(
+                tooltip: 'Play sound',
+                icon: const Icon(Icons.play_circle_outline),
+                onPressed: () => Navigator.pop(context, hit.forPlayback()),
+              ),
+              onTap: () => Navigator.pop(context, hit),
+            );
+          },
+        ),
       ),
     );
   }
@@ -2610,9 +2750,9 @@ class _FrostPadState extends State<FrostPad> with TickerProviderStateMixin {
         : const Color(0xff29313e);
     final songLabel = _SlidingPadLabel(
       text: (pad.name.isEmpty ? 'Audio' : pad.name).toUpperCase(),
-      style: TextStyle(fontFamily: 'Roboto', fontSize: 10,
+      style: TextStyle(fontFamily: 'Roboto', fontSize: 13,
         height: 1.15, letterSpacing: .15, color: labelColor,
-        fontWeight: FontWeight.w400, fontStyle: FontStyle.italic),
+        fontWeight: FontWeight.w600, fontStyle: FontStyle.italic),
     );
 
     return Semantics(
@@ -2657,7 +2797,7 @@ class _FrostPadState extends State<FrostPad> with TickerProviderStateMixin {
                             Text('P${widget.number.toString().padLeft(2, '0')}',
                               maxLines: 1, textScaler: TextScaler.noScaling,
                               style: TextStyle(fontFamily: 'monospace',
-                                fontSize: 9, height: 1.1,
+                                fontSize: 11, height: 1.1,
                                 fontWeight: FontWeight.w700, color: labelColor,
                                 shadows: <Shadow>[])),
                             if (pad.file != null) ...[
@@ -2714,9 +2854,10 @@ class _FrostPadState extends State<FrostPad> with TickerProviderStateMixin {
 // Paint a solid, shallow translucent key cap. All illumination is clipped
 // to the cap silhouette; no glow, coloured shadow or blur outside the pad.
 class _UtilityKey extends StatefulWidget {
-  const _UtilityKey({required this.text, required this.label, this.onTap, this.running = false});
+  const _UtilityKey({required this.text, required this.label, this.onTap, this.running = false, this.icon});
   final String text;
   final String label;
+  final IconData? icon;
   final VoidCallback? onTap;
   final bool running;
 
@@ -2837,7 +2978,10 @@ class _UtilityKeyState extends State<_UtilityKey> with SingleTickerProviderState
                               ),
                             ),
                             child: Center(
-                              child: Text(
+                              child: widget.icon != null
+                                ? Icon(widget.icon, size: 16, color: enabled
+                                    ? const Color(0xffd9c7ff) : const Color(0xffa6a0b2))
+                                : Text(
                                 widget.text,
                                 maxLines: 1,
                                 textScaler: TextScaler.noScaling,
