@@ -2743,9 +2743,9 @@ class _FrostPadState extends State<FrostPad> with TickerProviderStateMixin {
         : const Color(0xff29313e);
     final songLabel = _SlidingPadLabel(
       text: (pad.name.isEmpty ? 'Audio' : pad.name).toUpperCase(),
-      style: TextStyle(fontFamily: 'Roboto', fontSize: 13,
-        height: 1.15, letterSpacing: .15, color: labelColor,
-        fontWeight: FontWeight.w600, fontStyle: FontStyle.italic),
+      style: TextStyle(fontFamily: 'monospace', fontSize: 13,
+        height: 1.1, color: labelColor,
+        fontWeight: FontWeight.w700, fontStyle: FontStyle.normal),
     );
 
     return Semantics(
@@ -2791,7 +2791,7 @@ class _FrostPadState extends State<FrostPad> with TickerProviderStateMixin {
                               maxLines: 1, textScaler: TextScaler.noScaling,
                               style: TextStyle(fontFamily: 'monospace',
                                 fontSize: 11, height: 1.1,
-                                fontWeight: FontWeight.w700, color: labelColor,
+                                fontWeight: FontWeight.w700, fontStyle: FontStyle.normal, color: labelColor,
                                 shadows: <Shadow>[])),
                             if (pad.file != null) ...[
                               const SizedBox(height: 3),
@@ -2979,9 +2979,11 @@ class _UtilityKeyState extends State<_UtilityKey> with SingleTickerProviderState
                                 maxLines: 1,
                                 textScaler: TextScaler.noScaling,
                                 style: TextStyle(
+                                  fontFamily: 'monospace',
                                   fontSize: 11,
-                                  fontWeight: FontWeight.w800,
-                                  letterSpacing: .25,
+                                  height: 1.1,
+                                  fontWeight: FontWeight.w700,
+                                  fontStyle: FontStyle.normal,
                                   color: enabled
                                       ? Color.lerp(const Color(0xffd9c7ff), const Color(0xfff4dfff), travel)
                                       : const Color(0xffa6a0b2),
