@@ -2029,7 +2029,7 @@ class _BoardState extends State<Board> {
               },
             )),
             const Divider(height: 1),
-            ListTile(leading: const Icon(Icons.add), title: const Text('Add bank'),
+            ListTile(leading: const Icon(Icons.add), title: const Text('Create New Bank'),
               onTap: () => Navigator.pop(sheetContext, 'add')),
             ListTile(leading: const Icon(Icons.edit_outlined), title: const Text('Rename current bank'),
               onTap: () => Navigator.pop(sheetContext, 'rename')),
