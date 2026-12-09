@@ -2250,7 +2250,7 @@ class _BoardState extends State<Board> {
           // Its height never changes when an ad loads or refreshes.
           final showBanner = Platform.isAndroid && ready && adsAllowed &&
               remoteAdsEnabled && viewport.maxHeight >= 440 && boardWidth >= 320;
-          const bannerFooterHeight = 90.0;
+          const bannerFooterHeight = 98.0;
           final boardHeight = shortWindow ? 300.0 :
               viewport.maxHeight - (showBanner ? bannerFooterHeight : 0.0);
           final board = SizedBox(
@@ -2510,14 +2510,12 @@ class _BankBannerPlacement extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      height: 90,
+      height: 98,
       child: Column(
         children: [
-          const SizedBox(height: 24),
-          const Divider(height: 1, thickness: 1, indent: 12, endIndent: 12),
-          const SizedBox(height: 7),
+          const SizedBox(height: 32),
           const _BoardBanner(),
-          const SizedBox(height: 8),
+          const SizedBox(height: 16),
         ],
       ),
     );
