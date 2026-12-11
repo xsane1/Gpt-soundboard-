@@ -111,7 +111,7 @@ class PremiumAppearance {
   static const names = ['Standard', 'RGB Neon', 'Metal Console', 'Studio Console', 'Carbon Black'];
   static List<Color> chassis(int skin, bool dark) => switch (skin) {
     1 => dark ? const [Color(0xff20203c), Color(0xff392153), Color(0xff153c48)] : const [Color(0xffeadbff), Color(0xffc8dfff), Color(0xffd4f1f1)],
-    2 => const [Color(0xff555a60), Color(0xff292e33), Color(0xff43494f)],
+    2 => const [Color(0xffa2a6a9), Color(0xff62676c), Color(0xff42474b), Color(0xff565b60), Color(0xff888d91)],
     3 => dark ? const [Color(0xff263e41), Color(0xff16282d), Color(0xff344a4b)] : const [Color(0xffdcebe9), Color(0xffaabfc2), Color(0xffe7eeee)],
     _ => dark ? const [Color(0xff292929), Color(0xff101010), Color(0xff242424)] : const [Color(0xffb4b8be), Color(0xff818892), Color(0xffc6c9cf)],
   };
