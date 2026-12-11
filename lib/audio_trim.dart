@@ -594,7 +594,9 @@ class _TrimWaveformPainter extends CustomPainter {
     marker(end, centers[1], red, 'END');
     final cursor = x(position);
     if (cursor >= 0 && cursor <= width) {
-      final paint = Paint()..color = blue..strokeWidth = 2;
+      // A warm playhead contrasts with the blue waveform and both trim markers.
+      final cursorColor = dark ? const Color(0xffffd54f) : const Color(0xffa85a00);
+      final paint = Paint()..color = cursorColor..strokeWidth = 2.5;
       canvas.drawLine(Offset(cursor, top), Offset(cursor, bottom + 3), paint);
       canvas.drawPath(Path()..moveTo(cursor - 5, bottom + 5)
         ..lineTo(cursor + 5, bottom + 5)..lineTo(cursor, bottom - 2)..close(), paint);
