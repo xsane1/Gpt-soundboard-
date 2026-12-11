@@ -1992,12 +1992,17 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         // Adopt a fully prepared player only if its current assignment
         // still matches. In-flight warm-ups are never awaited by a tap.
         final warm = _prepared.remove(index);
-        final useWarm = warm != null && !mix && !players.containsKey(index) &&
-            warm.matches(pad) && warm.player.processingState == ProcessingState.ready;
-        if (warm != null && !useWarm) {
-          unawaited(warm.player.dispose().catchError((Object _) {}));
+        AudioPlayer? preparedPlayer;
+        if (warm != null) {
+          if (!mix && !players.containsKey(index) && warm.matches(pad) &&
+              warm.player.processingState == ProcessingState.ready) {
+            preparedPlayer = warm.player;
+          } else {
+            unawaited(warm.player.dispose().catchError((Object _) {}));
+          }
         }
-        final player = playerFor(index, prepared: useWarm ? warm?.player : null);
+        final useWarm = preparedPlayer != null;
+        final player = playerFor(index, prepared: preparedPlayer);
         if (useWarm) loaded[index] = file;
         try {
         playTickets.remove(index);
@@ -2023,8 +2028,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         if (player.volume != pad.volume) {
           await player.setVolume(pad.volume).timeout(const Duration(seconds: 4));
         }
-        if (!useWarm && (player.position != Duration.zero ||
-            player.processingState == ProcessingState.completed)) {
+        if (!useWarm) {
           await player.seek(Duration.zero).timeout(const Duration(seconds: 4));
         }
         if (!isCurrent()) {
