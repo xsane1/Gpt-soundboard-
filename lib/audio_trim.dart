@@ -11,7 +11,7 @@ class TrimRange {
 }
 
 String trimTime(int ms) {
-  final minutes = ms ~/ 60000;
+  final minutes = (ms ~/ 60000).toString().padLeft(2, '0');
   final seconds = (ms ~/ 1000 % 60).toString().padLeft(2, '0');
   final fraction = (ms % 1000).toString().padLeft(3, '0');
   return '$minutes:$seconds.$fraction';
@@ -31,27 +31,49 @@ class AudioTrimEditor extends StatefulWidget {
 class _AudioTrimEditorState extends State<AudioTrimEditor> {
   final player = AudioPlayer();
   StreamSubscription<PlayerState>? subscription;
-  int total = 0;
-  int start = 0;
-  int end = 0;
-  bool busy = true;
-  bool playing = false;
+  StreamSubscription<Duration>? positions;
+  int total = 0, start = 0, end = 0, position = 0;
+  int clipOffset = 0;
+  int zoom = 1;
+  double windowStart = 0;
+  bool busy = true, playing = false, clipped = false, loop = false;
+  bool waveformLoading = true;
+  bool draggingCursor = false;
+  String? dragTarget;
   String? error;
   List<double> waveform = const [];
-  bool waveformLoading = true;
-  bool? dragStartHandle;
   int get minimum => total < 100 ? total : 100;
+  double get span => total / zoom;
+  bool get canEdit => !busy && total > 0 && !(clipped && playing);
+  bool get dark => Theme.of(context).brightness == Brightness.dark;
+  Color get blue => dark ? const Color(0xff9bbaff) : const Color(0xff315baf);
+  Color get green => dark ? const Color(0xff72ddb0) : const Color(0xff16805c);
+  Color get red => dark ? const Color(0xffffa2a2) : const Color(0xffbd4141);
 
   @override
   void initState() {
     super.initState();
     subscription = player.playerStateStream.listen((state) {
       if (!mounted) return;
-      final audible = state.playing && state.processingState != ProcessingState.completed;
-      if (audible != playing) setState(() => playing = audible);
+      final active = state.playing && state.processingState != ProcessingState.completed;
+      if (active != playing) setState(() => playing = active);
       if (state.processingState == ProcessingState.completed) {
         unawaited(player.pause().catchError((Object _) {}));
       }
+    });
+    positions = player.createPositionStream(
+      minPeriod: const Duration(milliseconds: 40),
+      maxPeriod: const Duration(milliseconds: 80),
+    ).listen((value) {
+      if (!mounted || busy || draggingCursor || total == 0) return;
+      final next = (value.inMilliseconds + clipOffset).clamp(0, total).toInt();
+      if (next == position) return;
+      setState(() {
+        position = next;
+        if (playing && (position < windowStart || position > windowStart + span)) {
+          centerWindow(position);
+        }
+      });
     });
     unawaited(load());
     unawaited(loadWaveform());
@@ -63,252 +85,488 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
           .invokeListMethod<num>('readWaveform', {'path': widget.path})
           .timeout(const Duration(seconds: 30));
       if (!mounted) return;
-      setState(() => waveform = (values ?? []).map((v) => v.toDouble().clamp(0.0, 1.0).toDouble()).toList());
+      setState(() => waveform = (values ?? []).map((v) =>
+        v.toDouble().clamp(0.0, 1.0).toDouble()).toList());
     } catch (_) {
-      // Manual trim remains available when a codec cannot be analyzed.
+      // Timing and playback controls remain usable without a waveform.
     } finally {
       if (mounted) setState(() => waveformLoading = false);
     }
-  }
-
-  void dragWaveform(double x, double width, {bool begin = false}) {
-    if (busy || playing || total <= 0 || width <= 0) return;
-    final ms = (x / width * total).round().clamp(0, total).toInt();
-    if (begin || dragStartHandle == null) {
-      dragStartHandle = (ms - start).abs() <= (ms - end).abs();
-    }
-    setState(() {
-      if (dragStartHandle == true) {
-        start = ms.clamp(0, end - minimum).toInt();
-      } else {
-        end = ms.clamp(start + minimum, total).toInt();
-      }
-    });
-  }
-
-  Widget waveformView() {
-    if (waveformLoading) return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(total > 120000 ? 'Preparing sampled waveform…' : 'Analyzing audio waveform…'),
-        const SizedBox(height: 8), const LinearProgressIndicator(),
-        const SizedBox(height: 5),
-        const Text('You can trim or preview while loading.', style: TextStyle(fontSize: 11)),
-      ]),
-    );
-    if (waveform.isEmpty) return const Padding(
-      padding: EdgeInsets.symmetric(vertical: 8),
-      child: Text('Waveform unavailable. Use the trim slider below.'),
-    );
-    return Padding(padding: const EdgeInsets.only(top: 8), child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Builder(builder: (waveContext) {
-          void drag(double x, {bool begin = false}) {
-            final box = waveContext.findRenderObject();
-            if (box is RenderBox && box.hasSize) {
-              dragWaveform(x, box.size.width, begin: begin);
-            }
-          }
-          return GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onHorizontalDragStart: busy || playing ? null : (event) =>
-              drag(event.localPosition.dx, begin: true),
-            onHorizontalDragUpdate: busy || playing ? null : (event) =>
-              drag(event.localPosition.dx),
-            onHorizontalDragEnd: (_) => dragStartHandle = null,
-            onHorizontalDragCancel: () => dragStartHandle = null,
-            child: SizedBox(
-              width: 300, height: 100,
-              child: CustomPaint(painter: _TrimWaveformPainter(
-                waveform, start / total, end / total)),
-            ),
-          );
-        }),
-        const SizedBox(height: 5),
-        Text(total > 120000
-          ? 'Sampled overview · Use the slider for precise trimming.'
-          : 'Drag either purple handle to trim.',
-          style: const TextStyle(fontSize: 11)),
-      ],
-    ));
   }
 
   Future<void> load() async {
     try {
       final duration = await player.setFilePath(widget.path)
           .timeout(const Duration(seconds: 12));
+      await player.setVolume(widget.volume);
       if (!mounted) return;
       final length = duration?.inMilliseconds ?? 0;
       if (length <= 0) throw StateError('Unknown audio duration');
       setState(() {
         total = length;
-        final gap = minimum;
-        start = widget.initial.startMs.clamp(0, total - gap).toInt();
-        end = (widget.initial.endMs ?? total).clamp(start + gap, total).toInt();
-        busy = false;
+        start = widget.initial.startMs.clamp(0, total - minimum).toInt();
+        end = (widget.initial.endMs ?? total).clamp(start + minimum, total).toInt();
+        position = start;
       });
+      await player.seek(Duration(milliseconds: start));
     } catch (_) {
-      if (mounted) setState(() {
-        error = 'Could not read audio duration.';
-        busy = false;
-      });
-    }
-  }
-
-  Future<void> preview() async {
-    if (busy || total == 0) return;
-    setState(() => busy = true);
-    try {
-      final wasPlaying = playing;
-      await player.pause().timeout(const Duration(seconds: 4));
-      if (!wasPlaying) {
-        // Reopen the original file so repeated previews never stack clips.
-        await player.setFilePath(widget.path).timeout(const Duration(seconds: 12));
-        if (!mounted) return;
-        await player.setClip(start: Duration(milliseconds: start),
-          end: end == total ? null : Duration(milliseconds: end))
-            .timeout(const Duration(seconds: 8));
-        await player.setLoopMode(LoopMode.off);
-        await player.setVolume(widget.volume);
-        await player.seek(Duration.zero);
-        if (!mounted) return;
-        unawaited(player.play().catchError((Object _) {
-          if (mounted) setState(() => error = 'Could not preview audio.');
-        }));
-      }
-    } catch (_) {
-      if (mounted) setState(() => error = 'Could not preview audio.');
+      if (mounted) setState(() => error = 'Could not read audio duration.');
     } finally {
       if (mounted) setState(() => busy = false);
     }
   }
 
-  void adjust({required bool first, required int delta}) {
-    if (busy || playing) return;
+  void centerWindow(int at) {
+    windowStart = (at - span / 2).clamp(0.0, total - span).toDouble();
+  }
+
+  Future<void> reopenFull() async {
+    if (!clipped) return;
+    await player.pause();
+    await player.setFilePath(widget.path).timeout(const Duration(seconds: 12));
+    clipped = false;
+    clipOffset = 0;
+    await player.setLoopMode(LoopMode.off);
+  }
+
+  Future<void> playMode(bool selection) async {
+    if (busy || total == 0) return;
+    final stopOnly = playing && clipped == selection;
+    setState(() { busy = true; error = null; });
+    try {
+      await player.pause().timeout(const Duration(seconds: 4));
+      if (stopOnly) return;
+      if (selection) {
+        // Always start from the original source before creating a clip.
+        await player.setFilePath(widget.path).timeout(const Duration(seconds: 12));
+        clipped = true;
+        clipOffset = start;
+        await player.setClip(start: Duration(milliseconds: start),
+          end: end == total ? null : Duration(milliseconds: end))
+            .timeout(const Duration(seconds: 8));
+        await player.setLoopMode(loop ? LoopMode.one : LoopMode.off);
+        position = start;
+        await player.seek(Duration.zero);
+      } else {
+        await reopenFull();
+        if (position >= total) position = 0;
+        await player.setLoopMode(LoopMode.off);
+        await player.seek(Duration(milliseconds: position));
+      }
+      await player.setVolume(widget.volume);
+      if (!mounted) return;
+      centerWindow(position);
+      unawaited(player.play().catchError((Object _) {
+        if (mounted) setState(() => error = 'Could not play audio.');
+      }));
+    } catch (_) {
+      // Force the next attempt to reload the original source.
+      clipped = true;
+      if (mounted) setState(() => error = 'Could not play audio.');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> seekTo(int target) async {
+    if (busy || total == 0) return;
+    final wasPlaying = playing;
+    final resumeFull = wasPlaying && clipped;
+    setState(() {
+      busy = true;
+      position = target.clamp(0, total).toInt();
+      if (position < windowStart || position > windowStart + span) centerWindow(position);
+    });
+    try {
+      await reopenFull();
+      await player.seek(Duration(milliseconds: position)).timeout(const Duration(seconds: 5));
+      if (resumeFull && position < total && mounted) {
+        unawaited(player.play().catchError((Object _) {
+          if (mounted) setState(() => error = 'Could not play audio.');
+        }));
+      }
+    } catch (_) {
+      if (mounted) setState(() => error = 'Could not seek audio.');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> changeLoop(bool value) async {
+    if (busy) return;
+    setState(() { loop = value; busy = true; });
+    try {
+      if (clipped) await player.setLoopMode(value ? LoopMode.one : LoopMode.off);
+    } catch (_) {
+      if (mounted) setState(() => error = 'Could not change loop mode.');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  void setPoint(bool first, int value, {bool reveal = false}) {
+    if (!canEdit) return;
     setState(() {
       if (first) {
-        start = (start + delta).clamp(0, end - minimum).toInt();
+        start = value.clamp(0, end - minimum).toInt();
       } else {
-        end = (end + delta).clamp(start + minimum, total).toInt();
+        end = value.clamp(start + minimum, total).toInt();
       }
+      final at = first ? start : end;
+      if (reveal && (at < windowStart || at > windowStart + span)) centerWindow(at);
     });
   }
 
-  Widget fineRow(String title, int value, bool first) => Row(children: [
-    Expanded(child: Text('$title  ${trimTime(value)}',
-      style: const TextStyle(fontWeight: FontWeight.w600))),
-    IconButton(
-      tooltip: 'Move $title earlier by 0.1 seconds',
-      onPressed: busy || playing ? null : () => adjust(first: first, delta: -100),
-      icon: const Icon(Icons.remove_circle_outline)),
-    IconButton(
-      tooltip: 'Move $title later by 0.1 seconds',
-      onPressed: busy || playing ? null : () => adjust(first: first, delta: 100),
-      icon: const Icon(Icons.add_circle_outline)),
-  ]);
+  Future<void> editPoint(bool first) async {
+    if (!canEdit) return;
+    var input = trimTime(first ? start : end);
+    final value = await showDialog<int>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(first ? 'Start time' : 'End time'),
+        content: TextFormField(
+          initialValue: input, autofocus: true,
+          keyboardType: TextInputType.datetime,
+          onChanged: (v) => input = v,
+          decoration: const InputDecoration(labelText: 'MM:SS.mmm',
+            helperText: 'Example: 01:23.450'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
+          FilledButton(onPressed: () {
+            final match = RegExp(r'^(\d+):(\d{1,2})(?:\.(\d{1,3}))?$').firstMatch(input.trim());
+            if (match == null || int.parse(match.group(2)!) >= 60) {
+              ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                const SnackBar(content: Text('Enter a valid time: MM:SS.mmm')));
+              return;
+            }
+            final minutes = int.tryParse(match.group(1)!);
+            if (minutes == null || minutes > total ~/ 60000 + 1) return;
+            final ms = minutes * 60000 + int.parse(match.group(2)!) * 1000
+                + int.parse((match.group(3) ?? '').padRight(3, '0'));
+            Navigator.pop(dialogContext, ms);
+          }, child: const Text('Set')),
+        ],
+      ),
+    );
+    if (mounted && value != null) setPoint(first, value, reveal: true);
+  }
+
+  void changeZoom(int value) {
+    if (total == 0) return;
+    setState(() {
+      zoom = value.clamp(1, 32).toInt();
+      centerWindow(position);
+    });
+  }
+
+  void dragWave(double x, double y, double width, {bool begin = false}) {
+    if (busy || total == 0 || width <= 0) return;
+    final value = (windowStart + (x / width).clamp(0.0, 1.0) * span).round()
+        .clamp(0, total).toInt();
+    if (begin) {
+      final sx = (start - windowStart) / span * width;
+      final ex = (end - windowStart) / span * width;
+      final nearStart = sx >= 0 && sx <= width && (sx - x).abs() <= 24;
+      final nearEnd = ex >= 0 && ex <= width && (ex - x).abs() <= 24;
+      dragTarget = canEdit && y < 50 && (nearStart || nearEnd)
+          ? (nearStart && (!nearEnd || (sx - x).abs() <= (ex - x).abs()) ? 'start' : 'end')
+          : 'cursor';
+      draggingCursor = dragTarget == 'cursor';
+    }
+    if (dragTarget == 'start') {
+      setPoint(true, value);
+    } else if (dragTarget == 'end') {
+      setPoint(false, value);
+    } else if (draggingCursor) {
+      setState(() => position = value);
+    }
+  }
+
+  void finishDrag() {
+    final seek = draggingCursor;
+    draggingCursor = false;
+    dragTarget = null;
+    if (seek) unawaited(seekTo(position));
+  }
+
+  Widget waveformView() => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Row(children: [
+        Expanded(child: Text('Waveform · ${zoom}×')),
+        IconButton(tooltip: 'Zoom out', onPressed: zoom == 1 ? null : () => changeZoom(zoom ~/ 2),
+          icon: const Icon(Icons.zoom_out)),
+        IconButton(tooltip: 'Zoom in', onPressed: zoom == 32 ? null : () => changeZoom(zoom * 2),
+          icon: const Icon(Icons.zoom_in)),
+        TextButton(onPressed: zoom == 1 ? null : () => changeZoom(1), child: const Text('Fit')),
+      ]),
+      if (waveformLoading) const LinearProgressIndicator(),
+      LayoutBuilder(builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTapUp: busy ? null : (event) {
+            final offset = event.localPosition;
+            dragWave(offset.dx, offset.dy, width, begin: true);
+            finishDrag();
+          },
+          onHorizontalDragStart: busy ? null : (event) =>
+            dragWave(event.localPosition.dx, event.localPosition.dy, width, begin: true),
+          onHorizontalDragUpdate: busy ? null : (event) =>
+            dragWave(event.localPosition.dx, event.localPosition.dy, width),
+          onHorizontalDragEnd: (_) => finishDrag(),
+          onHorizontalDragCancel: finishDrag,
+          child: SizedBox(height: 130, width: width, child: CustomPaint(
+            painter: _TrimWaveformPainter(waveform, total, start, end, position,
+              windowStart, span, dark, blue, green, red),
+          )),
+        );
+      }),
+      if (zoom > 1) Slider(
+        value: windowStart.clamp(0.0, total - span).toDouble(),
+        max: total - span,
+        onChanged: (v) => setState(() => windowStart = v),
+        semanticFormatterCallback: (v) => 'Waveform view ${trimTime(v.round())}',
+      ),
+      Text(waveformLoading ? 'Analyzing audio… You can still trim.'
+        : waveform.isEmpty ? 'Waveform unavailable. Use the timeline and time controls.'
+        : total > 120000 ? 'Sampled overview · use listening and time controls for exact cuts.'
+        : 'Drag green START or red END at the top. Tap the waveform to seek.',
+        style: Theme.of(context).textTheme.bodySmall),
+    ],
+  );
+
+  Widget pointCard(bool first) {
+    final color = first ? green : red;
+    final value = first ? start : end;
+    return Expanded(child: Container(
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        border: Border.all(color: color.withAlpha(110)),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(children: [
+        Text(first ? 'START POINT' : 'END POINT',
+          style: TextStyle(color: color, fontWeight: FontWeight.bold, fontSize: 11)),
+        TextButton(onPressed: canEdit ? () => editPoint(first) : null,
+          child: FittedBox(fit: BoxFit.scaleDown,
+            child: Text(trimTime(value), style: TextStyle(color: color, fontSize: 18,
+              fontWeight: FontWeight.bold)))),
+        Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
+          IconButton(tooltip: 'Earlier by 0.1 second', onPressed: canEdit
+            ? () => setPoint(first, value - 100, reveal: true) : null,
+            icon: const Icon(Icons.remove_circle_outline)),
+          IconButton(tooltip: 'Later by 0.1 second', onPressed: canEdit
+            ? () => setPoint(first, value + 100, reveal: true) : null,
+            icon: const Icon(Icons.add_circle_outline)),
+        ]),
+        const Text('0.1s adjustment', style: TextStyle(fontSize: 10)),
+        TextButton(onPressed: canEdit ? () => setPoint(first, position, reveal: true) : null,
+          child: Text(first ? 'Set Start Here' : 'Set End Here',
+            textAlign: TextAlign.center, style: TextStyle(color: color))),
+      ]),
+    ));
+  }
+
+  Future<void> reset() async {
+    if (busy || total == 0) return;
+    setState(() => busy = true);
+    try {
+      await player.pause();
+      await reopenFull();
+      await player.setLoopMode(LoopMode.off);
+      await player.seek(Duration.zero);
+      if (mounted) setState(() {
+        start = 0; end = total; position = 0;
+        zoom = 1; windowStart = 0; loop = false; error = null;
+      });
+    } catch (_) {
+      if (mounted) setState(() => error = 'Could not reset audio.');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
 
   @override
   void dispose() {
     unawaited(subscription?.cancel() ?? Future<void>.value());
+    unawaited(positions?.cancel() ?? Future<void>.value());
     unawaited(player.dispose().catchError((Object _) {}));
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: const Text('Trim audio'),
-    content: SingleChildScrollView(child: Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Text('Select the part you want to play. The original file stays unchanged.'),
-        if (total == 0 && busy)
-          const Padding(padding: EdgeInsets.all(20), child: Center(child: CircularProgressIndicator())),
-        if (total > 0) ...[
-          const SizedBox(height: 16),
-          Text('Original duration: ${trimTime(total)}'),
-          waveformView(),
-          RangeSlider(
-            values: RangeValues(start.toDouble(), end.toDouble()),
-            max: total.toDouble(),
-            onChanged: busy || playing ? null : (range) {
-              setState(() {
-                start = range.start.round().clamp(0, total - minimum).toInt();
-                end = range.end.round().clamp(start + minimum, total).toInt();
-              });
-            },
-          ),
-          fineRow('Start', start, true),
-          fineRow('End', end, false),
-          Text('Playback length: ${trimTime(end - start)}'),
-          const SizedBox(height: 8),
+  Widget build(BuildContext context) => Dialog(
+    insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
+    child: SafeArea(child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 560),
+      child: Padding(padding: const EdgeInsets.all(16), child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
           Row(children: [
-            Expanded(child: OutlinedButton.icon(
-              onPressed: busy ? null : preview,
-              icon: Icon(playing ? Icons.stop : Icons.play_arrow),
-              label: Text(playing ? 'Stop' : 'Preview'),
-            )),
-            const SizedBox(width: 8),
-            TextButton(onPressed: busy || playing ? null : () {
-              setState(() { start = 0; end = total; });
-            }, child: const Text('Reset')),
+            Expanded(child: Text('Trim Audio', style: Theme.of(context).textTheme.titleLarge)),
+            IconButton(tooltip: 'Cancel', onPressed: () => Navigator.pop(context),
+              icon: const Icon(Icons.close)),
           ]),
+          Flexible(child: SingleChildScrollView(child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text('The original audio file stays unchanged.'),
+              if (total == 0 && busy) const Padding(padding: EdgeInsets.all(24),
+                child: Center(child: CircularProgressIndicator())),
+              if (total > 0) ...[
+                const SizedBox(height: 12),
+                Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                  const Text('Total duration'), Text(trimTime(total),
+                    style: const TextStyle(fontWeight: FontWeight.bold)),
+                ]),
+                const SizedBox(height: 16),
+                const Text('CURRENT PLAYBACK TIME', textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 11)),
+                Text(trimTime(position), textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 32, fontWeight: FontWeight.bold, color: blue)),
+                Text('of ${trimTime(total)}', textAlign: TextAlign.center),
+                const SizedBox(height: 8),
+                waveformView(),
+                const SizedBox(height: 8),
+                Row(children: [
+                  IconButton(tooltip: 'Back 5 seconds', onPressed: busy ? null : () => seekTo(position - 5000),
+                    icon: const Icon(Icons.replay_5)),
+                  Expanded(child: FilledButton.icon(
+                    onPressed: busy ? null : () => playMode(false),
+                    icon: Icon(playing && !clipped ? Icons.pause : Icons.play_arrow),
+                    label: Text(playing && !clipped ? 'Pause' : 'Play'),
+                  )),
+                  IconButton(tooltip: 'Forward 5 seconds', onPressed: busy ? null : () => seekTo(position + 5000),
+                    icon: const Icon(Icons.forward_5)),
+                ]),
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero, dense: true,
+                  title: const Text('Loop selection'),
+                  subtitle: const Text('Repeat Preview Trim'),
+                  value: loop, onChanged: busy ? null : (v) => changeLoop(v ?? false)),
+                Row(crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [pointCard(true), const SizedBox(width: 8), pointCard(false)]),
+                const SizedBox(height: 12),
+                if (clipped && playing) const Text('Pause the preview to edit cutting points.',
+                  textAlign: TextAlign.center),
+                Row(children: [
+                  const Expanded(child: Text('Trimmed duration')),
+                  Text(trimTime(end - start), style: TextStyle(
+                    fontSize: 20, color: blue, fontWeight: FontWeight.bold)),
+                ]),
+                const SizedBox(height: 12),
+                Row(children: [
+                  Expanded(child: OutlinedButton.icon(
+                    onPressed: busy ? null : () => playMode(true),
+                    icon: Icon(playing && clipped ? Icons.stop : Icons.play_arrow),
+                    label: Text(playing && clipped ? 'Stop Preview' : 'Preview Trim'),
+                  )),
+                  TextButton(onPressed: busy ? null : reset, child: const Text('Reset')),
+                ]),
+              ],
+              if (error != null) Padding(padding: const EdgeInsets.only(top: 8),
+                child: Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error))),
+            ],
+          ))),
+          const SizedBox(height: 12),
+          FilledButton.icon(
+            onPressed: busy || total == 0 ? null : () =>
+              Navigator.pop(context, TrimRange(start, end == total ? null : end)),
+            icon: const Icon(Icons.content_cut), label: const Text('Apply Trim')),
         ],
-        if (error != null) Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
-      ],
+      )),
     )),
-    actions: [
-      TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-      FilledButton(
-        onPressed: busy || total == 0 ? null : () =>
-          Navigator.pop(context, TrimRange(start, end == total ? null : end)),
-        child: const Text('Apply'),
-      ),
-    ],
   );
 }
 
 class _TrimWaveformPainter extends CustomPainter {
-  const _TrimWaveformPainter(this.peaks, this.start, this.end);
+  const _TrimWaveformPainter(this.peaks, this.total, this.start, this.end,
+    this.position, this.windowStart, this.span, this.dark, this.blue, this.green, this.red);
   final List<double> peaks;
-  final double start;
-  final double end;
+  final int total, start, end, position;
+  final double windowStart, span;
+  final bool dark;
+  final Color blue, green, red;
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (peaks.isEmpty || size.width <= 0) return;
-    final area = Offset.zero & size;
-    final background = RRect.fromRectAndRadius(area, const Radius.circular(6));
-    canvas.save();
-    canvas.clipRRect(background);
-    canvas.drawRect(area, Paint()..color = const Color(0xff282532));
-    final left = size.width * start;
-    final right = size.width * end;
-    canvas.drawRect(Rect.fromLTRB(left, 0, right, size.height),
-      Paint()..color = const Color(0xff3c3350));
-    final center = size.height / 2;
-    final barWidth = size.width / peaks.length;
-    final paint = Paint()..strokeWidth = barWidth.clamp(.5, 2.0).toDouble()
-      ..strokeCap = StrokeCap.round;
-    for (var i = 0; i < peaks.length; i++) {
-      final x = (i + .5) * barWidth;
-      final height = (peaks[i] * (center - 9)).clamp(.5, center - 9).toDouble();
-      paint.color = x >= left && x <= right
-        ? const Color(0xffc6afff) : const Color(0xff666070);
-      canvas.drawLine(Offset(x, center - height), Offset(x, center + height), paint);
+    if (total <= 0 || span <= 0 || size.width <= 0) return;
+    final width = size.width;
+    const top = 20.0, bottom = 105.0, center = (top + bottom) / 2;
+    double x(num time) => (time - windowStart) / span * width;
+    double safe(double value) => value.clamp(0.0, width).toDouble();
+    final area = Rect.fromLTRB(0, top, width, bottom);
+    final left = safe(x(start)), right = safe(x(end));
+    final muted = dark ? const Color(0xff9ba3b4) : const Color(0xff697386);
+    void label(String text, double dx, double dy, Color color, {double font = 10}) {
+      final painter = TextPainter(
+        text: TextSpan(text: text, style: TextStyle(color: color, fontSize: font,
+          fontWeight: FontWeight.w600)), textDirection: TextDirection.ltr)..layout();
+      painter.paint(canvas, Offset((dx - painter.width / 2)
+        .clamp(0.0, (width - painter.width).clamp(0.0, width)).toDouble(), dy));
+      painter.dispose();
     }
-    final handle = Paint()..color = const Color(0xffe1caff)..strokeWidth = 2;
-    for (final x in [left, right]) {
-      final safeX = x.clamp(2.0, size.width > 4 ? size.width - 2 : 2.0).toDouble();
-      canvas.drawLine(Offset(safeX, 0), Offset(safeX, size.height), handle);
-      canvas.drawRRect(RRect.fromRectAndRadius(
-        Rect.fromCenter(center: Offset(safeX, center), width: 7, height: 22),
-        const Radius.circular(3)), handle);
+    canvas.save();
+    canvas.clipRRect(RRect.fromRectAndRadius(area, const Radius.circular(7)));
+    canvas.drawRect(area, Paint()..color = dark ? const Color(0xff272d39) : const Color(0xffe7ebf1));
+    if (right > left) canvas.drawRect(Rect.fromLTRB(left, top, right, bottom),
+      Paint()..color = blue.withAlpha(dark ? 55 : 32));
+    final grid = Paint()..color = muted.withAlpha(50)..strokeWidth = 1;
+    for (var i = 0; i <= 4; i++) {
+      final dx = width * i / 4;
+      canvas.drawLine(Offset(dx, top), Offset(dx, bottom), grid);
+    }
+    canvas.drawLine(Offset(0, center), Offset(width, center), grid);
+    if (peaks.isNotEmpty) {
+      final first = (windowStart / total * peaks.length).floor().clamp(0, peaks.length - 1).toInt();
+      final last = ((windowStart + span) / total * peaks.length).ceil().clamp(first + 1, peaks.length).toInt();
+      final step = total / peaks.length / span * width;
+      final paint = Paint()..strokeWidth = step.clamp(0.8, 3.0).toDouble()..strokeCap = StrokeCap.round;
+      for (var i = first; i < last; i++) {
+        final t = (i + .5) * total / peaks.length;
+        final dx = safe(x(t));
+        final h = (peaks[i] * 37).clamp(0.5, 37.0).toDouble();
+        paint.color = t >= start && t <= end ? blue : muted.withAlpha(135);
+        canvas.drawLine(Offset(dx, center - h), Offset(dx, center + h), paint);
+      }
     }
     canvas.restore();
+    void marker(int time, Color color, String name) {
+      final dx = x(time);
+      if (dx < -.1 || dx > width + .1) return;
+      final handleX = dx.clamp(9.0, width > 18 ? width - 9 : 9.0).toDouble();
+      final paint = Paint()..color = color..strokeWidth = 2;
+      canvas.drawLine(Offset(safe(dx), top), Offset(safe(dx), bottom), paint);
+      canvas.drawRRect(RRect.fromRectAndRadius(
+        Rect.fromCenter(center: Offset(handleX, top + 13), width: 18, height: 26),
+        const Radius.circular(4)), paint);
+      final grip = Paint()..color = dark ? const Color(0xff1c2431) : Colors.white..strokeWidth = 1.5;
+      for (final offset in [-3.0, 3.0]) {
+        canvas.drawLine(Offset(handleX + offset, top + 7), Offset(handleX + offset, top + 19), grip);
+      }
+      label(name, handleX, 1, color);
+    }
+    marker(start, green, 'START');
+    marker(end, red, 'END');
+    final cursor = x(position);
+    if (cursor >= 0 && cursor <= width) {
+      final paint = Paint()..color = blue..strokeWidth = 2;
+      canvas.drawLine(Offset(cursor, top), Offset(cursor, bottom + 3), paint);
+      canvas.drawPath(Path()..moveTo(cursor - 5, bottom + 5)
+        ..lineTo(cursor + 5, bottom + 5)..lineTo(cursor, bottom - 2)..close(), paint);
+    }
+    for (var i = 0; i <= 4; i++) {
+      label(trimTime((windowStart + span * i / 4).round()).split('.').first,
+        width * i / 4, 113, muted, font: 9);
+    }
   }
 
   @override
-  bool shouldRepaint(covariant _TrimWaveformPainter oldDelegate) =>
-    oldDelegate.peaks != peaks || oldDelegate.start != start || oldDelegate.end != end;
+  bool shouldRepaint(covariant _TrimWaveformPainter old) =>
+    old.peaks != peaks || old.total != total || old.start != start || old.end != end ||
+    old.position != position || old.windowStart != windowStart || old.span != span ||
+    old.dark != dark || old.blue != blue || old.green != green || old.red != red;
 }
