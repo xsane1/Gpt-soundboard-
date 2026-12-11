@@ -174,9 +174,11 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
         total = length;
         start = widget.initial.startMs.clamp(0, total - minimum).toInt();
         end = (widget.initial.endMs ?? total).clamp(start + minimum, total).toInt();
-        position = start;
+        // Open at the midpoint so the seek cursor is immediately visible,
+        // independent of any previously saved cutting points.
+        position = total ~/ 2;
       });
-      await player.seek(Duration(milliseconds: start));
+      await player.seek(Duration(milliseconds: position));
     } catch (_) {
       if (mounted) setState(() => error = 'Could not read audio duration.');
     } finally {
