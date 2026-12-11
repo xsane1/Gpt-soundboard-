@@ -18,6 +18,29 @@ String trimTime(int ms) {
   return '$minutes:$seconds.$fraction';
 }
 
+// Keep the waveform and the touchable cutting handles in separate lanes.
+const double _trimHandleLaneTop = 130;
+const double _trimHandleCenterY = 151;
+const double _trimWaveformHeight = 187;
+
+List<double?> _trimHandleCenters(double startX, double endX, double width) {
+  double? center(double x) {
+    if (x < -.1 || x > width + .1) return null;
+    final inset = width < 26 ? width / 2 : 13.0;
+    return x.clamp(inset, width - inset).toDouble();
+  }
+  var a = center(startX);
+  var b = center(endX);
+  // When cuts are close together, keep the two grip centers distinct.
+  // Connector lines still point to the exact cutting positions.
+  if (a != null && b != null && width >= 64 && b - a < 38) {
+    final left = ((a + b - 38) / 2).clamp(13.0, width - 51).toDouble();
+    a = left;
+    b = left + 38;
+  }
+  return [a, b];
+}
+
 class AudioTrimEditor extends StatefulWidget {
   const AudioTrimEditor({super.key, required this.path, required this.initial,
     required this.volume});
@@ -41,6 +64,8 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
   bool waveformLoading = true;
   bool draggingCursor = false;
   String? dragTarget;
+  double handleDragOriginX = 0;
+  int handleDragOriginMs = 0;
   String? error;
   List<double> waveform = const [];
   int get minimum => total < 100 ? total : 100;
@@ -268,17 +293,27 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
     if (begin) {
       final sx = (start - windowStart) / span * width;
       final ex = (end - windowStart) / span * width;
-      final nearStart = sx >= 0 && sx <= width && (sx - x).abs() <= 24;
-      final nearEnd = ex >= 0 && ex <= width && (ex - x).abs() <= 24;
-      dragTarget = canEdit && y < 50 && (nearStart || nearEnd)
-          ? (nearStart && (!nearEnd || (sx - x).abs() <= (ex - x).abs()) ? 'start' : 'end')
-          : 'cursor';
+      final centers = _trimHandleCenters(sx, ex, width);
+      final a = centers[0], b = centers[1];
+      final startDistance = a == null ? double.infinity : (a - x).abs();
+      final endDistance = b == null ? double.infinity : (b - x).abs();
+      if (y >= _trimHandleLaneTop) {
+        dragTarget = canEdit && (startDistance <= 24 || endDistance <= 24)
+            ? (startDistance <= endDistance ? 'start' : 'end') : null;
+        if (dragTarget != null) {
+          handleDragOriginX = x;
+          handleDragOriginMs = dragTarget == 'start' ? start : end;
+        }
+      } else {
+        dragTarget = 'cursor';
+      }
       draggingCursor = dragTarget == 'cursor';
     }
-    if (dragTarget == 'start') {
-      setPoint(true, value);
-    } else if (dragTarget == 'end') {
-      setPoint(false, value);
+    if (dragTarget == 'start' || dragTarget == 'end') {
+      // Preserve the point on touch-down even when its grip was shifted
+      // away from the cutting line at the edge or near the other grip.
+      final target = handleDragOriginMs + ((x - handleDragOriginX) / width * span).round();
+      setPoint(dragTarget == 'start', target);
     } else if (draggingCursor) {
       setState(() => position = value);
     }
@@ -319,7 +354,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
             dragWave(event.localPosition.dx, event.localPosition.dy, width),
           onHorizontalDragEnd: (_) => finishDrag(),
           onHorizontalDragCancel: finishDrag,
-          child: SizedBox(height: 130, width: width, child: CustomPaint(
+          child: SizedBox(height: _trimWaveformHeight, width: width, child: CustomPaint(
             painter: _TrimWaveformPainter(waveform, total, start, end, position,
               windowStart, span, dark, blue, green, red),
           )),
@@ -333,8 +368,8 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
       ),
       Text(waveformLoading ? 'Analyzing audio… You can still trim.'
         : waveform.isEmpty ? 'Waveform unavailable. Use the timeline and time controls.'
-        : total > 120000 ? 'Sampled overview · use listening and time controls for exact cuts.'
-        : 'Drag green START or red END at the top. Tap the waveform to seek.',
+        : total > 120000 ? 'Sampled overview · drag START or END below the waveform. Use listening and time controls for exact cuts.'
+        : 'Drag green START or red END below the waveform. Tap the waveform to seek.',
         style: Theme.of(context).textTheme.bodySmall),
     ],
   );
@@ -536,23 +571,27 @@ class _TrimWaveformPainter extends CustomPainter {
       }
     }
     canvas.restore();
-    void marker(int time, Color color, String name) {
-      final dx = x(time);
-      if (dx < -.1 || dx > width + .1) return;
-      final handleX = dx.clamp(9.0, width > 18 ? width - 9 : 9.0).toDouble();
+    final centers = _trimHandleCenters(x(start), x(end), width);
+    void marker(int time, double? handleX, Color color, String name) {
+      if (handleX == null) return;
+      final dx = safe(x(time));
       final paint = Paint()..color = color..strokeWidth = 2;
-      canvas.drawLine(Offset(safe(dx), top), Offset(safe(dx), bottom), paint);
+      canvas.drawLine(Offset(dx, top), Offset(dx, bottom), paint);
+      // Leave the time scale unobstructed and connect the lower grip to
+      // the true cut position with a short angled indicator in its own lane.
+      canvas.drawLine(Offset(dx, _trimHandleLaneTop), Offset(handleX, _trimHandleCenterY - 14), paint);
       canvas.drawRRect(RRect.fromRectAndRadius(
-        Rect.fromCenter(center: Offset(handleX, top + 13), width: 18, height: 26),
-        const Radius.circular(4)), paint);
+        Rect.fromCenter(center: Offset(handleX, _trimHandleCenterY), width: 26, height: 28),
+        const Radius.circular(5)), paint);
       final grip = Paint()..color = (dark ? const Color(0xff1c2431) : Colors.white)..strokeWidth = 1.5;
-      for (final offset in [-3.0, 3.0]) {
-        canvas.drawLine(Offset(handleX + offset, top + 7), Offset(handleX + offset, top + 19), grip);
+      for (final offset in [-4.0, 0.0, 4.0]) {
+        canvas.drawLine(Offset(handleX + offset, _trimHandleCenterY - 6),
+          Offset(handleX + offset, _trimHandleCenterY + 6), grip);
       }
-      label(name, handleX, 1, color);
+      label(name, handleX, _trimHandleCenterY + 16, color);
     }
-    marker(start, green, 'START');
-    marker(end, red, 'END');
+    marker(start, centers[0], green, 'START');
+    marker(end, centers[1], red, 'END');
     final cursor = x(position);
     if (cursor >= 0 && cursor <= width) {
       final paint = Paint()..color = blue..strokeWidth = 2;
