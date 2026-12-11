@@ -69,6 +69,23 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
   int handleDragOriginMs = 0;
   String? error;
   List<double> waveform = const [];
+  List<double> detailWave = const [];
+  Timer? detailTimer;
+  bool detailRequesting = false, detailFailed = false;
+  int detailFrom = -1, detailUntil = -1;
+  int failedFrom = -1, failedUntil = -1;
+  int get maxZoom {
+    var value = 1;
+    while (value < 1073741824 && total / (value * 2) >= 1) { value *= 2; }
+    return value;
+  }
+  int get viewFrom => (windowStart * 1000).round();
+  int get viewUntil => ((windowStart + span) * 1000).round();
+  bool get wantsDetail => zoom > 1 && total > 0 && span <= 30000;
+  bool get hasDetail => wantsDetail && detailWave.isNotEmpty && detailFrom == viewFrom && detailUntil == viewUntil;
+  bool get sampleDetail => hasDetail && detailUntil - detailFrom <= 5000;
+  int get nudgeMs => span > 10000 ? 100 : span > 1000 ? 10 : 1;
+  String get nudgeLabel => '${nudgeMs} ms';
   int get minimum => total < 100 ? total : 100;
   double get span => total / zoom;
   bool get canEdit => !busy && total > 0;
@@ -101,7 +118,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
       if (next == position) return;
       setState(() {
         position = next;
-        if (dragTarget == null && (position < windowStart || position > windowStart + span)) {
+        if (dragTarget == null && span >= 1000 && (position < windowStart || position > windowStart + span)) {
           centerWindow(position);
         }
       });
@@ -162,7 +179,46 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
     } catch (_) {
       // Timing and playback controls remain usable without a waveform.
     } finally {
-      if (mounted) setState(() => waveformLoading = false);
+      if (mounted) {
+        setState(() => waveformLoading = false);
+        scheduleDetail();
+      }
+    }
+  }
+
+  // One bounded native decode at a time. Ignore old results if the view moved.
+  void scheduleDetail() {
+    detailTimer?.cancel();
+    if (!mounted || !wantsDetail || hasDetail || waveformLoading || detailRequesting) return;
+    if (detailFailed && failedFrom == viewFrom && failedUntil == viewUntil) return;
+    detailTimer = Timer(const Duration(milliseconds: 180), () => unawaited(loadDetail()));
+  }
+
+  Future<void> loadDetail() async {
+    if (!mounted || !wantsDetail || hasDetail || waveformLoading || detailRequesting) return;
+    final from = viewFrom, until = viewUntil;
+    if (until <= from || until - from > 30000000) return;
+    detailRequesting = true;
+    try {
+      final data = await const MethodChannel('audioxpert/soundboard_support')
+          .invokeListMethod<num>('readWaveformRange', {
+            'path': widget.path, 'fromUs': from, 'untilUs': until,
+          }).timeout(const Duration(seconds: 13));
+      if (!mounted) return;
+      if (viewFrom == from && viewUntil == until && wantsDetail) {
+        final values = (data ?? []).map((v) => v.toDouble()).toList(growable: false);
+        if (values.isEmpty || values.length.isOdd) throw StateError('Missing waveform detail');
+        setState(() {
+          detailWave = values; detailFrom = from; detailUntil = until; detailFailed = false;
+        });
+      }
+    } catch (_) {
+      if (mounted && viewFrom == from && viewUntil == until) {
+        setState(() { detailFailed = true; failedFrom = from; failedUntil = until; });
+      }
+    } finally {
+      detailRequesting = false;
+      if (mounted) scheduleDetail();
     }
   }
 
@@ -192,6 +248,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
 
   void centerWindow(int at) {
     windowStart = (at - span / 2).clamp(0.0, total - span).toDouble();
+    scheduleDetail();
   }
 
   Future<void> reopenFull() async {
@@ -386,7 +443,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
   void changeZoom(int value) {
     if (total == 0) return;
     setState(() {
-      zoom = value.clamp(1, 32).toInt();
+      zoom = value.clamp(1, maxZoom).toInt();
       centerWindow(position);
     });
   }
@@ -442,12 +499,12 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       Row(children: [
-        Expanded(child: Text('Waveform · ${zoom}×', maxLines: 1,
+        Expanded(child: Text(zoom <= 32 ? 'Waveform · ${zoom}×' : 'Waveform · ${(span / (span >= 1000 ? 1000 : 1)).toStringAsFixed(span >= 1000 ? 1 : 0)} ${span >= 1000 ? 's' : 'ms'}', maxLines: 1,
           overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12))),
         IconButton(tooltip: 'Zoom out', onPressed: zoom == 1 ? null : () => changeZoom(zoom ~/ 2),
           constraints: const BoxConstraints(minWidth: 44, minHeight: 44), padding: EdgeInsets.zero,
           icon: const Icon(Icons.zoom_out, size: 20)),
-        IconButton(tooltip: 'Zoom in', onPressed: zoom == 32 ? null : () => changeZoom(zoom * 2),
+        IconButton(tooltip: 'Zoom in', onPressed: zoom >= maxZoom ? null : () => changeZoom(zoom * 2),
           constraints: const BoxConstraints(minWidth: 44, minHeight: 44), padding: EdgeInsets.zero,
           icon: const Icon(Icons.zoom_in, size: 20)),
         TextButton(onPressed: zoom == 1 ? null : () => changeZoom(1), child: const Text('Fit')),
@@ -471,7 +528,8 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
           onHorizontalDragCancel: finishDrag,
           child: SizedBox(height: height, width: width, child: CustomPaint(
             painter: _TrimWaveformPainter(waveform, total, start, end, position,
-              windowStart, span, dark, blue, green, red),
+              windowStart, span, dark, blue, green, red,
+              hasDetail ? detailWave : const <double>[], sampleDetail),
           )),
         );
       }),
@@ -493,13 +551,21 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
           child: Slider(
             value: windowStart.clamp(0.0, total - span).toDouble(),
             max: total - span,
-            onChanged: (v) => setState(() => windowStart = v),
+            onChanged: (v) {
+              setState(() => windowStart = v);
+              scheduleDetail();
+            },
             semanticFormatterCallback: (v) => 'Waveform view ${trimTime(v.round())}',
           ),
         )),
       ]),
-      if (waveformLoading || waveform.isEmpty || total > 120000)
-        Text(waveformLoading ? 'Analyzing audio…'
+      if (wantsDetail || waveformLoading || waveform.isEmpty || total > 120000)
+        Text(sampleDetail ? 'PCM samples · first channel · 1 ms trim controls'
+          : hasDetail ? 'Detailed waveform · original PCM peaks'
+          : wantsDetail && detailFailed && failedFrom == viewFrom && failedUntil == viewUntil
+            ? 'Detail unavailable · overview only'
+          : wantsDetail ? 'Reading detailed waveform…'
+          : waveformLoading ? 'Analyzing audio…'
           : waveform.isEmpty ? 'Waveform unavailable. Use time controls.'
           : 'Sampled waveform · listen for exact cuts.',
           style: const TextStyle(fontSize: 10)),
@@ -533,8 +599,8 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
         ]),
     );
     Widget nudge(bool earlier) => IconButton(
-      tooltip: earlier ? 'Earlier by 0.1 second' : 'Later by 0.1 second',
-      onPressed: canEdit ? () => setPoint(first, value + (earlier ? -100 : 100), reveal: true) : null,
+      tooltip: earlier ? 'Earlier by $nudgeLabel' : 'Later by $nudgeLabel',
+      onPressed: canEdit ? () => setPoint(first, value + (earlier ? -nudgeMs : nudgeMs), reveal: true) : null,
       constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
       padding: EdgeInsets.zero, iconSize: 20, color: color,
       icon: Icon(earlier ? Icons.remove : Icons.add),
@@ -586,6 +652,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
       if (mounted) setState(() {
         start = 0; end = total; position = 0;
         zoom = 1; windowStart = 0; loop = false; error = null;
+        detailTimer?.cancel();
       });
     } catch (_) {
       if (mounted) setState(() => error = 'Could not reset audio.');
@@ -599,6 +666,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
     unawaited(subscription?.cancel() ?? Future<void>.value());
     playRequested = false;
     positionTimer?.cancel();
+    detailTimer?.cancel();
     unawaited(player.dispose().catchError((Object _) {}));
     super.dispose();
   }
@@ -704,7 +772,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
             const SizedBox(height: 5),
             pointCard(false),
             const SizedBox(height: 3),
-            Text('Tap time to edit · −/+ adjusts 0.1s',
+            Text('Tap time to edit · −/+ adjusts $nudgeLabel',
               textAlign: TextAlign.center, style: const TextStyle(fontSize: 10)),
           ],
           if (error != null) Padding(padding: const EdgeInsets.only(top: 4),
@@ -808,12 +876,15 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
 
 class _TrimWaveformPainter extends CustomPainter {
   const _TrimWaveformPainter(this.peaks, this.total, this.start, this.end,
-    this.position, this.windowStart, this.span, this.dark, this.blue, this.green, this.red);
+    this.position, this.windowStart, this.span, this.dark, this.blue, this.green, this.red,
+    this.detail, this.samples);
   final List<double> peaks;
   final int total, start, end, position;
   final double windowStart, span;
   final bool dark;
   final Color blue, green, red;
+  final List<double> detail;
+  final bool samples;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -849,7 +920,34 @@ class _TrimWaveformPainter extends CustomPainter {
       canvas.drawLine(Offset(dx, top), Offset(dx, bottom), grid);
     }
     canvas.drawLine(Offset(0, center), Offset(width, center), grid);
-    if (peaks.isNotEmpty) {
+    if (detail.isNotEmpty) {
+      final pen = Paint()..strokeWidth = 1.2..strokeCap = StrokeCap.round;
+      if (samples) {
+        Offset? previous;
+        for (var i = 0; i + 1 < detail.length; i += 2) {
+          final dx = safe(detail[i] * width);
+          final time = windowStart + detail[i] * span;
+          final point = Offset(dx, center - detail[i + 1].clamp(-1.0, 1.0).toDouble() * amplitude);
+          pen.color = time >= start && time <= end ? blue : muted;
+          if (previous != null) canvas.drawLine(previous, point, pen);
+          if (detail.length <= width * 2) canvas.drawCircle(point, 1.6, pen);
+          previous = point;
+        }
+      } else {
+        final count = detail.length ~/ 2;
+        for (var i = 0; i < count; i++) {
+          final low = detail[i * 2], high = detail[i * 2 + 1];
+          if (low > 1 || high > 1) continue; // No decoded samples in this bin.
+          final fraction = (i + .5) / count;
+          final dx = width * fraction;
+          final time = windowStart + fraction * span;
+          pen.color = time >= start && time <= end ? blue : muted;
+          pen.strokeWidth = (width / count).clamp(.75, 2.0).toDouble();
+          canvas.drawLine(Offset(dx, center - high * amplitude),
+            Offset(dx, center - low * amplitude), pen);
+        }
+      }
+    } else if (peaks.isNotEmpty) {
       final first = (windowStart / total * peaks.length).floor().clamp(0, peaks.length - 1).toInt();
       final last = ((windowStart + span) / total * peaks.length).ceil().clamp(first + 1, peaks.length).toInt();
       final step = total / peaks.length / span * width;
@@ -898,8 +996,11 @@ class _TrimWaveformPainter extends CustomPainter {
       canvas.drawPath(pointer, paint..style = PaintingStyle.fill);
     }
     for (var i = 0; i <= 4; i++) {
-      label(trimTime((windowStart + span * i / 4).round()).split('.').first,
-        width * i / 4, bottom + 8, muted, font: 9);
+      final at = windowStart + span * i / 4;
+      final tick = span < 20 ? '${at.toStringAsFixed(2)}ms'
+          : span < 5000 ? trimTime(at.round()) : trimTime(at.round()).split('.').first;
+      if (span < 5000 && i.isOdd) continue;
+      label(tick, width * i / 4, bottom + 8, muted, font: 9);
     }
   }
 
@@ -907,5 +1008,6 @@ class _TrimWaveformPainter extends CustomPainter {
   bool shouldRepaint(covariant _TrimWaveformPainter old) =>
     old.peaks != peaks || old.total != total || old.start != start || old.end != end ||
     old.position != position || old.windowStart != windowStart || old.span != span ||
+    old.detail != detail || old.samples != samples ||
     old.dark != dark || old.blue != blue || old.green != green || old.red != red;
 }
