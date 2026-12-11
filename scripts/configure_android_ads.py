@@ -241,6 +241,7 @@ import io.flutter.plugin.common.EventChannel
 class MainActivity : FlutterActivity() {
     private val backup by lazy { SoundboardBackup(this) }
     private val audioLibrary by lazy { SoundboardAudioLibrary(this) }
+    private val premiumEqs = mutableMapOf<Int, android.media.audiofx.Equalizer>()
     private var remoteAdsChannel: EventChannel? = null
     private var remoteAds: SoundboardRemoteAds? = null
 
@@ -274,6 +275,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        premiumEqs.values.forEach { try { it.release() } catch (_: Exception) {} }
+        premiumEqs.clear()
         remoteAdsChannel?.setStreamHandler(null)
         remoteAds?.close()
         remoteAdsChannel = null
@@ -316,6 +319,43 @@ class MainActivity : FlutterActivity() {
                     }
                     "listAudio" -> audioLibrary.list(call.argument<Boolean>("requestPermission") == true, result)
                     "copyLibraryAudio" -> audioLibrary.copy(call.argument<String>("uri"), call.argument<String>("destination"), result)
+                    "setPremiumEq" -> {
+                        val session = call.argument<Int>("session") ?: 0
+                        val bass = (call.argument<Double>("bass") ?: 0.0).coerceIn(-6.0, 6.0)
+                        val mid = (call.argument<Double>("mid") ?: 0.0).coerceIn(-6.0, 6.0)
+                        val treble = (call.argument<Double>("treble") ?: 0.0).coerceIn(-6.0, 6.0)
+                        var effect: android.media.audiofx.Equalizer? = null
+                        try {
+                            require(session > 0)
+                            premiumEqs.remove(session)?.release()
+                            val eq = android.media.audiofx.Equalizer(0, session)
+                            effect = eq
+                            val range = eq.bandLevelRange
+                            require(eq.numberOfBands > 0 && eq.hasControl())
+                            for (i in 0 until eq.numberOfBands.toInt()) {
+                                val hz = eq.getCenterFreq(i.toShort()) / 1000.0
+                                val db = when {
+                                    hz <= 250 -> bass
+                                    hz >= 4000 -> treble
+                                    hz <= 1000 -> bass + (mid - bass) * (kotlin.math.ln(hz / 250.0) / kotlin.math.ln(4.0))
+                                    else -> mid + (treble - mid) * (kotlin.math.ln(hz / 1000.0) / kotlin.math.ln(4.0))
+                                }
+                                val level = (db * 100).toInt().coerceIn(range[0].toInt(), range[1].toInt()).toShort()
+                                eq.setBandLevel(i.toShort(), level)
+                            }
+                            check(eq.setEnabled(true) == android.media.audiofx.AudioEffect.SUCCESS)
+                            premiumEqs[session] = eq
+                            result.success(true)
+                        } catch (_: Exception) {
+                            try { effect?.release() } catch (_: Exception) {}
+                            result.success(false)
+                        }
+                    }
+                    "releasePremiumEq" -> {
+                        val session = call.argument<Int>("session") ?: 0
+                        try { premiumEqs.remove(session)?.release() } catch (_: Exception) {}
+                        result.success(null)
+                    }
                     "readWaveform" -> SoundboardWaveform.read(this, call.argument<String>("path"), result)
                     "validateAudio" -> {
                         val path = call.argument<String>("path")
