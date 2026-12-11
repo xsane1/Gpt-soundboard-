@@ -6,10 +6,14 @@ class MetalChassisPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final grain = Paint()..color = const Color(0x0bffffff)..strokeWidth = .5;
-    for (double y = 0; y < size.height; y += 3) {
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), grain);
-    }
+    // Smooth satin metal with a restrained machined edge, no grain stripes.
+    if (size.width < 12 || size.height < 12) return;
+    final edge = (Offset.zero & size).deflate(.8);
+    final rim = Paint()..style = PaintingStyle.stroke..strokeWidth = .8
+      ..shader = const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
+        colors: [Color(0xbbe8ebed), Color(0x00777d81), Color(0xaa181c20)],
+        stops: [0, .45, 1]).createShader(edge);
+    canvas.drawRRect(RRect.fromRectAndRadius(edge, const Radius.circular(16)), rim);
     // Only the header/bank chassis has screws, never the advertisement footer.
     for (final y in <double>[5, 69, 116]) {
       if (y + 4 >= size.height || size.width < 100) continue;
@@ -71,22 +75,19 @@ class MetalPadPainter extends CustomPainter {
     final rect = Rect.fromLTRB(2, 1.5 + 2 * travel, size.width - 2, size.height - 2.5);
     final cap = RRect.fromRectAndRadius(rect, const Radius.circular(5.5));
     p.shader = const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
-      colors: [Color(0xff62666a), Color(0xff34373a), Color(0xff252729)],
-      stops: [0, .32, 1]).createShader(rect);
+      colors: [Color(0xff46494c), Color(0xff333639), Color(0xff2b2e31), Color(0xff24272a)],
+      stops: [0, .22, .84, 1]).createShader(rect);
     canvas.drawRRect(cap, p);
     p.shader = null;
     p.style = PaintingStyle.stroke;
     p.strokeWidth = .7;
-    canvas.drawRRect(cap.deflate(.5), p..color = const Color(0xff777c80));
+    p.shader = const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
+      colors: [Color(0xff919599), Color(0xff5c6063), Color(0xff26292c)]).createShader(rect);
+    canvas.drawRRect(cap.deflate(.5), p);
+    p.shader = null;
     p.style = PaintingStyle.fill;
-    final top = rect.top + 2;
     canvas.save();
     canvas.clipRRect(cap);
-    p.color = const Color(0x0cffffff);
-    p.strokeWidth = .5;
-    for (double y = top; y < rect.bottom - 2; y += 3.2) {
-      canvas.drawLine(Offset(rect.left + 2, y), Offset(rect.right - 2, y), p);
-    }
     final bevel = Rect.fromLTRB(rect.left, rect.bottom - 4, rect.right, rect.bottom);
     p.shader = const LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
       colors: [Color(0x00111416), Color(0xff111416)]).createShader(bevel);
@@ -95,10 +96,10 @@ class MetalPadPainter extends CustomPainter {
     canvas.restore();
 
     // Indicator lives in the recessed slot. No light on the cap, label or border.
-    final slot = Rect.fromLTWH(size.width * .16, size.height - 9, size.width * .68, 5);
+    final slot = Rect.fromLTWH(size.width * .30, size.height - 11, size.width * .40, 5);
     final well = RRect.fromRectAndRadius(slot, const Radius.circular(2));
     canvas.drawRRect(well, p..color = const Color(0xff111516));
-    final led = Rect.fromLTWH(slot.left + 1.4, slot.top + 1.4, slot.width - 2.8, 2.2);
+    final led = Rect.fromLTWH(slot.left + 1, slot.top + 1, slot.width - 2, 2.4);
     final a = playing ? .13 + .87 * Curves.easeInOut.transform(pulse?.value ?? 1) : 0.0;
     final low = Color.lerp(const Color(0xff272e29), const Color(0xff206037), a)!;
     final high = Color.lerp(const Color(0xff272e29), const Color(0xffb0ffc6), a)!;
@@ -124,7 +125,7 @@ class MetalKeyFace extends StatelessWidget {
   Widget build(BuildContext context) => CustomPaint(
     painter: _MetalKeyPainter(travel: travel, enabled: enabled, lcd: lcd, signal: signal),
     child: Padding(
-      padding: EdgeInsets.fromLTRB(3, 2 + 2 * travel, 3, signal != null ? 7 : 3),
+      padding: EdgeInsets.fromLTRB(3, (lcd ? 8 : 2) + 2 * travel, 3, !lcd && signal != null ? 7 : 3),
       child: Center(child: child),
     ),
   );
@@ -146,23 +147,41 @@ class _MetalKeyPainter extends CustomPainter {
     final face = Rect.fromLTRB(1.5, 1.5 + 2 * travel, size.width - 1.5, size.height - 3);
     final rr = RRect.fromRectAndRadius(face, const Radius.circular(3));
     p.shader = LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
-      colors: lcd ? const [Color(0xff08161d), Color(0xff0d252d)] :
-        enabled ? const [Color(0xff565b60), Color(0xff34383c), Color(0xff272b2e)] :
+      colors: lcd ? const [Color(0xff08191b), Color(0xff102d2b)] :
+        enabled ? const [Color(0xff3e4246), Color(0xff24272a), Color(0xff292c2f), Color(0xff1b1e21)] :
         const [Color(0xff3d4144), Color(0xff292d30)]).createShader(face);
     canvas.drawRRect(rr, p);
     p.shader = null;
     p.style = PaintingStyle.stroke;
     p.strokeWidth = .65;
-    canvas.drawRRect(rr.deflate(.25), p..color = lcd ? const Color(0xff222f34) : const Color(0xff777c80));
+    p.shader = const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
+      colors: [Color(0xff8b9093), Color(0xff34383b), Color(0xff16191b)]).createShader(face);
+    canvas.drawRRect(rr.deflate(.25), p);
+    p.shader = null;
     p.style = PaintingStyle.fill;
-    if (lcd) {
-      p.color = const Color(0x11000000);
-      p.strokeWidth = .5;
-      for (double y = face.top + 2; y < face.bottom; y += 3) {
-        canvas.drawLine(Offset(face.left + 1, y), Offset(face.right - 1, y), p);
-      }
+    if (lcd && face.width > 20 && face.height > 12) {
+      // A recessed light pipe fitted inside the upper LCD lip. The glow
+      // is clipped to the display, never painted on the metal chassis.
+      canvas.save();
+      canvas.clipRRect(rr);
+      final slot = Rect.fromLTRB(face.left + 5, face.top + 1.6,
+        face.right - 5, face.top + 5.6);
+      canvas.drawRRect(RRect.fromRectAndRadius(slot, const Radius.circular(1.8)),
+        p..color = const Color(0xff050d0d));
+      final core = slot.deflate(.8);
+      final tint = !enabled ? const Color(0xff38514a) :
+        signal != null ? const Color(0xff8dffaf) : const Color(0xff66d9b9);
+      final spill = Rect.fromLTRB(core.left, core.top, core.right, core.bottom + 7);
+      p.shader = LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
+        colors: [tint.withAlpha(enabled ? 68 : 16), tint.withAlpha(0)]).createShader(spill);
+      canvas.drawRect(spill, p);
+      p.shader = LinearGradient(colors: [tint.withAlpha(100), tint, tint.withAlpha(100)])
+        .createShader(core);
+      canvas.drawRRect(RRect.fromRectAndRadius(core, const Radius.circular(1)), p);
+      p.shader = null;
+      canvas.restore();
     }
-    if (signal != null) {
+    if (!lcd && signal != null) {
       final w = (size.width * .26).clamp(5.0, 20.0).toDouble();
       final slot = Rect.fromLTWH((size.width - w) / 2, size.height - 6, w, 2);
       canvas.drawRRect(RRect.fromRectAndRadius(slot, const Radius.circular(1)),
