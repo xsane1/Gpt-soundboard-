@@ -59,48 +59,16 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
   int total = 0, start = 0, end = 0, position = 0;
   int clipOffset = 0, clipEnd = 0;
   bool get rangePending => clipped && (clipOffset != start || clipEnd != end);
-  int zoom = 1;
-  double windowStart = 0;
   bool busy = true, playing = false, clipped = false, loop = false;
   bool waveformLoading = true;
-  Timer? waveformProgressTimer, initialFocusTimer, waveformRetryTimer;
-  bool waveformProgressReading = false, waveformInteracted = false;
-  bool waveformRequesting = false, waveformRetryPending = false;
-  int waveformAttempts = 0;
-  static const int maxWaveformAttempts = 4;
-  static const int maxDetailAttempts = 4;
-  int detailAttempts = 0;
-  int attemptFrom = -1, attemptUntil = -1;
-  DateTime? detailRetryAfter;
-  // This state is only for analysis. It must never control audio playback,
-  // trim bounds, the saved selection or the seek position.
-  bool get overviewUsable => waveform.any((v) => v >= 0);
-  bool get overviewNeedsRetry => !overviewUsable || waveform.length < 1024;
   bool draggingCursor = false;
   String? dragTarget;
   double handleDragOriginX = 0;
   int handleDragOriginMs = 0;
   String? error;
   List<double> waveform = const [];
-  List<double> detailWave = const [];
-  Timer? detailTimer;
-  bool detailRequesting = false, detailFailed = false;
-  int detailFrom = -1, detailUntil = -1;
-  int failedFrom = -1, failedUntil = -1;
-  int get maxZoom {
-    var value = 1;
-    while (value < 1073741824 && total / (value * 2) >= 1) { value *= 2; }
-    return value;
-  }
-  int get viewFrom => (windowStart * 1000).round();
-  int get viewUntil => ((windowStart + span) * 1000).round();
-  bool get wantsDetail => zoom > 1 && total > 0 && span <= 30000;
-  bool get hasDetail => wantsDetail && detailWave.isNotEmpty && detailFrom == viewFrom && detailUntil == viewUntil;
-  bool get sampleDetail => hasDetail && detailUntil - detailFrom <= 5000;
-  int get nudgeMs => span > 10000 ? 100 : span > 1000 ? 10 : 1;
-  String get nudgeLabel => '${nudgeMs} ms';
   int get minimum => total < 100 ? total : 100;
-  double get span => total / zoom;
+  double get span => total.toDouble();
   bool get canEdit => !busy && total > 0;
   bool get dark => Theme.of(context).brightness == Brightness.dark;
   Color get blue => dark ? const Color(0xff9bbaff) : const Color(0xff315baf);
@@ -131,12 +99,10 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
       if (next == position) return;
       setState(() {
         position = next;
-        if (dragTarget == null && span >= 1000 && (position < windowStart || position > windowStart + span)) {
-          centerWindow(position);
-        }
       });
     });
     unawaited(load());
+    // One lightweight waveform read per editor opening. No retry or zoom analysis.
     unawaited(loadWaveform());
   }
 
@@ -172,7 +138,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
       await player.pause().timeout(const Duration(seconds: 4));
       await player.seek(Duration.zero).timeout(const Duration(seconds: 5));
       if (!mounted || !playRequested || !loop) return;
-      setState(() { position = clipOffset; centerWindow(clipOffset); });
+      setState(() { position = clipOffset; });
       startPlayback();
     } catch (_) {
       if (mounted) setState(() { playRequested = false; error = 'Could not repeat selection.'; });
@@ -181,140 +147,19 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
     }
   }
 
-  void acceptWaveform(List<num> values, {bool finalResult = false}) {
-    if (!mounted || values.isEmpty) return;
-    final next = values.map((v) => v.isFinite
-        ? v.toDouble().clamp(-1.0, 1.0).toDouble() : -1.0).toList(growable: false);
-    final known = next.where((v) => v >= 0).length;
-    if (known == 0) return;
-    // Never replace a usable full timeline with an incomplete retry.
-    final previousKnown = waveform.where((v) => v >= 0).length;
-    final nextCoverage = known / next.length;
-    final previousCoverage = waveform.isEmpty ? 0.0 : previousKnown / waveform.length;
-    if (previousKnown > 0 && nextCoverage + .001 < previousCoverage &&
-        !(finalResult && next.length >= 1024 && nextCoverage >= .95)) return;
-    if (waveform.length >= 1024 && next.length < 1024 && previousCoverage >= .95) return;
-    setState(() => waveform = next);
-  }
-
-  Future<void> readWaveformProgress() async {
-    if (!mounted || !waveformRequesting || waveformProgressReading) return;
-    waveformProgressReading = true;
-    try {
-      final values = await const MethodChannel('audioxpert/soundboard_support')
-          .invokeListMethod<num>('readWaveformProgress', {'path': widget.path})
-          .timeout(const Duration(seconds: 2));
-      if (!mounted || !waveformRequesting || values == null) return;
-      acceptWaveform(values);
-    } catch (_) {
-      // Progress polling is optional; it never changes the trim state.
-    } finally {
-      waveformProgressReading = false;
-    }
-  }
-
-  void scheduleOverviewRetry() {
-    waveformRetryTimer?.cancel();
-    if (!mounted || waveformAttempts >= maxWaveformAttempts) return;
-    final delay = Duration(seconds: 2 * (1 << (waveformAttempts - 1).clamp(0, 3).toInt()));
-    setState(() => waveformRetryPending = true);
-    waveformRetryTimer = Timer(delay, () {
-      if (mounted) unawaited(loadWaveform());
-    });
-  }
-
   Future<void> loadWaveform() async {
-    if (!mounted || waveformRequesting) return;
-    waveformRetryTimer?.cancel();
-    waveformProgressTimer?.cancel();
-    waveformRequesting = true;
-    waveformAttempts++;
-    setState(() { waveformLoading = true; waveformRetryPending = false; });
-    waveformProgressTimer = Timer.periodic(const Duration(milliseconds: 500),
-      (_) => unawaited(readWaveformProgress()));
-    var failed = false;
     try {
       final values = await const MethodChannel('audioxpert/soundboard_support')
           .invokeListMethod<num>('readWaveform', {'path': widget.path})
-          .timeout(const Duration(seconds: 145));
+          .timeout(const Duration(seconds: 30));
       if (!mounted) return;
-      if (values != null) acceptWaveform(values, finalResult: true);
-      failed = values == null || !values.any((v) => v.isFinite && v >= 0);
+      setState(() => waveform = (values ?? []).map((v) =>
+        v.toDouble().clamp(0.0, 1.0).toDouble()).toList());
     } catch (e) {
-      failed = true;
-      debugPrint('Soundboard waveform overview: $e');
-      // Keep any already decoded data visible.
+      debugPrint('Soundboard waveform: $e');
+      // One attempt only. Timing and playback stay available.
     } finally {
-      waveformRequesting = false;
-      waveformProgressTimer?.cancel();
-      if (mounted) {
-        setState(() => waveformLoading = false);
-        if (failed || overviewNeedsRetry) scheduleOverviewRetry();
-        scheduleDetail();
-      }
-    }
-  }
-
-  // Bounded retries per visible range. Scrolling invalidates stale results
-  // and starts a new retry budget; playback and cut points stay untouched.
-  void scheduleDetail() {
-    detailTimer?.cancel();
-    if (!mounted || !wantsDetail || hasDetail || detailRequesting) return;
-    if (attemptFrom != viewFrom || attemptUntil != viewUntil) {
-      attemptFrom = viewFrom; attemptUntil = viewUntil;
-      detailAttempts = 0;
-      detailRetryAfter = null;
-    }
-    if (detailAttempts >= maxDetailAttempts) return;
-    var delay = const Duration(milliseconds: 180);
-    final retry = detailRetryAfter;
-    if (retry != null) {
-      final remaining = retry.difference(DateTime.now());
-      if (remaining > delay) delay = remaining;
-    }
-    detailTimer = Timer(delay, () => unawaited(loadDetail()));
-  }
-
-  Future<void> loadDetail() async {
-    if (!mounted || !wantsDetail || hasDetail || detailRequesting) return;
-    final from = viewFrom, until = viewUntil;
-    if (until <= from || until - from > 30000000) return;
-    if (attemptFrom != from || attemptUntil != until) {
-      attemptFrom = from; attemptUntil = until;
-      detailAttempts = 0;
-      detailRetryAfter = null;
-    }
-    if (detailAttempts >= maxDetailAttempts) return;
-    detailRequesting = true;
-    detailAttempts++;
-    try {
-      final data = await const MethodChannel('audioxpert/soundboard_support')
-          .invokeListMethod<num>('readWaveformRange', {
-            'path': widget.path, 'fromUs': from, 'untilUs': until,
-          }).timeout(const Duration(seconds: 13));
-      if (!mounted) return;
-      if (viewFrom == from && viewUntil == until && wantsDetail) {
-        final values = (data ?? []).map((v) => v.toDouble()).toList(growable: false);
-        if (values.isEmpty || values.length.isOdd ||
-            !values.any((v) => v.isFinite && v >= -1 && v <= 1)) {
-          throw StateError('Missing waveform detail');
-        }
-        setState(() {
-          detailWave = values; detailFrom = from; detailUntil = until; detailFailed = false;
-          detailRetryAfter = null;
-        });
-      }
-    } catch (e) {
-      debugPrint('Soundboard waveform detail: $e');
-      if (mounted && viewFrom == from && viewUntil == until) {
-        setState(() {
-          detailFailed = true; failedFrom = from; failedUntil = until;
-          detailRetryAfter = DateTime.now().add(Duration(seconds: 1 << detailAttempts));
-        });
-      }
-    } finally {
-      detailRequesting = false;
-      if (mounted) scheduleDetail();
+      if (mounted) setState(() => waveformLoading = false);
     }
   }
 
@@ -335,31 +180,11 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
         position = total ~/ 2;
       });
       await player.seek(Duration(milliseconds: position));
-      // A cold long track need not finish its full scan before precise cuts.
-      // Cached tracks and short clips retain the normal Fit view.
-      if (mounted && total > 120000 && waveformLoading) {
-        initialFocusTimer = Timer(const Duration(milliseconds: 350), () {
-          if (!mounted || !waveformLoading || waveformInteracted || zoom != 1 || busy) return;
-          var focusedZoom = 1;
-          while (total / focusedZoom > 20000 && focusedZoom < maxZoom) {
-            focusedZoom *= 2;
-          }
-          setState(() {
-            zoom = focusedZoom;
-            centerWindow(position);
-          });
-        });
-      }
     } catch (_) {
       if (mounted) setState(() => error = 'Could not read audio duration.');
     } finally {
       if (mounted) setState(() => busy = false);
     }
-  }
-
-  void centerWindow(int at) {
-    windowStart = (at - span / 2).clamp(0.0, total - span).toDouble();
-    scheduleDetail();
   }
 
   Future<void> reopenFull() async {
@@ -374,7 +199,6 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
 
   Future<void> playMode(bool selection) async {
     if (busy || total == 0) return;
-    waveformInteracted = true;
     final stopOnly = (playing || playRequested) && clipped == selection;
     playRequested = false;
     setState(() { busy = true; error = null; });
@@ -407,7 +231,6 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
       }
       await player.setVolume(widget.volume);
       if (!mounted) return;
-      centerWindow(position);
       playRequested = true;
       startPlayback();
     } catch (_) {
@@ -428,7 +251,6 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
     setState(() {
       busy = true;
       position = target.clamp(keepSelection ? start : 0, keepSelection ? end - 1 : total).toInt();
-      if (position < windowStart || position > windowStart + span) centerWindow(position);
     });
     try {
       if (!keepSelection) await reopenFull();
@@ -489,8 +311,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
       if (!mounted) return;
       setState(() {
         position = resumeAt;
-        if (position < windowStart || position > windowStart + span) centerWindow(position);
-      });
+        });
       startPlayback();
     } catch (_) {
       playRequested = false;
@@ -505,15 +326,12 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
 
   void setPoint(bool first, int value, {bool reveal = false}) {
     if (!canEdit) return;
-    waveformInteracted = true;
     setState(() {
       if (first) {
         start = value.clamp(0, end - minimum).toInt();
       } else {
         end = value.clamp(start + minimum, total).toInt();
       }
-      final at = first ? start : end;
-      if (reveal && (at < windowStart || at > windowStart + span)) centerWindow(at);
     });
     if (dragTarget != 'start' && dragTarget != 'end') unawaited(applyLiveRange());
   }
@@ -553,23 +371,13 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
     if (mounted && value != null) setPoint(first, value, reveal: true);
   }
 
-  void changeZoom(int value) {
-    waveformInteracted = true;
-    if (total == 0) return;
-    setState(() {
-      zoom = value.clamp(1, maxZoom).toInt();
-      centerWindow(position);
-    });
-  }
-
   void dragWave(double x, double y, double width, double height, {bool begin = false}) {
     if (busy || total == 0 || width <= 0) return;
-    final value = (windowStart + (x / width).clamp(0.0, 1.0) * span).round()
+    final value = ((x / width).clamp(0.0, 1.0) * span).round()
         .clamp(0, total).toInt();
     if (begin) {
-      waveformInteracted = true;
-      final sx = (start - windowStart) / span * width;
-      final ex = (end - windowStart) / span * width;
+      final sx = start / span * width;
+      final ex = end / span * width;
       final centers = _trimHandleCenters(sx, ex, width);
       final a = centers[0], b = centers[1];
       final startDistance = a == null ? double.infinity : (a - x).abs();
@@ -613,18 +421,12 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
   Widget waveformView(double height) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      Row(children: [
-        Expanded(child: Text(zoom <= 32 ? 'Waveform · ${zoom}×' : 'Waveform · ${(span / (span >= 1000 ? 1000 : 1)).toStringAsFixed(span >= 1000 ? 1 : 0)} ${span >= 1000 ? 's' : 'ms'}', maxLines: 1,
-          overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12))),
-        IconButton(tooltip: 'Zoom out', onPressed: zoom == 1 ? null : () => changeZoom(zoom ~/ 2),
-          constraints: const BoxConstraints(minWidth: 44, minHeight: 44), padding: EdgeInsets.zero,
-          icon: const Icon(Icons.zoom_out, size: 20)),
-        IconButton(tooltip: 'Zoom in', onPressed: zoom >= maxZoom ? null : () => changeZoom(zoom * 2),
-          constraints: const BoxConstraints(minWidth: 44, minHeight: 44), padding: EdgeInsets.zero,
-          icon: const Icon(Icons.zoom_in, size: 20)),
-        TextButton(onPressed: zoom == 1 ? null : () => changeZoom(1), child: const Text('Fit')),
-      ]),
-      if (waveformLoading) const LinearProgressIndicator(minHeight: 2),
+      SizedBox(height: 24, child: Row(children: [
+        const Expanded(child: Text('Waveform', style: TextStyle(fontSize: 12))),
+        if (waveformLoading) const Text('Loading…', style: TextStyle(fontSize: 10))
+        else if (waveform.isEmpty) const Text('Unavailable', style: TextStyle(fontSize: 10))
+        else if (total > 120000) const Text('Overview', style: TextStyle(fontSize: 10)),
+      ])),
       LayoutBuilder(builder: (context, constraints) {
         final width = constraints.maxWidth;
         return GestureDetector(
@@ -643,67 +445,10 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
           onHorizontalDragCancel: finishDrag,
           child: SizedBox(height: height, width: width, child: CustomPaint(
             painter: _TrimWaveformPainter(waveform, total, start, end, position,
-              windowStart, span, dark, blue, green, red,
-              hasDetail ? detailWave : const <double>[], sampleDetail),
+              0.0, span, dark, blue, green, red),
           )),
         );
       }),
-      if (zoom > 1) Row(children: [
-        Icon(Icons.swap_horiz, size: 16, color: blue),
-        const SizedBox(width: 4),
-        Flexible(child: Text('Scroll',
-          style: TextStyle(color: blue, fontSize: 11,
-            fontWeight: FontWeight.w600, fontStyle: FontStyle.normal))),
-        Expanded(flex: 3, child: SliderTheme(
-          data: SliderTheme.of(context).copyWith(
-            trackHeight: 5,
-            activeTrackColor: dark ? const Color(0xff9bbaff) : const Color(0xff315baf),
-            inactiveTrackColor: dark ? const Color(0xff52627d) : const Color(0xff939fb2),
-            thumbColor: dark ? const Color(0xffb8ceff) : const Color(0xff315baf),
-            overlayColor: blue.withAlpha(32),
-            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 10),
-          ),
-          child: Slider(
-            value: windowStart.clamp(0.0, total - span).toDouble(),
-            max: total - span,
-            onChanged: (v) {
-              waveformInteracted = true;
-              setState(() => windowStart = v);
-              scheduleDetail();
-            },
-            semanticFormatterCallback: (v) => 'Waveform view ${trimTime(v.round())}',
-          ),
-        )),
-      ]),
-      if (wantsDetail || waveformLoading || waveformRetryPending || waveform.isEmpty || waveform.length < 1024 || waveform.any((v) => v < 0))
-        Text(sampleDetail ? 'PCM samples · first channel · 1 ms trim controls'
-          : hasDetail ? (waveformLoading ? 'Detail ready · full waveform loading' : 'Detailed waveform · original PCM peaks')
-          : wantsDetail && detailFailed && failedFrom == viewFrom && failedUntil == viewUntil
-            ? (detailAttempts < maxDetailAttempts ? 'Retrying detail in background…' : 'Detail unavailable · overview only')
-          : wantsDetail ? 'Reading detailed waveform…'
-          : waveformLoading ? (waveform.isEmpty ? 'Loading waveform…' : 'Quick overview · refining audio…')
-          : waveformRetryPending ? 'Retrying waveform in background…'
-          : waveform.isEmpty ? 'Waveform unavailable. Retry or zoom for detail.'
-          : waveform.length < 1024 ? 'Approximate overview · zoom for exact cuts.'
-          : waveform.any((v) => v < 0) ? 'Partial waveform · zoom for exact cuts.'
-          : 'Waveform overview · zoom for precise cuts.',
-          style: const TextStyle(fontSize: 10)),
-      if (!waveformLoading && !waveformRetryPending &&
-          ((overviewNeedsRetry && waveformAttempts >= maxWaveformAttempts) ||
-           (wantsDetail && detailFailed && detailAttempts >= maxDetailAttempts)))
-        Align(alignment: Alignment.centerLeft, child: TextButton.icon(
-          onPressed: () {
-            if (wantsDetail && detailFailed) {
-              setState(() { detailFailed = false; detailAttempts = 0; detailRetryAfter = null; });
-              scheduleDetail();
-            } else {
-              waveformAttempts = 0;
-              unawaited(loadWaveform());
-            }
-          },
-          icon: const Icon(Icons.refresh, size: 16),
-          label: const Text('Retry waveform'),
-        )),
     ],
   );
 
@@ -734,8 +479,8 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
         ]),
     );
     Widget nudge(bool earlier) => IconButton(
-      tooltip: earlier ? 'Earlier by $nudgeLabel' : 'Later by $nudgeLabel',
-      onPressed: canEdit ? () => setPoint(first, value + (earlier ? -nudgeMs : nudgeMs), reveal: true) : null,
+      tooltip: earlier ? 'Earlier by 0.1 second' : 'Later by 0.1 second',
+      onPressed: canEdit ? () => setPoint(first, value + (earlier ? -100 : 100), reveal: true) : null,
       constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
       padding: EdgeInsets.zero, iconSize: 20, color: color,
       icon: Icon(earlier ? Icons.remove : Icons.add),
@@ -786,8 +531,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
       await player.seek(Duration.zero);
       if (mounted) setState(() {
         start = 0; end = total; position = 0;
-        zoom = 1; windowStart = 0; loop = false; error = null;
-        detailTimer?.cancel();
+        loop = false; error = null;
       });
     } catch (_) {
       if (mounted) setState(() => error = 'Could not reset audio.');
@@ -801,10 +545,6 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
     unawaited(subscription?.cancel() ?? Future<void>.value());
     playRequested = false;
     positionTimer?.cancel();
-    detailTimer?.cancel();
-    waveformProgressTimer?.cancel();
-    waveformRetryTimer?.cancel();
-    initialFocusTimer?.cancel();
     unawaited(player.dispose().catchError((Object _) {}));
     super.dispose();
   }
@@ -910,7 +650,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
             const SizedBox(height: 5),
             pointCard(false),
             const SizedBox(height: 3),
-            Text('Tap time to edit · −/+ adjusts $nudgeLabel',
+            Text('Tap time to edit · −/+ adjusts 0.1s',
               textAlign: TextAlign.center, style: const TextStyle(fontSize: 10)),
           ],
           if (error != null) Padding(padding: const EdgeInsets.only(top: 4),
@@ -977,7 +717,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
           // Resize only the waveform; keep cutting grips and touch controls
           // at usable sizes. Normal phones fit the whole editor; unusually
           // short windows and larger text retain a scrollable fallback.
-          final waveHeight = (height - (zoom > 1 ? 450 : 406))
+          final waveHeight = (height - 380)
               .clamp(96.0, 112.0).toDouble();
           final header = Row(children: [
             Expanded(child: Text('Trim Audio', maxLines: 1,
@@ -1014,15 +754,12 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
 
 class _TrimWaveformPainter extends CustomPainter {
   const _TrimWaveformPainter(this.peaks, this.total, this.start, this.end,
-    this.position, this.windowStart, this.span, this.dark, this.blue, this.green, this.red,
-    this.detail, this.samples);
+    this.position, this.windowStart, this.span, this.dark, this.blue, this.green, this.red);
   final List<double> peaks;
   final int total, start, end, position;
   final double windowStart, span;
   final bool dark;
   final Color blue, green, red;
-  final List<double> detail;
-  final bool samples;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -1058,90 +795,17 @@ class _TrimWaveformPainter extends CustomPainter {
       canvas.drawLine(Offset(dx, top), Offset(dx, bottom), grid);
     }
     canvas.drawLine(Offset(0, center), Offset(width, center), grid);
-    // Draw a solid, continuous peak envelope. Reduce the source bins to
-    // screen columns by their extrema, preserving quiet gaps and transients.
-    // A missing bin is not a silent bin: do not join across missing data.
-    final waveColor = dark ? const Color(0xff70c5f5) : const Color(0xff2476b8);
-    if (samples && detail.isNotEmpty) {
-      final pen = Paint()..strokeWidth = 1.2..strokeCap = StrokeCap.round;
-      Offset? previous;
-      for (var i = 0; i + 1 < detail.length; i += 2) {
-        final fraction = detail[i].clamp(0.0, 1.0).toDouble();
-        final time = windowStart + fraction * span;
-        final point = Offset(fraction * width,
-          center - detail[i + 1].clamp(-1.0, 1.0).toDouble() * amplitude);
-        pen.color = time >= start && time <= end ? waveColor : muted;
-        if (previous != null) canvas.drawLine(previous, point, pen);
-        if (detail.length <= width * 2) canvas.drawCircle(point, 1.6, pen);
-        previous = point;
-      }
-    } else if (detail.isNotEmpty || peaks.isNotEmpty) {
-      final isDetail = detail.isNotEmpty;
-      final count = isDetail ? detail.length ~/ 2 : peaks.length;
-      final sourceFrom = isDetail ? windowStart : 0.0;
-      final sourceSpan = isDetail ? span : total.toDouble();
-      final columns = width.ceil().clamp(1, 1200).toInt();
-      final envelope = Path();
-      final upper = <Offset>[];
-      final lower = <Offset>[];
-      void finishSegment() {
-        if (upper.isEmpty) return;
-        envelope.moveTo(upper.first.dx, upper.first.dy);
-        for (final point in upper.skip(1)) {
-          envelope.lineTo(point.dx, point.dy);
-        }
-        for (final point in lower.reversed) {
-          envelope.lineTo(point.dx, point.dy);
-        }
-        envelope.close();
-        upper.clear();
-        lower.clear();
-      }
-      final baseline = Path();
-      for (var column = 0; column < columns; column++) {
-        final dx = width * column / columns;
-        final nextX = width * (column + 1) / columns;
-        final from = windowStart + span * column / columns;
-        final to = windowStart + span * (column + 1) / columns;
-        final first = ((from - sourceFrom) / sourceSpan * count)
-            .floor().clamp(0, count - 1).toInt();
-        final last = ((to - sourceFrom) / sourceSpan * count)
-            .ceil().clamp(first + 1, count).toInt();
-        var low = 0.0, high = 0.0;
-        var seen = false;
-        for (var i = first; i < last; i++) {
-          final l = isDetail ? detail[i * 2] : -peaks[i];
-          final h = isDetail ? detail[i * 2 + 1] : peaks[i];
-          if (!l.isFinite || !h.isFinite || h > 1 || l > 1 ||
-              l < -1 || h < -1 || l > h) continue;
-          seen = true;
-          if (l < low) low = l;
-          if (h > high) high = h;
-        }
-        if (!seen) {
-          finishSegment();
-          continue;
-        }
-        upper.add(Offset(dx, center - high * amplitude));
-        upper.add(Offset(nextX, center - high * amplitude));
-        lower.add(Offset(dx, center - low * amplitude));
-        lower.add(Offset(nextX, center - low * amplitude));
-        // Real zero or sub-pixel amplitude still has a readable center line.
-        baseline.moveTo(dx, center);
-        baseline.lineTo(nextX, center);
-      }
-      finishSegment();
-      void drawEnvelope(Color color) {
-        canvas.drawPath(envelope, Paint()..color = color);
-        canvas.drawPath(baseline, Paint()..color = color
-          ..style = PaintingStyle.stroke..strokeWidth = .8);
-      }
-      drawEnvelope(muted.withAlpha(150));
-      if (right > left) {
-        canvas.save();
-        canvas.clipRect(Rect.fromLTRB(left, top, right, bottom));
-        drawEnvelope(waveColor);
-        canvas.restore();
+    if (peaks.isNotEmpty) {
+      final first = (windowStart / total * peaks.length).floor().clamp(0, peaks.length - 1).toInt();
+      final last = ((windowStart + span) / total * peaks.length).ceil().clamp(first + 1, peaks.length).toInt();
+      final step = total / peaks.length / span * width;
+      final paint = Paint()..strokeWidth = step.clamp(0.8, 3.0).toDouble()..strokeCap = StrokeCap.round;
+      for (var i = first; i < last; i++) {
+        final t = (i + .5) * total / peaks.length;
+        final dx = safe(x(t));
+        final h = (peaks[i] * amplitude).clamp(0.5, amplitude).toDouble();
+        paint.color = t >= start && t <= end ? blue : muted.withAlpha(135);
+        canvas.drawLine(Offset(dx, center - h), Offset(dx, center + h), paint);
       }
     }
     canvas.restore();
@@ -1180,11 +844,8 @@ class _TrimWaveformPainter extends CustomPainter {
       canvas.drawPath(pointer, paint..style = PaintingStyle.fill);
     }
     for (var i = 0; i <= 4; i++) {
-      final at = windowStart + span * i / 4;
-      final tick = span < 20 ? '${at.toStringAsFixed(2)}ms'
-          : span < 5000 ? trimTime(at.round()) : trimTime(at.round()).split('.').first;
-      if (span < 5000 && i.isOdd) continue;
-      label(tick, width * i / 4, bottom + 8, muted, font: 9);
+      label(trimTime((windowStart + span * i / 4).round()).split('.').first,
+        width * i / 4, bottom + 8, muted, font: 9);
     }
   }
 
@@ -1192,6 +853,5 @@ class _TrimWaveformPainter extends CustomPainter {
   bool shouldRepaint(covariant _TrimWaveformPainter old) =>
     old.peaks != peaks || old.total != total || old.start != start || old.end != end ||
     old.position != position || old.windowStart != windowStart || old.span != span ||
-    old.detail != detail || old.samples != samples ||
     old.dark != dark || old.blue != blue || old.green != green || old.red != red;
 }
