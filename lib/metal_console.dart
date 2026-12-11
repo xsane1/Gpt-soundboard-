@@ -1,4 +1,7 @@
+import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 // All hardware details are vector-painted; no bitmap textures or asset decoding.
 class MetalChassisPainter extends CustomPainter {
@@ -15,7 +18,7 @@ class MetalChassisPainter extends CustomPainter {
         stops: [0, .45, 1]).createShader(edge);
     canvas.drawRRect(RRect.fromRectAndRadius(edge, const Radius.circular(16)), rim);
     // Only the header/bank chassis has screws, never the advertisement footer.
-    for (final y in <double>[5, 69, 116]) {
+    for (final y in <double>[5, 85, 132]) {
       if (y + 4 >= size.height || size.width < 100) continue;
       for (final x in <double>[3.5, size.width - 3.5]) {
         _screw(canvas, Offset(x, y));
@@ -125,7 +128,7 @@ class MetalKeyFace extends StatelessWidget {
   Widget build(BuildContext context) => CustomPaint(
     painter: _MetalKeyPainter(travel: travel, enabled: enabled, lcd: lcd, signal: signal),
     child: Padding(
-      padding: EdgeInsets.fromLTRB(3, (lcd ? 8 : 2) + 2 * travel, 3, !lcd && signal != null ? 7 : 3),
+      padding: EdgeInsets.fromLTRB(3, 2 + 2 * travel, 3, !lcd && signal != null ? 7 : 3),
       child: Center(child: child),
     ),
   );
@@ -146,10 +149,14 @@ class _MetalKeyPainter extends CustomPainter {
       p..color = const Color(0xff16191c));
     final face = Rect.fromLTRB(1.5, 1.5 + 2 * travel, size.width - 1.5, size.height - 3);
     final rr = RRect.fromRectAndRadius(face, const Radius.circular(3));
-    p.shader = LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
-      colors: lcd ? const [Color(0xff08191b), Color(0xff102d2b)] :
-        enabled ? const [Color(0xff3e4246), Color(0xff24272a), Color(0xff292c2f), Color(0xff1b1e21)] :
-        const [Color(0xff3d4144), Color(0xff292d30)]).createShader(face);
+    p.shader = lcd
+      ? RadialGradient(radius: 1.4, colors: signal != null
+          ? const [Color(0xff3b7045), Color(0xff2b5636), Color(0xff173823)]
+          : const [Color(0xff315a38), Color(0xff244831), Color(0xff132e20)],
+          stops: const [0, .55, 1]).createShader(face)
+      : LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
+          colors: enabled ? const [Color(0xff3e4246), Color(0xff24272a), Color(0xff292c2f), Color(0xff1b1e21)] :
+            const [Color(0xff3d4144), Color(0xff292d30)]).createShader(face);
     canvas.drawRRect(rr, p);
     p.shader = null;
     p.style = PaintingStyle.stroke;
@@ -159,28 +166,6 @@ class _MetalKeyPainter extends CustomPainter {
     canvas.drawRRect(rr.deflate(.25), p);
     p.shader = null;
     p.style = PaintingStyle.fill;
-    if (lcd && face.width > 20 && face.height > 12) {
-      // A recessed light pipe fitted inside the upper LCD lip. The glow
-      // is clipped to the display, never painted on the metal chassis.
-      canvas.save();
-      canvas.clipRRect(rr);
-      final slot = Rect.fromLTRB(face.left + 5, face.top + 1.6,
-        face.right - 5, face.top + 5.6);
-      canvas.drawRRect(RRect.fromRectAndRadius(slot, const Radius.circular(1.8)),
-        p..color = const Color(0xff050d0d));
-      final core = slot.deflate(.8);
-      final tint = !enabled ? const Color(0xff38514a) :
-        signal != null ? const Color(0xff8dffaf) : const Color(0xff66d9b9);
-      final spill = Rect.fromLTRB(core.left, core.top, core.right, core.bottom + 7);
-      p.shader = LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
-        colors: [tint.withAlpha(enabled ? 68 : 16), tint.withAlpha(0)]).createShader(spill);
-      canvas.drawRect(spill, p);
-      p.shader = LinearGradient(colors: [tint.withAlpha(100), tint, tint.withAlpha(100)])
-        .createShader(core);
-      canvas.drawRRect(RRect.fromRectAndRadius(core, const Radius.circular(1)), p);
-      p.shader = null;
-      canvas.restore();
-    }
     if (!lcd && signal != null) {
       final w = (size.width * .26).clamp(5.0, 20.0).toDouble();
       final slot = Rect.fromLTWH((size.width - w) / 2, size.height - 6, w, 2);
@@ -192,4 +177,183 @@ class _MetalKeyPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _MetalKeyPainter oldDelegate) => oldDelegate.travel != travel ||
       oldDelegate.enabled != enabled || oldDelegate.lcd != lcd || oldDelegate.signal != signal;
+}
+
+
+typedef MeterTrack = ({String path, int positionMs, double volume});
+
+/// Local source-level indicator. No microphone, audio output capture or
+/// random animation; the playback clock indexes actual decoded PCM windows.
+class MetalLevelMeter extends StatefulWidget {
+  const MetalLevelMeter({super.key, required this.running, required this.tracks});
+  final bool running;
+  final List<MeterTrack> Function() tracks;
+  @override
+  State<MetalLevelMeter> createState() => _MetalLevelMeterState();
+}
+
+class _MetalLevelMeterState extends State<MetalLevelMeter> with WidgetsBindingObserver {
+  static const _channel = MethodChannel('audioxpert/soundboard_support');
+  static const _windowMs = 8000;
+  final _windows = <(String, int), List<double>>{};
+  final _failed = <(String, int), DateTime>{};
+  final _level = ValueNotifier<int>(0);
+  Timer? _timer;
+  bool _busy = false;
+  bool _foreground = true;
+  double _envelope = 0;
+  String? _source;
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    final state = WidgetsBinding.instance.lifecycleState;
+    _foreground = state == null || state == AppLifecycleState.resumed;
+    _sync();
+  }
+  @override
+  void didUpdateWidget(covariant MetalLevelMeter oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _sync();
+  }
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    _sync();
+  }
+  @override
+  void didHaveMemoryPressure() {
+    _windows.clear();
+    _failed.clear();
+  }
+  void _sync() {
+    if (widget.running && _foreground) {
+      _timer ??= Timer.periodic(const Duration(milliseconds: 50), (_) => _tick());
+    } else {
+      _timer?.cancel();
+      _timer = null;
+      _envelope = 0;
+      _source = null;
+      _level.value = 0;
+    }
+  }
+  Future<void> _load((String, int) key) async {
+    if (_busy || _windows.containsKey(key)) return;
+    final failedAt = _failed[key];
+    if (failedAt != null && DateTime.now().difference(failedAt).inSeconds < 5) return;
+    _busy = true;
+    try {
+      final raw = await _channel.invokeListMethod<num>('readMeter',
+        {'path': key.$1, 'startMs': key.$2}).timeout(const Duration(seconds: 5));
+      if (!mounted) return;
+      if (raw == null || raw.length != 160) {
+        _failed[key] = DateTime.now();
+      } else {
+        _failed.remove(key);
+        _windows[key] = raw.map((n) => n.isFinite ? n.toDouble().clamp(0.0, 1.0).toDouble() : 0.0).toList(growable: false);
+        while (_windows.length > 24) { _windows.remove(_windows.keys.first); }
+      }
+    } catch (_) {
+      if (mounted) _failed[key] = DateTime.now();
+    } finally {
+      _busy = false;
+      if (mounted) {
+        while (_failed.length > 24) { _failed.remove(_failed.keys.first); }
+      }
+    }
+  }
+  void _tick() {
+    if (!mounted || !_foreground || !widget.running) return;
+    final tracks = widget.tracks();
+    if (tracks.isEmpty) {
+      _envelope = 0;
+      _level.value = 0;
+      _source = null;
+      return;
+    }
+    // Use the strongest available source in mix mode, not a fabricated
+    // master-output reading. Newer pads get decoding priority.
+    if (_source != tracks.first.path) {
+      _source = tracks.first.path;
+      _envelope = 0;
+    }
+    double amplitude = 0;
+    (String, int)? missing;
+    (String, int)? ahead;
+    for (final track in tracks) {
+      final start = (track.positionMs ~/ _windowMs) * _windowMs;
+      final key = (track.path, start);
+      final samples = _windows[key];
+      if (samples == null) {
+        final retry = _failed[key];
+        if (retry == null || DateTime.now().difference(retry).inSeconds >= 5) missing ??= key;
+      } else {
+        final index = ((track.positionMs - start) ~/ 50).clamp(0, 159).toInt();
+        amplitude = math.max(amplitude, samples[index] * track.volume);
+        if (track.positionMs - start >= 5500 && !_windows.containsKey((track.path, start + _windowMs))) {
+          final next = (track.path, start + _windowMs);
+          final retry = _failed[next];
+          if (retry == null || DateTime.now().difference(retry).inSeconds >= 5) ahead ??= next;
+        }
+      }
+    }
+    final request = missing ?? ahead;
+    if (request != null && !_busy) unawaited(_load(request));
+    // Immediate attack and short release emphasize beats without jitter.
+    _envelope = amplitude >= _envelope ? amplitude : math.max(amplitude, _envelope * .62);
+    final db = _envelope > 0.0001 ? 20 * math.log(_envelope) / math.ln10 : -80.0;
+    const thresholds = [-36, -30, -24, -20, -16, -13, -10, -8, -6, -4, -2, -.5];
+    _level.value = thresholds.where((threshold) => db >= threshold).length;
+  }
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _timer?.cancel();
+    _level.dispose();
+    _windows.clear();
+    super.dispose();
+  }
+  @override
+  Widget build(BuildContext context) => RepaintBoundary(
+    child: Semantics(label: 'Source audio level meter', child: Column(
+      mainAxisSize: MainAxisSize.min, children: [
+        SizedBox(height: 13, width: double.infinity,
+          child: CustomPaint(painter: _MetalMeterPainter(_level))),
+        const SizedBox(height: 2),
+        const Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+          Text('−30', style: TextStyle(fontSize: 7, color: Color(0xfff1f3f4), height: 1)),
+          Text('−20', style: TextStyle(fontSize: 7, color: Color(0xfff1f3f4), height: 1)),
+          Text('−10', style: TextStyle(fontSize: 7, color: Color(0xfff1f3f4), height: 1)),
+          Text('0 dBFS', style: TextStyle(fontSize: 7, color: Color(0xfff1f3f4), height: 1)),
+        ]),
+      ],
+    )),
+  );
+}
+
+class _MetalMeterPainter extends CustomPainter {
+  _MetalMeterPainter(this.level) : super(repaint: level);
+  final ValueNotifier<int> level;
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.width < 30 || size.height < 8) return;
+    final p = Paint()..isAntiAlias = true;
+    final rect = Offset.zero & size;
+    canvas.drawRRect(RRect.fromRectAndRadius(rect, const Radius.circular(3)), p..color = const Color(0xff111513));
+    final w = (size.width - 6 - 11 * 1.5) / 12;
+    for (var i = 0; i < 12; i++) {
+      final led = Rect.fromLTWH(3 + i * (w + 1.5), 3, w, size.height - 6);
+      final on = i < level.value;
+      final base = i == 11 ? const Color(0xff421f20) : i >= 8 ? const Color(0xff403a17) : const Color(0xff173720);
+      final colors = i == 11 ? const [Color(0xffffaba0), Color(0xffff3c2e), Color(0xffb51c13)]
+        : i >= 8 ? const [Color(0xfffff7a4), Color(0xfff8d42d), Color(0xffb88a10)]
+        : const [Color(0xffb3ff9b), Color(0xff4fe944), Color(0xff23a629)];
+      p.color = base;
+      p.shader = on ? LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: colors).createShader(led) : null;
+      canvas.drawRRect(RRect.fromRectAndRadius(led, const Radius.circular(1)), p);
+      p.shader = null;
+    }
+  }
+  @override
+  bool shouldRepaint(covariant _MetalMeterPainter oldDelegate) => oldDelegate.level != level;
 }
