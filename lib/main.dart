@@ -515,32 +515,129 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     }
   }
 
+  // Flat, coloured setting rows keep the ordinary tools visually distinct
+  // from the single, vibrant premium card.
+  Widget setupIcon(IconData icon, Color color, bool dark) {
+    final accent = dark ? Color.lerp(color, Colors.white, .30)! : color;
+    return Container(
+      width: 40, height: 40,
+      decoration: BoxDecoration(
+        color: accent.withAlpha(dark ? 32 : 24),
+        borderRadius: BorderRadius.circular(11),
+      ),
+      child: Icon(icon, color: accent, size: 22),
+    );
+  }
+
+  Widget setupHeading(String label, bool dark) => Padding(
+    padding: const EdgeInsets.fromLTRB(8, 18, 8, 6),
+    child: Align(alignment: Alignment.centerLeft, child: Text(label,
+      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700,
+        letterSpacing: 1.15, color: dark ? const Color(0xffa5b3ce) : const Color(0xff526783)))),
+  );
+
+  Widget setupRow(BuildContext sheetContext, bool dark, IconData icon,
+      Color color, String title, String? detail, String action) => ListTile(
+    contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+    leading: setupIcon(icon, color, dark),
+    title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
+    subtitle: detail == null ? null : Text(detail, style: const TextStyle(fontSize: 12)),
+    trailing: const Icon(Icons.chevron_right, size: 20),
+    onTap: () => Navigator.pop(sheetContext, action),
+  );
+
   Widget connectRow(IconData icon, String title, String detail, Color color, String target) {
     final dark = _isCharcoal(context);
-    final accent = dark ? Color.lerp(color, Colors.white, .38)! : color;
-    return Padding(
-      padding: const EdgeInsets.only(top: 8),
-      child: Material(
-        color: dark ? const Color(0xff302e39) : const Color(0xfff5f6fa),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(8),
-          side: BorderSide(color: dark ? const Color(0xff4b4757) : const Color(0xffd8dbe6)),
+    return ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      leading: setupIcon(icon, color, dark),
+      title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
+      subtitle: Text(detail, style: const TextStyle(fontSize: 12)),
+      trailing: const Icon(Icons.open_in_new, size: 16),
+      onTap: () => openSupportLink(target),
+    );
+  }
+
+  Widget premiumSetupCard(BuildContext sheetContext) {
+    final unlocked = premiumTimeValid;
+    final status = unlocked
+        ? 'Access active until ${TimeOfDay.fromDateTime(DateTime.fromMillisecondsSinceEpoch(premiumUntil)).format(sheetContext)}'
+        : 'One optional ad · $premiumHours hours access';
+    const white = Colors.white;
+    return Material(
+      color: Colors.transparent,
+      borderRadius: BorderRadius.circular(18),
+      clipBehavior: Clip.antiAlias,
+      child: Ink(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(18),
+          gradient: const LinearGradient(
+            begin: Alignment.bottomLeft, end: Alignment.topRight,
+            colors: [Color(0xff0062bc), Color(0xff4936bc), Color(0xff963dc6)],
+          ),
         ),
-        clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: () => openSupportLink(target),
+          onTap: () => Navigator.pop(sheetContext, 'premium-tools'),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
-            child: Row(children: [
-              Icon(icon, color: accent, size: 22),
-              const SizedBox(width: 12),
-              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(title, style: TextStyle(fontWeight: FontWeight.w700,
-                  color: dark ? const Color(0xffe3dced) : _headerInk)),
-                const SizedBox(height: 3),
-                Text(detail, style: TextStyle(fontSize: 12, color: accent)),
-              ])),
-              Icon(Icons.open_in_new, size: 16, color: accent),
+            padding: const EdgeInsets.all(15),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(unlocked ? 'PRO ACCESS · ACTIVE' : 'PRO ACCESS',
+                    style: const TextStyle(color: Color(0xffb8f4ff), fontSize: 10,
+                      fontWeight: FontWeight.w800, letterSpacing: 1.7)),
+                  const SizedBox(height: 6),
+                  const Text('Premium Tools', style: TextStyle(color: white,
+                    fontSize: 24, fontWeight: FontWeight.w800, height: 1.1)),
+                  const SizedBox(height: 5),
+                  const Text('More control. Better performance.',
+                    style: TextStyle(color: Color(0xffe8e6ff), fontSize: 12)),
+                ])),
+                const SizedBox(width: 8),
+                ExcludeSemantics(child: SizedBox(width: 62, height: 42, child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [for (final h in [10.0, 20.0, 32.0, 16.0, 40.0, 25.0, 13.0, 30.0, 18.0])
+                    Container(width: 4, height: h, decoration: BoxDecoration(
+                      color: const Color(0xffb4f4ff).withAlpha(165),
+                      borderRadius: BorderRadius.circular(3)))],
+                ))),
+              ]),
+              const SizedBox(height: 13),
+              Wrap(spacing: 6, runSpacing: 6, children: [
+                for (final feature in const [
+                  (Icons.graphic_eq, 'Pitch'), (Icons.speed, 'Speed'),
+                  (Icons.tune, 'EQ'), (Icons.palette_outlined, 'Themes'),
+                ])
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+                    decoration: BoxDecoration(color: const Color(0xff111740).withAlpha(100),
+                      borderRadius: BorderRadius.circular(7)),
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      Icon(feature.$1, size: 15, color: const Color(0xffc4f5ff)),
+                      const SizedBox(width: 5),
+                      Text(feature.$2, style: const TextStyle(color: white, fontSize: 11,
+                        fontWeight: FontWeight.w600)),
+                    ]),
+                  ),
+              ]),
+              const SizedBox(height: 11),
+              Text(status, textAlign: TextAlign.center,
+                style: const TextStyle(color: Color(0xffe8edff), fontSize: 12)),
+              const SizedBox(height: 10),
+              Container(
+                constraints: const BoxConstraints(minHeight: 44),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(color: const Color(0xff6de9f3),
+                  borderRadius: BorderRadius.circular(10)),
+                child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                  Icon(unlocked ? Icons.workspace_premium_outlined : Icons.lock_open,
+                    color: const Color(0xff172940), size: 20),
+                  const SizedBox(width: 8),
+                  Flexible(child: Text(unlocked ? 'Manage Premium' : 'Unlock Premium',
+                    textAlign: TextAlign.center, style: const TextStyle(color: Color(0xff172940),
+                      fontWeight: FontWeight.w800, fontSize: 15))),
+                ]),
+              ),
             ]),
           ),
         ),
@@ -558,96 +655,63 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         useSafeArea: true,
         showDragHandle: true,
         isScrollControlled: true,
-        backgroundColor: dark ? const Color(0xff252330) : const Color(0xffeef0f5),
+        backgroundColor: dark ? const Color(0xff111620) : const Color(0xffedf1f8),
         builder: (sheetContext) => SafeArea(
           child: ConstrainedBox(
-            constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(sheetContext).height * .78),
+            constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(sheetContext).height * .86),
             child: SingleChildScrollView(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 18),
               child: Column(mainAxisSize: MainAxisSize.min, children: [
-            const Padding(padding: EdgeInsets.all(12), child: Text('SETUP',
-              style: TextStyle(fontWeight: FontWeight.w700, letterSpacing: 2))),
-            SwitchListTile(
-              secondary: const Icon(Icons.layers_outlined),
-              title: const Text('Mix sounds'),
-              subtitle: const Text('Play multiple pads together'),
-              value: mix,
-              onChanged: (value) => Navigator.pop(sheetContext, value ? 'mix-on' : 'mix-off'),
-            ),
-            SwitchListTile(
-              secondary: const Icon(Icons.screen_lock_portrait_outlined),
-              title: const Text('Keep screen awake'),
-              subtitle: const Text('Prevent screen timeout during performances'),
-              value: keepScreenAwake,
-              onChanged: Platform.isAndroid
-                  ? (value) => Navigator.pop(sheetContext, value ? 'awake-on' : 'awake-off')
-                  : null,
-            ),
-            ListTile(
-              leading: const Icon(Icons.palette_outlined),
-              title: const Text('Theme'),
-              subtitle: Text(dark ? 'Dark Mode' : 'Light Mode'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => Navigator.pop(sheetContext, 'theme-select'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.workspace_premium_outlined),
-               title: const Text('Premium Tools'),
-               subtitle: Text(premiumTimeValid ? 'Unlocked · saved settings' : 'Optional ad · unlock all tools'),
-               trailing: const Icon(Icons.chevron_right),
-               onTap: () => Navigator.pop(sheetContext, 'premium-tools'),
-             ),
-             ListTile(
-               leading: const Icon(Icons.library_music_outlined),
-              title: const Text('Bulk Audio Import'),
-              subtitle: const Text('Fill empty pads in the current bank'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => Navigator.pop(sheetContext, 'bulk-import'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.download_outlined),
-              title: const Text('Create Backup'),
-              subtitle: const Text('Export sounds, banks and settings as ZIP'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => Navigator.pop(sheetContext, 'backup-create'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.upload_outlined),
-              title: const Text('Restore Backup'),
-              subtitle: const Text('Replace or merge from a Soundboard X ZIP'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => Navigator.pop(sheetContext, 'backup-restore'),
-            ),
-            ListTile(leading: const Icon(Icons.shield_outlined),
-              title: const Text('Privacy Policy'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => Navigator.pop(sheetContext, 'privacy')),
-            if (privacyRequired)
-              ListTile(leading: const Icon(Icons.tune),
-                title: const Text('Privacy choices'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => Navigator.pop(sheetContext, 'choices')),
-            const SizedBox(height: 12),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: dark ? const Color(0xff1f1d27) : const Color(0xfffbfbfd),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: dark ? const Color(0xff4b4757) : const Color(0xffd8dbe6)),
-              ),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text('Connect', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700,
-                  color: dark ? const Color(0xffe3dced) : _headerInk)),
-                const SizedBox(height: 4),
-                Text('Follow official AudioXpert channels', style: TextStyle(fontSize: 12,
-                  color: dark ? const Color(0xffb9b3c5) : const Color(0xff657085))),
+                Padding(padding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
+                  child: Row(children: [
+                    Expanded(child: Text('Settings',
+                      style: TextStyle(fontSize: 23, fontWeight: FontWeight.w800,
+                        color: dark ? const Color(0xfff5f6ff) : const Color(0xff202b40)))),
+                    Icon(Icons.settings_outlined, color: dark
+                        ? const Color(0xffa4b7d2) : const Color(0xff536783)),
+                  ])),
+                premiumSetupCard(sheetContext),
+                setupHeading('PERFORMANCE', dark),
+                SwitchListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  secondary: setupIcon(Icons.layers_outlined, const Color(0xff8051d2), dark),
+                  title: const Text('Mix sounds', style: TextStyle(fontWeight: FontWeight.w600)),
+                  subtitle: const Text('Play multiple pads together', style: TextStyle(fontSize: 12)),
+                  value: mix,
+                  onChanged: (value) => Navigator.pop(sheetContext, value ? 'mix-on' : 'mix-off'),
+                ),
+                SwitchListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  secondary: setupIcon(Icons.screen_lock_portrait_outlined, const Color(0xff139b82), dark),
+                  title: const Text('Keep screen awake', style: TextStyle(fontWeight: FontWeight.w600)),
+                  subtitle: const Text('Prevent screen timeout during performances', style: TextStyle(fontSize: 12)),
+                  value: keepScreenAwake,
+                  onChanged: Platform.isAndroid
+                      ? (value) => Navigator.pop(sheetContext, value ? 'awake-on' : 'awake-off')
+                      : null,
+                ),
+                setupRow(sheetContext, dark, Icons.palette_outlined, const Color(0xffb77b16),
+                  'Appearance', dark ? 'Dark Mode' : 'Light Mode', 'theme-select'),
+                const Divider(height: 14),
+                setupHeading('AUDIO & STORAGE', dark),
+                setupRow(sheetContext, dark, Icons.library_music_outlined, const Color(0xff3475cd),
+                  'Bulk Audio Import', 'Fill empty pads in the current bank', 'bulk-import'),
+                setupRow(sheetContext, dark, Icons.download_outlined, const Color(0xff288947),
+                  'Create Backup', 'Export sounds, banks and settings as ZIP', 'backup-create'),
+                setupRow(sheetContext, dark, Icons.upload_outlined, const Color(0xffc24d73),
+                  'Restore Backup', 'Replace or merge from a Soundboard X ZIP', 'backup-restore'),
+                const Divider(height: 14),
+                setupHeading('CONNECT & SUPPORT', dark),
                 connectRow(Icons.camera_alt_outlined, 'Instagram', '@audio_xpert', const Color(0xffbc376e), 'instagram'),
                 connectRow(Icons.ondemand_video, 'YouTube', '@audioxpertt', const Color(0xffc83b42), 'youtube'),
                 connectRow(Icons.mail_outline, 'Email', 'audioxpert123@gmail.com', const Color(0xff365fba), 'email'),
+                const Divider(height: 14),
+                if (privacyRequired)
+                  setupRow(sheetContext, dark, Icons.tune, const Color(0xff65768b),
+                    'Privacy choices', null, 'choices'),
+                setupRow(sheetContext, dark, Icons.shield_outlined, const Color(0xff427f97),
+                  'Privacy Policy', null, 'privacy'),
               ]),
-            ),
-          ]),
             ),
           ),
         ),
