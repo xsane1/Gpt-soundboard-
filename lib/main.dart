@@ -2571,7 +2571,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
             Padding(
               padding: const EdgeInsets.fromLTRB(9, 7, 5, 9),
               child: Row(children: [
-                const SizedBox(width: 20, height: 14, child: CustomPaint(painter: _HeaderMark())),
+                SizedBox(width: 20, height: 14, child: CustomPaint(painter: _HeaderMark(metal: metal))),
                 const SizedBox(width: 6),
                 Expanded(child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text.rich(
                   TextSpan(
@@ -3994,11 +3994,14 @@ class _MovingLabelState extends State<_MovingLabel>
 }
 
 class _HeaderMark extends CustomPainter {
-  const _HeaderMark();
+  const _HeaderMark({this.metal = false});
+  final bool metal;
   @override
   void paint(Canvas canvas, Size size) {
-    final paint = Paint()..shader = const LinearGradient(
-      colors: [Color(0xffbd82ef), Color(0xff777af7)],
+    final paint = Paint()..shader = LinearGradient(
+      colors: metal
+          ? const [Color(0xff101417), Color(0xff20272c)]
+          : const [Color(0xffbd82ef), Color(0xff777af7)],
     ).createShader(Offset.zero & size);
     final w = size.width / 3;
     for (var i = 0; i < 3; i++) {
@@ -4012,5 +4015,5 @@ class _HeaderMark extends CustomPainter {
     }
   }
   @override
-  bool shouldRepaint(covariant _HeaderMark old) => false;
+  bool shouldRepaint(covariant _HeaderMark old) => old.metal != metal;
 }
