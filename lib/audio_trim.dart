@@ -19,9 +19,8 @@ String trimTime(int ms) {
 }
 
 // Keep the waveform and the touchable cutting handles in separate lanes.
-const double _trimHandleLaneTop = 130;
-const double _trimHandleCenterY = 151;
-const double _trimWaveformHeight = 187;
+const double _trimHandleLaneInset = 57;
+const double _trimHandleCenterInset = 36;
 
 List<double?> _trimHandleCenters(double startX, double endX, double width) {
   double? center(double x) {
@@ -342,7 +341,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
     });
   }
 
-  void dragWave(double x, double y, double width, {bool begin = false}) {
+  void dragWave(double x, double y, double width, double height, {bool begin = false}) {
     if (busy || total == 0 || width <= 0) return;
     final value = (windowStart + (x / width).clamp(0.0, 1.0) * span).round()
         .clamp(0, total).toInt();
@@ -353,7 +352,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
       final a = centers[0], b = centers[1];
       final startDistance = a == null ? double.infinity : (a - x).abs();
       final endDistance = b == null ? double.infinity : (b - x).abs();
-      if (y >= _trimHandleLaneTop) {
+      if (y >= height - _trimHandleLaneInset) {
         dragTarget = canEdit && (startDistance <= 24 || endDistance <= 24)
             ? (startDistance <= endDistance ? 'start' : 'end') : null;
         if (dragTarget != null) {
@@ -382,18 +381,21 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
     if (seek) unawaited(seekTo(position));
   }
 
-  Widget waveformView() => Column(
+  Widget waveformView(double height) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       Row(children: [
-        Expanded(child: Text('Waveform · ${zoom}×')),
+        Expanded(child: Text('Waveform · ${zoom}×', maxLines: 1,
+          overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12))),
         IconButton(tooltip: 'Zoom out', onPressed: zoom == 1 ? null : () => changeZoom(zoom ~/ 2),
-          icon: const Icon(Icons.zoom_out)),
+          constraints: const BoxConstraints(minWidth: 44, minHeight: 44), padding: EdgeInsets.zero,
+          icon: const Icon(Icons.zoom_out, size: 20)),
         IconButton(tooltip: 'Zoom in', onPressed: zoom == 32 ? null : () => changeZoom(zoom * 2),
-          icon: const Icon(Icons.zoom_in)),
+          constraints: const BoxConstraints(minWidth: 44, minHeight: 44), padding: EdgeInsets.zero,
+          icon: const Icon(Icons.zoom_in, size: 20)),
         TextButton(onPressed: zoom == 1 ? null : () => changeZoom(1), child: const Text('Fit')),
       ]),
-      if (waveformLoading) const LinearProgressIndicator(),
+      if (waveformLoading) const LinearProgressIndicator(minHeight: 2),
       LayoutBuilder(builder: (context, constraints) {
         final width = constraints.maxWidth;
         return GestureDetector(
@@ -401,30 +403,28 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
           dragStartBehavior: DragStartBehavior.down,
           onTapUp: busy ? null : (event) {
             final offset = event.localPosition;
-            dragWave(offset.dx, offset.dy, width, begin: true);
+            dragWave(offset.dx, offset.dy, width, height, begin: true);
             finishDrag();
           },
           onHorizontalDragStart: busy ? null : (event) =>
-            dragWave(event.localPosition.dx, event.localPosition.dy, width, begin: true),
+            dragWave(event.localPosition.dx, event.localPosition.dy, width, height, begin: true),
           onHorizontalDragUpdate: busy ? null : (event) =>
-            dragWave(event.localPosition.dx, event.localPosition.dy, width),
+            dragWave(event.localPosition.dx, event.localPosition.dy, width, height),
           onHorizontalDragEnd: (_) => finishDrag(),
           onHorizontalDragCancel: finishDrag,
-          child: SizedBox(height: _trimWaveformHeight, width: width, child: CustomPaint(
+          child: SizedBox(height: height, width: width, child: CustomPaint(
             painter: _TrimWaveformPainter(waveform, total, start, end, position,
               windowStart, span, dark, blue, green, red),
           )),
         );
       }),
-      if (zoom > 1) ...[
-        Row(children: [
-          Icon(Icons.swap_horiz, size: 16, color: blue),
-          const SizedBox(width: 5),
-          Expanded(child: Text('Scroll waveform',
-            style: TextStyle(color: blue, fontSize: 11,
-              fontWeight: FontWeight.w600, fontStyle: FontStyle.normal))),
-        ]),
-        SliderTheme(
+      if (zoom > 1) Row(children: [
+        Icon(Icons.swap_horiz, size: 16, color: blue),
+        const SizedBox(width: 4),
+        Flexible(child: Text('Scroll waveform',
+          style: TextStyle(color: blue, fontSize: 11,
+            fontWeight: FontWeight.w600, fontStyle: FontStyle.normal))),
+        Expanded(flex: 3, child: SliderTheme(
           data: SliderTheme.of(context).copyWith(
             trackHeight: 5,
             activeTrackColor: dark ? const Color(0xff9bbaff) : const Color(0xff315baf),
@@ -439,66 +439,67 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
             onChanged: (v) => setState(() => windowStart = v),
             semanticFormatterCallback: (v) => 'Waveform view ${trimTime(v.round())}',
           ),
-        ),
-      ],
-      Text(waveformLoading ? 'Analyzing audio… You can still trim.'
-        : waveform.isEmpty ? 'Waveform unavailable. Use the timeline and time controls.'
-        : total > 120000 ? 'Sampled overview · drag START or END below the waveform. Use listening and time controls for exact cuts.'
-        : 'Drag green START or red END below the waveform. Tap the waveform to seek.',
-        style: Theme.of(context).textTheme.bodySmall),
+        )),
+      ]),
+      Text(waveformLoading ? 'Analyzing audio…'
+        : waveform.isEmpty ? 'Waveform unavailable. Use time controls.'
+        : total > 120000 ? 'Sampled waveform · listen for exact cuts.'
+        : 'Drag lower grips · Tap waveform to seek.',
+        style: const TextStyle(fontSize: 11)),
     ],
   );
 
   Widget pointCard(bool first) {
     final color = first ? green : red;
     final value = first ? start : end;
-    final compactText = TextButton.styleFrom(
-      minimumSize: const Size(0, 36),
-      padding: const EdgeInsets.symmetric(horizontal: 4),
+    final editStyle = TextButton.styleFrom(
+      minimumSize: const Size(0, 44),
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      visualDensity: VisualDensity.compact,
       foregroundColor: color,
     );
-    return Expanded(child: Container(
-      padding: const EdgeInsets.fromLTRB(6, 8, 6, 4),
+    return Container(
+      padding: const EdgeInsets.fromLTRB(4, 2, 4, 2),
       decoration: BoxDecoration(
         color: color.withAlpha(dark ? 14 : 9),
         border: Border.all(color: color.withAlpha(105)),
         borderRadius: BorderRadius.circular(10),
       ),
       child: Column(mainAxisSize: MainAxisSize.min, children: [
-        Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-          Container(width: 6, height: 6, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
-          const SizedBox(width: 5),
-          Flexible(child: Text(first ? 'START POINT' : 'END POINT', maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(color: color, fontWeight: FontWeight.w700, fontSize: 10,
-              fontStyle: FontStyle.normal, letterSpacing: .5))),
-        ]),
-        TextButton(style: compactText, onPressed: canEdit ? () => editPoint(first) : null,
-          child: FittedBox(fit: BoxFit.scaleDown,
-            child: Text(trimTime(value), style: TextStyle(color: color, fontSize: 17,
-              fontFamily: 'monospace', fontStyle: FontStyle.normal, fontWeight: FontWeight.w700)))),
-        Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+        SizedBox(width: double.infinity, child: TextButton(
+          style: editStyle, onPressed: canEdit ? () => editPoint(first) : null,
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            FittedBox(fit: BoxFit.scaleDown, child: Text(first ? 'START POINT' : 'END POINT',
+              style: TextStyle(color: color, fontWeight: FontWeight.w700,
+                fontSize: 10, fontStyle: FontStyle.normal, letterSpacing: .5))),
+            const SizedBox(height: 2),
+            FittedBox(fit: BoxFit.scaleDown, child: Text(trimTime(value),
+              style: TextStyle(color: color, fontSize: 17, fontFamily: 'monospace',
+                fontStyle: FontStyle.normal, fontWeight: FontWeight.w700))),
+          ]),
+        )),
+        Row(children: [
           IconButton(tooltip: 'Earlier by 0.1 second', onPressed: canEdit
             ? () => setPoint(first, value - 100, reveal: true) : null,
             constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
-            padding: EdgeInsets.zero, iconSize: 20,
+            padding: EdgeInsets.zero, iconSize: 20, color: color,
             icon: const Icon(Icons.remove_circle_outline)),
-          const Flexible(child: FittedBox(fit: BoxFit.scaleDown, child: Text('0.1s',
-            style: TextStyle(fontSize: 10, fontStyle: FontStyle.normal)))),
+          Expanded(child: Tooltip(
+            message: first ? 'Set Start Here' : 'Set End Here',
+            child: TextButton(style: editStyle,
+              onPressed: canEdit ? () => setPoint(first, position, reveal: true) : null,
+              child: const FittedBox(fit: BoxFit.scaleDown,
+                child: Text('Set here', style: TextStyle(fontSize: 12,
+                  fontStyle: FontStyle.normal, fontWeight: FontWeight.w600)))),
+          )),
           IconButton(tooltip: 'Later by 0.1 second', onPressed: canEdit
             ? () => setPoint(first, value + 100, reveal: true) : null,
             constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
-            padding: EdgeInsets.zero, iconSize: 20,
+            padding: EdgeInsets.zero, iconSize: 20, color: color,
             icon: const Icon(Icons.add_circle_outline)),
         ]),
-        TextButton(style: compactText, onPressed: canEdit ? () => setPoint(first, position, reveal: true) : null,
-          child: FittedBox(fit: BoxFit.scaleDown, child: Text(first ? 'Set Start Here' : 'Set End Here',
-            style: TextStyle(color: color, fontSize: 12, fontStyle: FontStyle.normal,
-              fontWeight: FontWeight.w600)))),
       ]),
-    ));
+    );
   }
 
   Future<void> reset() async {
@@ -574,83 +575,154 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
     );
   }
 
+  Widget trimControls(double waveHeight) {
+    return LayoutBuilder(builder: (context, limits) {
+      final sideBySide = limits.maxWidth >= 280;
+      final actionStyle = FilledButton.styleFrom(
+        minimumSize: const Size(0, 44),
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      );
+      final loopControl = Row(mainAxisSize: MainAxisSize.min, children: [
+        Checkbox(value: loop, onChanged: busy ? null : (v) => changeLoop(v ?? false),
+          visualDensity: VisualDensity.compact,
+          semanticLabel: 'Loop selection between Start and End'),
+        Flexible(child: Text('Loop selection', style: const TextStyle(fontSize: 12),
+          maxLines: 2, overflow: TextOverflow.ellipsis)),
+      ]);
+      final durationControl = Column(mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.end, children: [
+          const Text('Trimmed duration', style: TextStyle(fontSize: 10)),
+          FittedBox(fit: BoxFit.scaleDown, child: Text(trimTime(end - start),
+            style: TextStyle(fontSize: 17, fontFamily: 'monospace',
+              color: blue, fontWeight: FontWeight.w700))),
+        ]);
+      return Column(mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (total == 0 && busy) const Padding(padding: EdgeInsets.all(16),
+            child: Center(child: CircularProgressIndicator())),
+          if (total > 0) ...[
+            waveformView(waveHeight),
+            const SizedBox(height: 4),
+            Row(children: [
+              IconButton(tooltip: 'Back 5 seconds', onPressed: busy ? null : () => seekTo(position - 5000),
+                icon: const Icon(Icons.replay_5)),
+              Expanded(child: FilledButton.icon(style: actionStyle,
+                onPressed: busy ? null : () => playMode(loop),
+                icon: Icon(playing && clipped == loop ? Icons.pause : Icons.play_arrow),
+                label: FittedBox(fit: BoxFit.scaleDown,
+                  child: Text(playing && clipped == loop ? 'Pause' : loop ? 'Play Loop' : 'Play')),
+              )),
+              IconButton(tooltip: 'Forward 5 seconds', onPressed: busy ? null : () => seekTo(position + 5000),
+                icon: const Icon(Icons.forward_5)),
+            ]),
+            if (sideBySide)
+              Row(children: [
+                Expanded(child: loopControl),
+                const SizedBox(width: 6),
+                Expanded(child: durationControl),
+              ])
+            else ...[loopControl, durationControl],
+            const SizedBox(height: 4),
+            if (sideBySide)
+              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Expanded(child: pointCard(true)),
+                const SizedBox(width: 6),
+                Expanded(child: pointCard(false)),
+              ])
+            else ...[pointCard(true), const SizedBox(height: 4), pointCard(false)],
+            const SizedBox(height: 3),
+            Text(clipped && playing ? 'Pause preview to edit cut points.'
+              : 'Tap time to edit · −/+ adjusts 0.1s',
+              textAlign: TextAlign.center, style: const TextStyle(fontSize: 10)),
+          ],
+          if (error != null) Padding(padding: const EdgeInsets.only(top: 4),
+            child: Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error))),
+        ]);
+    });
+  }
+
+  Widget trimActions() {
+    final apply = FilledButton.icon(
+      style: FilledButton.styleFrom(minimumSize: const Size(0, 44),
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+      onPressed: busy || total == 0 ? null : () =>
+        Navigator.pop(context, TrimRange(start, end == total ? null : end)),
+      icon: const Icon(Icons.content_cut, size: 18),
+      label: const FittedBox(fit: BoxFit.scaleDown, child: Text('Apply Trim')),
+    );
+    final preview = OutlinedButton.icon(
+      style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44),
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+      onPressed: busy || total == 0 ? null : () => playMode(true),
+      icon: Icon(playing && clipped ? Icons.stop : Icons.play_arrow, size: 18),
+      label: FittedBox(fit: BoxFit.scaleDown,
+        child: Text(playing && clipped ? 'Stop Preview' : 'Preview Trim')),
+    );
+    final resetButton = TextButton(
+      style: TextButton.styleFrom(minimumSize: const Size(48, 44),
+        padding: const EdgeInsets.symmetric(horizontal: 4)),
+      onPressed: busy || total == 0 ? null : reset,
+      child: const Text('Reset', style: TextStyle(fontSize: 12)),
+    );
+    return LayoutBuilder(builder: (context, limits) {
+      if (limits.maxWidth < 300) {
+        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(children: [Expanded(child: preview), resetButton]),
+          const SizedBox(height: 4),
+          apply,
+        ]);
+      }
+      return Row(children: [
+        Expanded(child: preview), resetButton, Expanded(child: apply),
+      ]);
+    });
+  }
+
   @override
   Widget build(BuildContext context) => Dialog(
-    insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
+    insetPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
     child: SafeArea(child: ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 560),
-      child: Padding(padding: const EdgeInsets.all(16), child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(children: [
-            Expanded(child: Text('Trim Audio', style: Theme.of(context).textTheme.titleLarge)),
+      child: Padding(padding: const EdgeInsets.all(10),
+        child: LayoutBuilder(builder: (context, viewport) {
+          final height = viewport.maxHeight;
+          // Resize only the waveform; keep cutting grips and touch controls
+          // at usable sizes. Normal phones fit the whole editor; unusually
+          // short windows and larger text retain a scrollable fallback.
+          final waveHeight = (height - (zoom > 1 ? 475 : 431))
+              .clamp(132.0, 187.0).toDouble();
+          final header = Row(children: [
+            Expanded(child: Text('Trim Audio', maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.titleMedium)),
             IconButton(tooltip: 'Cancel', onPressed: () => Navigator.pop(context),
-              icon: const Icon(Icons.close)),
-          ]),
-          // Keep the actual song length and playhead time visible while
-          // scrolling the cutting controls below.
-          if (total > 0) ...[
-            timingSummary(),
-            const SizedBox(height: 8),
-          ],
-          Flexible(child: SingleChildScrollView(child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Text('The original audio file stays unchanged.'),
-              if (total == 0 && busy) const Padding(padding: EdgeInsets.all(24),
-                child: Center(child: CircularProgressIndicator())),
-              if (total > 0) ...[
-                const SizedBox(height: 8),
-                waveformView(),
-                const SizedBox(height: 8),
-                Row(children: [
-                  IconButton(tooltip: 'Back 5 seconds', onPressed: busy ? null : () => seekTo(position - 5000),
-                    icon: const Icon(Icons.replay_5)),
-                  Expanded(child: FilledButton.icon(
-                    onPressed: busy ? null : () => playMode(loop),
-                    icon: Icon(playing && clipped == loop ? Icons.pause : Icons.play_arrow),
-                    label: Text(playing && clipped == loop ? 'Pause' : loop ? 'Play Loop' : 'Play'),
-                  )),
-                  IconButton(tooltip: 'Forward 5 seconds', onPressed: busy ? null : () => seekTo(position + 5000),
-                    icon: const Icon(Icons.forward_5)),
-                ]),
-                CheckboxListTile(
-                  contentPadding: EdgeInsets.zero, dense: true,
-                  title: const Text('Loop selection'),
-                  subtitle: const Text('Repeat between Start and End'),
-                  value: loop, onChanged: busy ? null : (v) => changeLoop(v ?? false)),
-                Row(crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [pointCard(true), const SizedBox(width: 8), pointCard(false)]),
-                const SizedBox(height: 12),
-                if (clipped && playing) const Text('Pause the preview to edit cutting points.',
-                  textAlign: TextAlign.center),
-                Row(children: [
-                  const Expanded(child: Text('Trimmed duration')),
-                  Text(trimTime(end - start), style: TextStyle(
-                    fontSize: 20, color: blue, fontWeight: FontWeight.bold)),
-                ]),
-                const SizedBox(height: 12),
-                Row(children: [
-                  Expanded(child: OutlinedButton.icon(
-                    onPressed: busy ? null : () => playMode(true),
-                    icon: Icon(playing && clipped ? Icons.stop : Icons.play_arrow),
-                    label: Text(playing && clipped ? 'Stop Preview' : 'Preview Trim'),
-                  )),
-                  TextButton(onPressed: busy ? null : reset, child: const Text('Reset')),
-                ]),
-              ],
-              if (error != null) Padding(padding: const EdgeInsets.only(top: 8),
-                child: Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error))),
-            ],
-          ))),
-          const SizedBox(height: 12),
-          FilledButton.icon(
-            onPressed: busy || total == 0 ? null : () =>
-              Navigator.pop(context, TrimRange(start, end == total ? null : end)),
-            icon: const Icon(Icons.content_cut), label: const Text('Apply Trim')),
-        ],
-      )),
+              icon: const Icon(Icons.close), iconSize: 20,
+              constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+              padding: EdgeInsets.zero),
+          ]);
+          final summary = total > 0 ? timingSummary() : const SizedBox.shrink();
+          final controls = trimControls(waveHeight);
+          final actions = trimActions();
+          if (height < 300) {
+            // Do not pin too many controls on tiny split-screen windows.
+            return SingleChildScrollView(child: Column(
+              mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [header, summary, controls, const SizedBox(height: 6), actions],
+            ));
+          }
+          return Column(mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              header,
+              summary,
+              Flexible(child: SingleChildScrollView(child: controls)),
+              const SizedBox(height: 6),
+              actions,
+            ]);
+        }),
+      ),
     )),
   );
 }
@@ -668,7 +740,12 @@ class _TrimWaveformPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     if (total <= 0 || span <= 0 || size.width <= 0) return;
     final width = size.width;
-    const top = 20.0, bottom = 105.0, center = (top + bottom) / 2;
+    const top = 5.0;
+    final bottom = size.height - 82;
+    final center = (top + bottom) / 2;
+    final laneTop = size.height - _trimHandleLaneInset;
+    final gripCenter = size.height - _trimHandleCenterInset;
+    final amplitude = (bottom - top) / 2 - 4;
     double x(num time) => (time - windowStart) / span * width;
     double safe(double value) => value.clamp(0.0, width).toDouble();
     final area = Rect.fromLTRB(0, top, width, bottom);
@@ -701,7 +778,7 @@ class _TrimWaveformPainter extends CustomPainter {
       for (var i = first; i < last; i++) {
         final t = (i + .5) * total / peaks.length;
         final dx = safe(x(t));
-        final h = (peaks[i] * 37).clamp(0.5, 37.0).toDouble();
+        final h = (peaks[i] * amplitude).clamp(0.5, amplitude).toDouble();
         paint.color = t >= start && t <= end ? blue : muted.withAlpha(135);
         canvas.drawLine(Offset(dx, center - h), Offset(dx, center + h), paint);
       }
@@ -715,16 +792,16 @@ class _TrimWaveformPainter extends CustomPainter {
       canvas.drawLine(Offset(dx, top), Offset(dx, bottom), paint);
       // Leave the time scale unobstructed and connect the lower grip to
       // the true cut position with a short angled indicator in its own lane.
-      canvas.drawLine(Offset(dx, _trimHandleLaneTop), Offset(handleX, _trimHandleCenterY - 14), paint);
+      canvas.drawLine(Offset(dx, laneTop), Offset(handleX, gripCenter - 14), paint);
       canvas.drawRRect(RRect.fromRectAndRadius(
-        Rect.fromCenter(center: Offset(handleX, _trimHandleCenterY), width: 26, height: 28),
+        Rect.fromCenter(center: Offset(handleX, gripCenter), width: 26, height: 28),
         const Radius.circular(5)), paint);
       final grip = Paint()..color = (dark ? const Color(0xff1c2431) : Colors.white)..strokeWidth = 1.5;
       for (final offset in [-4.0, 0.0, 4.0]) {
-        canvas.drawLine(Offset(handleX + offset, _trimHandleCenterY - 6),
-          Offset(handleX + offset, _trimHandleCenterY + 6), grip);
+        canvas.drawLine(Offset(handleX + offset, gripCenter - 6),
+          Offset(handleX + offset, gripCenter + 6), grip);
       }
-      label(name, handleX, _trimHandleCenterY + 16, color);
+      label(name, handleX, gripCenter + 16, color);
     }
     marker(start, centers[0], green, 'START');
     marker(end, centers[1], red, 'END');
@@ -739,7 +816,7 @@ class _TrimWaveformPainter extends CustomPainter {
     }
     for (var i = 0; i <= 4; i++) {
       label(trimTime((windowStart + span * i / 4).round()).split('.').first,
-        width * i / 4, 113, muted, font: 9);
+        width * i / 4, bottom + 8, muted, font: 9);
     }
   }
 
