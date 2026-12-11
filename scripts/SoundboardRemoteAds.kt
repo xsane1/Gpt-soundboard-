@@ -14,6 +14,8 @@ import io.flutter.plugin.common.EventChannel
 class SoundboardRemoteAds(private val context: Context) : EventChannel.StreamHandler {
     private companion object {
         const val KEY = "ads_enabled"
+        const val REWARDED = "rewarded_ads_enabled"
+        const val HOURS = "premium_unlock_hours"
     }
 
     private var sink: EventChannel.EventSink? = null
@@ -23,6 +25,9 @@ class SoundboardRemoteAds(private val context: Context) : EventChannel.StreamHan
     private var fetching = false
     private var initialized = false
     private var lastValue = true
+    private var lastRewarded = true
+    private var lastHours = 6L
+    private fun values() = mapOf("banner" to lastValue, "rewarded" to lastRewarded, "hours" to lastHours.toInt())
 
     override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
         close()
@@ -31,7 +36,7 @@ class SoundboardRemoteAds(private val context: Context) : EventChannel.StreamHan
         try {
             if (FirebaseApp.getApps(context).isEmpty()) {
                 // Development build without project configuration.
-                events.success(true)
+                events.success(values())
                 return
             }
             val config = FirebaseRemoteConfig.getInstance()
@@ -40,7 +45,7 @@ class SoundboardRemoteAds(private val context: Context) : EventChannel.StreamHan
                 if (ticket != generation || sink == null) return@addOnCompleteListener
                 // Read the previously activated value before any network request.
                 publish(config)
-                config.setDefaultsAsync(mapOf<String, Any>(KEY to true))
+                config.setDefaultsAsync(mapOf<String, Any>(KEY to true, REWARDED to true, HOURS to 6L))
                     .addOnCompleteListener defaults@{
                         if (ticket != generation || sink == null) return@defaults
                         config.setConfigSettingsAsync(FirebaseRemoteConfigSettings.Builder()
@@ -53,7 +58,7 @@ class SoundboardRemoteAds(private val context: Context) : EventChannel.StreamHan
                             try {
                                 registration = config.addOnConfigUpdateListener(object : ConfigUpdateListener {
                                     override fun onUpdate(configUpdate: ConfigUpdate) {
-                                        if (ticket != generation || KEY !in configUpdate.updatedKeys) return
+                                        if (ticket != generation || configUpdate.updatedKeys.none { it == KEY || it == REWARDED || it == HOURS }) return
                                         config.activate().addOnCompleteListener {
                                             if (ticket == generation) publish(config)
                                         }
@@ -69,7 +74,7 @@ class SoundboardRemoteAds(private val context: Context) : EventChannel.StreamHan
                     }
             }
         } catch (_: Exception) {
-            events.success(lastValue)
+            events.success(values())
         }
     }
 
@@ -77,10 +82,14 @@ class SoundboardRemoteAds(private val context: Context) : EventChannel.StreamHan
         try {
             val value = config.getValue(KEY)
             lastValue = if (value.source == FirebaseRemoteConfig.VALUE_SOURCE_STATIC) true else value.asBoolean()
+            val rewarded = config.getValue(REWARDED)
+            lastRewarded = if (rewarded.source == FirebaseRemoteConfig.VALUE_SOURCE_STATIC) true else rewarded.asBoolean()
+            val hours = config.getValue(HOURS)
+            lastHours = if (hours.source == FirebaseRemoteConfig.VALUE_SOURCE_STATIC) 6L else hours.asLong().coerceIn(1L, 24L)
         } catch (_: Exception) {
             // Invalid remote input must not override a previously disabled switch.
         }
-        sink?.success(lastValue)
+        sink?.success(values())
     }
 
     fun refresh() {
