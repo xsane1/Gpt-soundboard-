@@ -44,7 +44,30 @@ object SoundboardWaveform {
         }.start()
     }
 
-    private fun decode(path: String): DoubleArray {
+    // A short, position-indexed PCM envelope, independent of playback.
+    // Shares the one-decoder gate with the trim overview.
+    fun readMeter(activity: Activity, path: String?, startMs: Long, result: MethodChannel.Result) {
+        if (!analyzing.compareAndSet(false, true)) {
+            result.success(null)
+            return
+        }
+        Thread {
+            try {
+                val file = File(requireNotNull(path)).canonicalFile
+                val root = File(activity.applicationInfo.dataDir).canonicalFile
+                require(file.path.startsWith(root.path + File.separator) && file.isFile)
+                require(startMs in 0L..86_400_000L)
+                val levels = decode(file.path, startMs * 1000L)
+                activity.runOnUiThread { result.success(levels.toList()) }
+            } catch (_: Exception) {
+                activity.runOnUiThread { result.success(null) }
+            } finally {
+                analyzing.set(false)
+            }
+        }.apply { priority = Thread.MIN_PRIORITY }.start()
+    }
+
+    private fun decode(path: String, meterStart: Long? = null): DoubleArray {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
         var started = false
@@ -64,10 +87,19 @@ object SoundboardWaveform {
             started = true
             // For long tracks, decode short evenly spaced windows rather than
             // every PCM frame. All displayed amplitudes come from real audio.
-            if (duration > 120_000_000L) {
+            if (meterStart == null && duration > 120_000_000L) {
                 return sampledOverview(extractor, decoder, format, duration)
             }
-            val peaks = DoubleArray(480)
+            val meter = meterStart != null
+            val from = meterStart ?: 0L
+            val until = if (meter) minOf(duration, from + 8_000_000L) else duration
+            val peaks = DoubleArray(if (meter) 160 else 480)
+            val energy = if (meter) DoubleArray(peaks.size) else null
+            val counts = if (meter) IntArray(peaks.size) else null
+            if (meter) {
+                if (from >= duration) return peaks
+                extractor.seekTo(max(0L, from - 150_000L), MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            }
             var rate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
             var channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
             var encoding = AudioFormat.ENCODING_PCM_16BIT
@@ -75,7 +107,7 @@ object SoundboardWaveform {
             var inputDone = false
             var outputDone = false
             var decoded = false
-            val deadline = SystemClock.elapsedRealtime() + 25_000L
+            val deadline = SystemClock.elapsedRealtime() + if (meter) 3500L else 25_000L
             while (!outputDone) {
                 check(SystemClock.elapsedRealtime() < deadline) { "Waveform analysis timed out" }
                 if (!inputDone) {
@@ -83,7 +115,7 @@ object SoundboardWaveform {
                     if (index >= 0) {
                         val buffer = requireNotNull(decoder.getInputBuffer(index))
                         buffer.clear()
-                        val count = extractor.readSampleData(buffer, 0)
+                        val count = if (meter && extractor.sampleTime > until + 100_000L) -1 else extractor.readSampleData(buffer, 0)
                         if (count < 0) {
                             decoder.queueInputBuffer(index, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                             inputDone = true
@@ -127,9 +159,16 @@ object SoundboardWaveform {
                                     if (amplitude.isFinite()) peak = max(peak, amplitude)
                                 }
                                 val time = max(0L, info.presentationTimeUs + frame * 1000000L / rate)
-                                val bin = (time.toDouble() / duration * peaks.size).toInt().coerceIn(0, peaks.lastIndex)
-                                peaks[bin] = max(peaks[bin], peak.coerceIn(0.0, 1.0))
                                 frame++
+                                if (meter && (time < from || time >= until)) continue
+                                val bin = if (meter) ((time - from) / 50_000L).toInt().coerceIn(0, peaks.lastIndex)
+                                    else (time.toDouble() / duration * peaks.size).toInt().coerceIn(0, peaks.lastIndex)
+                                val value = peak.coerceIn(0.0, 1.0)
+                                peaks[bin] = max(peaks[bin], value)
+                                if (energy != null && counts != null) {
+                                    energy[bin] += value * value
+                                    counts[bin]++
+                                }
                                 decoded = true
                             }
                         }
@@ -140,6 +179,14 @@ object SoundboardWaveform {
                 }
             }
             check(decoded) { "No decoded audio samples" }
+            if (energy != null && counts != null) {
+                for (i in peaks.indices) {
+                    val rms = if (counts[i] > 0) kotlin.math.sqrt(energy[i] / counts[i]) else 0.0
+                    // Fast peaks give kick/transient response; RMS prevents a
+                    // constant full bar on heavily limited songs.
+                    peaks[i] = max(rms, peaks[i] * 0.45).coerceIn(0.0, 1.0)
+                }
+            }
             return peaks
         } finally {
             if (started) try { codec?.stop() } catch (_: Exception) {}
