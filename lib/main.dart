@@ -14,6 +14,7 @@ import 'factory_sounds.dart';
 import 'privacy_policy.dart';
 import 'audio_trim.dart';
 import 'audio_library.dart';
+import 'premium_tools.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -125,7 +126,7 @@ class _SoundPadAppState extends State<SoundPadApp> {
 
 class Pad {
   Pad(this.colorIndex, {this.file, this.name = '', this.loop = false, this.volume = 1.0,
-    this.trimStartMs = 0, this.trimEndMs});
+    this.trimStartMs = 0, this.trimEndMs, this.effects = const PadEffects()});
   int colorIndex;
   String? file;
   String name;
@@ -133,9 +134,11 @@ class Pad {
   double volume;
   int trimStartMs;
   int? trimEndMs;
+  PadEffects effects;
   Map<String, dynamic> toJson() => {
     'file': file, 'name': name, 'color': colorIndex, 'loop': loop, 'volume': volume,
     'trimStartMs': trimStartMs, 'trimEndMs': trimEndMs,
+    if (!effects.isDefault) 'premiumEffects': effects.toJson(),
   };
   factory Pad.fromJson(Map<String, dynamic> data) => Pad(
     ((data['color'] as int?) ?? 0).clamp(0, colors.length - 1).toInt(),
@@ -145,6 +148,7 @@ class Pad {
     volume: ((data['volume'] as num?)?.toDouble() ?? 1.0).clamp(0.0, 1.0).toDouble(),
     trimStartMs: (data['trimStartMs'] as int?) ?? 0,
     trimEndMs: data['trimEndMs'] as int?,
+    effects: PadEffects.fromJson(data['premiumEffects']),
   );
 }
 
@@ -280,6 +284,53 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   bool adsAllowed = false;
   // Consent and the remote switch are independent gates.
   bool remoteAdsEnabled = false;
+  bool rewardedEnabled = true;
+  int premiumHours = 6, premiumUntil = 0;
+  bool premiumSession = false;
+  int premiumSkin = 0, premiumLayout = 0;
+  Timer? premiumTimer;
+  final premiumAudio = PremiumAudio();
+  bool get premiumTimeValid => DateTime.now().millisecondsSinceEpoch < premiumUntil;
+  bool get audioIdle => active.isEmpty && pending.isEmpty && !stopping &&
+      !players.values.any((p) => p.playing);
+  bool get premiumActive => premiumTimeValid || (premiumSession && !audioIdle);
+  void refreshPremium() {
+    if (!mounted) return;
+    final next = premiumTimeValid || (premiumSession && !audioIdle);
+    if (next != premiumSession && !editing) setState(() => premiumSession = next);
+  }
+  Future<void> openPremium() async {
+    if (!audioIdle) { message('Stop all sounds before opening Premium Tools.'); return; }
+    await playbackQueue.catchError((Object _) {});
+    if (!mounted || !audioIdle) return;
+    if (!premiumTimeValid) {
+      if (!rewardedEnabled || !adsAllowed || !PremiumReward.available) {
+        message('Rewarded ads are unavailable. Free tools remain available.'); return;
+      }
+      final hours = premiumHours;
+      final accepted = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+        title: const Text('Premium Tools'),
+        content: Text('Watch one optional rewarded ad to unlock premium themes, bank layouts, pitch, speed and EQ for $hours hours. Saved settings return automatically. Free tools and banner ads stay unchanged.'),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Continue Free')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Watch Ad & Unlock All'))],
+      ));
+      if (accepted != true || !mounted || !audioIdle || !rewardedEnabled) return;
+      final earned = await PremiumReward.watch(() => mounted && editing && audioIdle && rewardedEnabled && adsAllowed);
+      if (!mounted) return;
+      if (!earned) { message('Reward not earned or ad unavailable. Free tools remain available.'); return; }
+      final until = DateTime.now().add(Duration(hours: hours)).millisecondsSinceEpoch;
+      if (!await prefs!.setInt('premium_until', until)) { message('Could not save premium access.'); return; }
+      if (!mounted) return;
+      setState(() { premiumUntil = until; premiumSession = true; });
+    }
+    if (!mounted || !premiumTimeValid || !audioIdle) return;
+    final result = await showDialog<PremiumAppearance>(context: context,
+      builder: (_) => PremiumAppearanceDialog(initial: PremiumAppearance(premiumSkin, premiumLayout),
+        expires: DateTime.fromMillisecondsSinceEpoch(premiumUntil)));
+    if (!mounted || result == null || !premiumTimeValid || !audioIdle) return;
+    setState(() { premiumSkin = result.skin; premiumLayout = result.layout; });
+    try { await save(); } catch (_) { _rollbackBoard(); message('Could not save premium appearance.'); }
+  }
   StreamSubscription<dynamic>? _remoteAdsSubscription;
   bool privacyRequired = false;
   int stopEpoch = 0;
@@ -320,6 +371,8 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         ? selected! : nextBanks.first.id;
     factorySoundsInstalled = data['factorySoundsInstalled'] == true;
     mix = (data['mix'] as bool?) ?? prefs?.getBool('mix') ?? false;
+    premiumSkin = PremiumAppearance.readSkin(data['premiumSkin']);
+    premiumLayout = PremiumAppearance.readLayout(data['premiumLayout']);
   }
 
   Future<void> _atomicWrite(File target, String encoded) async {
@@ -370,11 +423,19 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     initialize();
+    premiumTimer = Timer.periodic(const Duration(seconds: 1), (_) => refreshPremium());
     if (Platform.isAndroid) {
       _remoteAdsSubscription = const EventChannel('soundboard/remote_ads')
           .receiveBroadcastStream().listen((value) {
-        if (mounted && value is bool && remoteAdsEnabled != value) {
+        if (!mounted) return;
+        if (value is bool && remoteAdsEnabled != value) {
           setState(() => remoteAdsEnabled = value);
+        } else if (value is Map) {
+          setState(() {
+            remoteAdsEnabled = value['banner'] == true;
+            rewardedEnabled = value['rewarded'] == true;
+            premiumHours = (value['hours'] is int ? value['hours'] as int : 6).clamp(1, 24).toInt();
+          });
         }
       }, onError: (Object _) {
         // Keep the last known decision, including OFF, if the channel fails.
@@ -530,7 +591,14 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
               onTap: () => Navigator.pop(sheetContext, 'theme-select'),
             ),
             ListTile(
-              leading: const Icon(Icons.library_music_outlined),
+              leading: const Icon(Icons.workspace_premium_outlined),
+               title: const Text('Premium Tools'),
+               subtitle: Text(premiumTimeValid ? 'Unlocked · saved settings' : 'Optional ad · unlock all tools'),
+               trailing: const Icon(Icons.chevron_right),
+               onTap: () => Navigator.pop(sheetContext, 'premium-tools'),
+             ),
+             ListTile(
+               leading: const Icon(Icons.library_music_outlined),
               title: const Text('Bulk Audio Import'),
               subtitle: const Text('Fill empty pads in the current bank'),
               trailing: const Icon(Icons.chevron_right),
@@ -616,6 +684,8 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
           return;
         }
         widget.onThemeChanged?.call(value);
+      } else if (action == 'premium-tools') {
+        await openPremium();
       } else if (action == 'awake-on' || action == 'awake-off') {
         final value = action == 'awake-on';
         final saved = await _supportChannel.invokeMethod<bool>('setKeepScreenAwake', {'enabled': value});
@@ -683,6 +753,8 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   Future<void> initialize() async {
     try {
       prefs = await SharedPreferences.getInstance();
+      premiumUntil = prefs!.getInt('premium_until') ?? 0;
+      premiumSession = premiumTimeValid;
       if (Platform.isAndroid) {
         try {
           keepScreenAwake = await _supportChannel.invokeMethod<bool>('getKeepScreenAwake') ?? false;
@@ -882,6 +954,8 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       'nextId': nextBankId,
       'factorySoundsInstalled': factorySoundsInstalled,
       'mix': mix,
+      'premiumSkin': premiumSkin,
+      'premiumLayout': premiumLayout,
       'banks': banks.map((bank) => {
         'id': bank.id,
         'name': bank.name,
@@ -1243,6 +1317,8 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         'nextId': resultNextId,
         'factorySoundsInstalled': resultFactoryInstalled,
         'mix': resultMix,
+        'premiumSkin': merge ? premiumSkin : PremiumAppearance.readSkin(board['premiumSkin']),
+        'premiumLayout': merge ? premiumLayout : PremiumAppearance.readLayout(board['premiumLayout']),
         'banks': resultBanks.map((bank) => {
           'id': bank.id,
           'name': bank.name,
@@ -1261,6 +1337,10 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
           currentBankId = resultSelected;
           nextBankId = resultNextId;
           mix = resultMix;
+          if (!merge) {
+            premiumSkin = PremiumAppearance.readSkin(board['premiumSkin']);
+            premiumLayout = PremiumAppearance.readLayout(board['premiumLayout']);
+          }
           factorySoundsInstalled = resultFactoryInstalled;
         });
       }
@@ -1712,6 +1792,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     final player = players[index];
     loaded.remove(index);
     if (player == null) return;
+    await premiumAudio.release(player);
     try {
       if (player.playing || player.processingState != ProcessingState.idle) {
         await player.stop().timeout(const Duration(seconds: 4));
@@ -1726,6 +1807,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   Future<void> discardPlayer(int index, AudioPlayer player) async {
     if (!identical(players[index], player)) return;
     players.remove(index);
+    await premiumAudio.release(player);
     loaded.remove(index);
     playTickets.remove(index);
     if (mounted && active.contains(index)) setState(() => active.remove(index));
@@ -1776,6 +1858,8 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
 
   Future<void> trigger(int index) async {
     if (!ready || stopping || editing || !pads.containsKey(index)) return;
+    refreshPremium();
+    final usePremium = premiumActive;
     if (pads[index]!.file == null) {
       await assign(index);
       return;
@@ -1868,7 +1952,9 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
           return;
         }
         await player.setLoopMode(pad.loop ? LoopMode.one : LoopMode.off).timeout(const Duration(seconds: 4));
-        await player.setVolume(pad.volume).timeout(const Duration(seconds: 4));
+        final applied = await premiumAudio.apply(player, usePremium ? pad.effects : const PadEffects());
+        if (!applied.ok && mounted) message('Some audio effects are unavailable on this device; playing with safe settings.');
+        await player.setVolume(pad.volume * applied.volumeScale).timeout(const Duration(seconds: 4));
         await player.seek(Duration.zero).timeout(const Duration(seconds: 4));
         if (!isCurrent()) {
           await halt(index);
@@ -1933,6 +2019,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     var loop = pad.loop;
     var volume = pad.volume;
     var trim = TrimRange(pad.trimStartMs, pad.trimEndMs);
+    var effects = pad.effects;
     var openingTrim = false;
     final action = await showModalBottomSheet<String>(
       context: context,
@@ -1971,9 +2058,20 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
               SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Loop playback'),
                 value: loop, onChanged: (value) => update(() => loop = value)),
               if (pad.file != null)
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.content_cut),
+                 ListTile(contentPadding: EdgeInsets.zero,
+                   leading: Icon(premiumTimeValid ? Icons.tune : Icons.lock_outline),
+                   title: const Text('Pitch, Speed & EQ'),
+                   subtitle: Text(premiumTimeValid ? 'Premium audio settings' : 'Unlock in Setup · Premium Tools'),
+                   onTap: !premiumTimeValid ? null : () async {
+                     if (!audioIdle) { message('Stop all sounds before editing effects.'); return; }
+                     final value = await showDialog<PadEffects>(context: context,
+                       builder: (_) => PadEffectsDialog(initial: effects));
+                     if (value != null && context.mounted && premiumTimeValid) update(() => effects = value);
+                   }),
+               if (pad.file != null)
+                 ListTile(
+                   contentPadding: EdgeInsets.zero,
+                   leading: const Icon(Icons.content_cut),
                   title: const Text('Trim audio'),
                   subtitle: Text(trim.startMs == 0 && trim.endMs == null
                     ? 'Full audio · set start and end'
@@ -2041,6 +2139,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         pad.volume = volume;
         pad.trimStartMs = trim.startMs;
         pad.trimEndMs = trim.endMs;
+        if (premiumTimeValid) pad.effects = effects;
       });
       try {
         if (trimChanged) {
@@ -2049,7 +2148,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         final player = players[index];
         if (player != null && !trimChanged) {
           await player.setLoopMode(loop ? LoopMode.one : LoopMode.off);
-          await player.setVolume(volume);
+          await player.setVolume(volume * premiumAudio.scaleFor(player));
         }
         await save();
       } catch (_) {
@@ -2064,7 +2163,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         loaded.remove(index);
         final old = pad.file;
         if (!mounted) return;
-        setState(() { pad.file = null; pad.name = ''; pad.loop = false; pad.volume = 1.0; pad.trimStartMs = 0; pad.trimEndMs = null; });
+        setState(() { pad.file = null; pad.name = ''; pad.loop = false; pad.volume = 1.0; pad.trimStartMs = 0; pad.trimEndMs = null; pad.effects = const PadEffects(); });
         await save();
         await deleteAudio(old);
       } catch (_) {
@@ -2350,6 +2449,8 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _padScroll.dispose();
+    premiumTimer?.cancel();
+    unawaited(premiumAudio.releaseAll());
     unawaited(_remoteAdsSubscription?.cancel() ?? Future<void>.value());
     for (final sub in playerSubscriptions.values) { unawaited(sub.cancel()); }
     for (final player in players.values) { unawaited(player.dispose()); }
@@ -2359,6 +2460,8 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final dark = _isCharcoal(context);
+    final skin = premiumSession ? premiumSkin : 0;
+    final layout = premiumSession ? premiumLayout : 0;
     return Scaffold(
       body: SafeArea(
         top: true,
@@ -2387,7 +2490,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
             borderRadius: BorderRadius.circular(24),
             gradient: LinearGradient(
               begin: Alignment.topLeft, end: Alignment.bottomRight,
-              colors: dark
+              colors: skin != 0 ? PremiumAppearance.chassis(skin, dark) : dark
                   ? const [Color(0xff34323c), Color(0xff1c1b22), Color(0xff25232c)]
                   : const [Color(0xfff7f8fc), Color(0xffdce1ec), Color(0xfff0f2f8)]),
             border: Border.all(color: dark ? const Color(0xff494653) : Colors.white, width: 1.8),
@@ -2452,8 +2555,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
               const border = 1.4;
               const frameSpace = 2 * (inset + border);
               // Larger square pads without reducing the stored 50-pad bank.
-              final columns = size.maxWidth >= 500 ? 4 :
-                  (size.maxWidth >= 210 ? 3 : 2);
+              final columns = layout == 1 ? 2 : layout == 2 && size.maxWidth >= 300 ? 4 : (size.maxWidth >= 500 ? 4 : (size.maxWidth >= 210 ? 3 : 2));
               final side = ((size.maxWidth - frameSpace - (columns - 1) * gap) / columns)
                   .clamp(1.0, double.infinity).toDouble();
               final gridWidth = columns * side + (columns - 1) * gap;
@@ -2505,7 +2607,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                         final index = currentBank.padKey(i);
                         return FrostPad(
                           key: ValueKey(index),
-                          number: i + 1, pad: pads[index]!,
+                          number: i + 1, pad: pads[index]!, skin: skin,
                           lit: !stopping && (mix || soloPad == index) &&
                               (active.contains(index) || pending.containsKey(index)),
                           playing: !stopping && (mix || soloPad == index) &&
@@ -2806,7 +2908,8 @@ class _BoardBannerState extends State<_BoardBanner> with WidgetsBindingObserver 
 
 class FrostPad extends StatefulWidget {
   const FrostPad({super.key, required this.number, required this.pad,
-    required this.lit, required this.playing, required this.onTap, required this.onHold});
+    required this.lit, required this.playing, required this.onTap, required this.onHold, this.skin = 0});
+  final int skin;
   final int number;
   final Pad pad;
   final bool lit;
@@ -2909,8 +3012,8 @@ class _FrostPadState extends State<FrostPad> with TickerProviderStateMixin {
               return ClipRect(
                 child: CustomPaint(
                   painter: _PhysicalPadPainter(
-                    light: colors[pad.colorIndex],
-                    tint: idleColors[pad.colorIndex],
+                    light: PremiumAppearance.padLight(widget.skin, colors[pad.colorIndex]),
+                    tint: PremiumAppearance.padTint(widget.skin, idleColors[pad.colorIndex], dark),
                     lit: lit,
                     playing: widget.playing,
                     travel: travel,
