@@ -181,7 +181,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
     }
   }
 
-  void acceptWaveform(List<num> values) {
+  void acceptWaveform(List<num> values, {bool finalResult = false}) {
     if (!mounted || values.isEmpty) return;
     final next = values.map((v) => v.isFinite
         ? v.toDouble().clamp(-1.0, 1.0).toDouble() : -1.0).toList(growable: false);
@@ -191,7 +191,8 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
     final previousKnown = waveform.where((v) => v >= 0).length;
     final nextCoverage = known / next.length;
     final previousCoverage = waveform.isEmpty ? 0.0 : previousKnown / waveform.length;
-    if (previousKnown > 0 && nextCoverage + .001 < previousCoverage) return;
+    if (previousKnown > 0 && nextCoverage + .001 < previousCoverage &&
+        !(finalResult && next.length >= 1024 && nextCoverage >= .95)) return;
     if (waveform.length >= 1024 && next.length < 1024 && previousCoverage >= .95) return;
     setState(() => waveform = next);
   }
@@ -237,7 +238,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
           .invokeListMethod<num>('readWaveform', {'path': widget.path})
           .timeout(const Duration(seconds: 145));
       if (!mounted) return;
-      if (values != null) acceptWaveform(values);
+      if (values != null) acceptWaveform(values, finalResult: true);
       failed = values == null || !values.any((v) => v.isFinite && v >= 0);
     } catch (e) {
       failed = true;
@@ -275,8 +276,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
   }
 
   Future<void> loadDetail() async {
-    if (!mounted || !wantsDetail || hasDetail || detailRequesting ||
-        detailAttempts >= maxDetailAttempts) return;
+    if (!mounted || !wantsDetail || hasDetail || detailRequesting) return;
     final from = viewFrom, until = viewUntil;
     if (until <= from || until - from > 30000000) return;
     if (attemptFrom != from || attemptUntil != until) {
@@ -284,6 +284,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
       detailAttempts = 0;
       detailRetryAfter = null;
     }
+    if (detailAttempts >= maxDetailAttempts) return;
     detailRequesting = true;
     detailAttempts++;
     try {
