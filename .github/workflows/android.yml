@@ -1,6 +1,7 @@
 name: Android APK
 on:
   # Workflow-only pushes trigger a test APK; signed Play AABs remain manual.
+  # Rebuild test APK after the trim alignment analyzer fix.
   push:
     branches: [main]
     paths:
