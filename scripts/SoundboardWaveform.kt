@@ -34,7 +34,8 @@ object SoundboardWaveform {
         progress = null
         Thread {
             try {
-                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+                // User-requested editor work: avoid starving decoding in the background CPU group.
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DEFAULT + 1)
                 val file = File(requireNotNull(path)).canonicalFile
                 val root = File(activity.applicationInfo.dataDir).canonicalFile
                 require(file.path.startsWith(root.path + File.separator) && file.isFile)
@@ -154,10 +155,16 @@ object SoundboardWaveform {
             while (!outputDone) {
                 check(SystemClock.elapsedRealtime() < deadline) { "Waveform analysis timed out" }
                 // Visible precision work gets CPU priority over the overview.
-                if (!detail && detailing.get()) Thread.sleep(8)
-                if (!inputDone) {
+                if (!detail && detailing.get()) Thread.sleep(2)
+                // Keep the codec fed without waiting for output after every
+                // compressed packet. Bound each batch so output is drained promptly.
+                var fed = false
+                for (batch in 0 until 12) {
+                    if (inputDone) break
                     val index = decoder.dequeueInputBuffer(0)
-                    if (index >= 0) {
+                    if (index < 0) break
+                    fed = true
+                    run {
                         val buffer = requireNotNull(decoder.getInputBuffer(index))
                         buffer.clear()
                         val time = extractor.sampleTime
@@ -172,7 +179,7 @@ object SoundboardWaveform {
                         }
                     }
                 }
-                val index = decoder.dequeueOutputBuffer(info, 1000)
+                val index = decoder.dequeueOutputBuffer(info, if (fed) 0L else 2000L)
                 if (index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                     val output = decoder.outputFormat
                     rate = output.getInteger(MediaFormat.KEY_SAMPLE_RATE)
