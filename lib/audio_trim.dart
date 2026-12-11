@@ -55,7 +55,8 @@ class AudioTrimEditor extends StatefulWidget {
 class _AudioTrimEditorState extends State<AudioTrimEditor> {
   final player = AudioPlayer();
   StreamSubscription<PlayerState>? subscription;
-  StreamSubscription<Duration>? positions;
+  Timer? positionTimer;
+  bool playRequested = false;
   int total = 0, start = 0, end = 0, position = 0;
   int clipOffset = 0;
   int zoom = 1;
@@ -83,26 +84,68 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
       if (!mounted) return;
       final active = state.playing && state.processingState != ProcessingState.completed;
       if (active != playing) setState(() => playing = active);
-      if (state.processingState == ProcessingState.completed) {
-        unawaited(player.pause().catchError((Object _) {}));
-      }
+      if (state.processingState == ProcessingState.completed) handleCompletion();
     });
-    positions = player.createPositionStream(
-      minPeriod: const Duration(milliseconds: 40),
-      maxPeriod: const Duration(milliseconds: 80),
-    ).listen((value) {
-      if (!mounted || busy || draggingCursor || total == 0) return;
-      final next = (value.inMilliseconds + clipOffset).clamp(0, total).toInt();
+    // Read the actual player's position rather than depending on stream
+    // delivery; this also keeps clipped playback on the original time scale.
+    positionTimer = Timer.periodic(const Duration(milliseconds: 50), (_) {
+      if (!mounted || busy || !playRequested) return;
+      if (player.processingState == ProcessingState.completed) {
+        handleCompletion();
+        return;
+      }
+      if (!player.playing || player.processingState != ProcessingState.ready ||
+          draggingCursor || total == 0) return;
+      final next = (player.position.inMilliseconds + clipOffset)
+          .clamp(clipped ? start : 0, clipped ? end : total).toInt();
       if (next == position) return;
       setState(() {
         position = next;
-        if (playing && dragTarget == null && (position < windowStart || position > windowStart + span)) {
+        if (dragTarget == null && (position < windowStart || position > windowStart + span)) {
           centerWindow(position);
         }
       });
     });
     unawaited(load());
     unawaited(loadWaveform());
+  }
+
+  void startPlayback() {
+    if (!mounted || !playRequested) return;
+    unawaited(player.play().catchError((Object _) {
+      if (mounted && playRequested) {
+        setState(() { playRequested = false; error = 'Could not play audio.'; });
+      }
+    }));
+  }
+
+  void handleCompletion() {
+    if (!mounted || busy || !playRequested) return;
+    if (clipped && loop) {
+      // Native LoopMode.one is preferred. Some decoders may still report
+      // completion, so restart only while the user still requests playback.
+      unawaited(restartSelection());
+    } else {
+      playRequested = false;
+      setState(() { position = clipped ? end : total; playing = false; });
+      unawaited(player.pause().catchError((Object _) {}));
+    }
+  }
+
+  Future<void> restartSelection() async {
+    if (!mounted || busy || !playRequested || !loop || !clipped) return;
+    setState(() => busy = true);
+    try {
+      await player.pause().timeout(const Duration(seconds: 4));
+      await player.seek(Duration.zero).timeout(const Duration(seconds: 5));
+      if (!mounted || !playRequested || !loop) return;
+      setState(() { position = start; centerWindow(start); });
+      startPlayback();
+    } catch (_) {
+      if (mounted) setState(() { playRequested = false; error = 'Could not repeat selection.'; });
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
   }
 
   Future<void> loadWaveform() async {
@@ -157,11 +200,18 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
 
   Future<void> playMode(bool selection) async {
     if (busy || total == 0) return;
-    final stopOnly = playing && clipped == selection;
+    final stopOnly = (playing || playRequested) && clipped == selection;
+    playRequested = false;
     setState(() { busy = true; error = null; });
     try {
       await player.pause().timeout(const Duration(seconds: 4));
-      if (stopOnly) return;
+      if (stopOnly) {
+        if (mounted) setState(() {
+          position = (player.position.inMilliseconds + clipOffset)
+              .clamp(clipped ? start : 0, clipped ? end : total).toInt();
+        });
+        return;
+      }
       if (selection) {
         // Always start from the original source before creating a clip.
         await player.setFilePath(widget.path).timeout(const Duration(seconds: 12));
@@ -182,12 +232,12 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
       await player.setVolume(widget.volume);
       if (!mounted) return;
       centerWindow(position);
-      unawaited(player.play().catchError((Object _) {
-        if (mounted) setState(() => error = 'Could not play audio.');
-      }));
+      playRequested = true;
+      startPlayback();
     } catch (_) {
       // Force the next attempt to reload the original source.
       clipped = true;
+      playRequested = false;
       if (mounted) setState(() => error = 'Could not play audio.');
     } finally {
       if (mounted) setState(() => busy = false);
@@ -196,20 +246,22 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
 
   Future<void> seekTo(int target) async {
     if (busy || total == 0) return;
-    final wasPlaying = playing;
-    final resumeFull = wasPlaying && clipped;
+    final wasPlaying = playing || playRequested;
+    final keepSelection = wasPlaying && clipped && loop;
+    final resumeFull = wasPlaying && clipped && !keepSelection;
     setState(() {
       busy = true;
-      position = target.clamp(0, total).toInt();
+      position = target.clamp(keepSelection ? start : 0, keepSelection ? end - 1 : total).toInt();
       if (position < windowStart || position > windowStart + span) centerWindow(position);
     });
     try {
-      await reopenFull();
-      await player.seek(Duration(milliseconds: position)).timeout(const Duration(seconds: 5));
+      if (!keepSelection) await reopenFull();
+      await player.seek(Duration(milliseconds: position - clipOffset)).timeout(const Duration(seconds: 5));
       if (resumeFull && position < total && mounted) {
-        unawaited(player.play().catchError((Object _) {
-          if (mounted) setState(() => error = 'Could not play audio.');
-        }));
+        playRequested = true;
+        startPlayback();
+      } else if (resumeFull) {
+        playRequested = false;
       }
     } catch (_) {
       if (mounted) setState(() => error = 'Could not seek audio.');
@@ -220,14 +272,18 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
 
   Future<void> changeLoop(bool value) async {
     if (busy) return;
+    final previous = loop;
+    final switchToSelection = value && !clipped && (playing || playRequested);
     setState(() { loop = value; busy = true; });
     try {
-      if (clipped) await player.setLoopMode(value ? LoopMode.one : LoopMode.off);
+      if (clipped) await player.setLoopMode(value ? LoopMode.one : LoopMode.off)
+          .timeout(const Duration(seconds: 5));
     } catch (_) {
-      if (mounted) setState(() => error = 'Could not change loop mode.');
+      if (mounted) setState(() { loop = previous; error = 'Could not change loop mode.'; });
     } finally {
       if (mounted) setState(() => busy = false);
     }
+    if (mounted && loop && switchToSelection) await playMode(true);
   }
 
   void setPoint(bool first, int value, {bool reveal = false}) {
@@ -377,37 +433,58 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
   Widget pointCard(bool first) {
     final color = first ? green : red;
     final value = first ? start : end;
+    final compactText = TextButton.styleFrom(
+      minimumSize: const Size(0, 36),
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      visualDensity: VisualDensity.compact,
+      foregroundColor: color,
+    );
     return Expanded(child: Container(
-      padding: const EdgeInsets.all(8),
+      padding: const EdgeInsets.fromLTRB(6, 8, 6, 4),
       decoration: BoxDecoration(
-        border: Border.all(color: color.withAlpha(110)),
-        borderRadius: BorderRadius.circular(12),
+        color: color.withAlpha(dark ? 14 : 9),
+        border: Border.all(color: color.withAlpha(105)),
+        borderRadius: BorderRadius.circular(10),
       ),
-      child: Column(children: [
-        Text(first ? 'START POINT' : 'END POINT',
-          style: TextStyle(color: color, fontWeight: FontWeight.bold, fontSize: 11)),
-        TextButton(onPressed: canEdit ? () => editPoint(first) : null,
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+          Container(width: 6, height: 6, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
+          const SizedBox(width: 5),
+          Flexible(child: Text(first ? 'START POINT' : 'END POINT', maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: color, fontWeight: FontWeight.w700, fontSize: 10,
+              fontStyle: FontStyle.normal, letterSpacing: .5))),
+        ]),
+        TextButton(style: compactText, onPressed: canEdit ? () => editPoint(first) : null,
           child: FittedBox(fit: BoxFit.scaleDown,
-            child: Text(trimTime(value), style: TextStyle(color: color, fontSize: 18,
-              fontWeight: FontWeight.bold)))),
-        Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
+            child: Text(trimTime(value), style: TextStyle(color: color, fontSize: 17,
+              fontFamily: 'monospace', fontStyle: FontStyle.normal, fontWeight: FontWeight.w700)))),
+        Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
           IconButton(tooltip: 'Earlier by 0.1 second', onPressed: canEdit
             ? () => setPoint(first, value - 100, reveal: true) : null,
+            constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+            padding: EdgeInsets.zero, iconSize: 20,
             icon: const Icon(Icons.remove_circle_outline)),
+          const Flexible(child: FittedBox(fit: BoxFit.scaleDown, child: Text('0.1s',
+            style: TextStyle(fontSize: 10, fontStyle: FontStyle.normal)))),
           IconButton(tooltip: 'Later by 0.1 second', onPressed: canEdit
             ? () => setPoint(first, value + 100, reveal: true) : null,
+            constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+            padding: EdgeInsets.zero, iconSize: 20,
             icon: const Icon(Icons.add_circle_outline)),
         ]),
-        const Text('0.1s adjustment', style: TextStyle(fontSize: 10)),
-        TextButton(onPressed: canEdit ? () => setPoint(first, position, reveal: true) : null,
-          child: Text(first ? 'Set Start Here' : 'Set End Here',
-            textAlign: TextAlign.center, style: TextStyle(color: color))),
+        TextButton(style: compactText, onPressed: canEdit ? () => setPoint(first, position, reveal: true) : null,
+          child: FittedBox(fit: BoxFit.scaleDown, child: Text(first ? 'Set Start Here' : 'Set End Here',
+            style: TextStyle(color: color, fontSize: 12, fontStyle: FontStyle.normal,
+              fontWeight: FontWeight.w600)))),
       ]),
     ));
   }
 
   Future<void> reset() async {
     if (busy || total == 0) return;
+    playRequested = false;
     setState(() => busy = true);
     try {
       await player.pause();
@@ -428,7 +505,8 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
   @override
   void dispose() {
     unawaited(subscription?.cancel() ?? Future<void>.value());
-    unawaited(positions?.cancel() ?? Future<void>.value());
+    playRequested = false;
+    positionTimer?.cancel();
     unawaited(player.dispose().catchError((Object _) {}));
     super.dispose();
   }
@@ -472,9 +550,9 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
                   IconButton(tooltip: 'Back 5 seconds', onPressed: busy ? null : () => seekTo(position - 5000),
                     icon: const Icon(Icons.replay_5)),
                   Expanded(child: FilledButton.icon(
-                    onPressed: busy ? null : () => playMode(false),
-                    icon: Icon(playing && !clipped ? Icons.pause : Icons.play_arrow),
-                    label: Text(playing && !clipped ? 'Pause' : 'Play'),
+                    onPressed: busy ? null : () => playMode(loop),
+                    icon: Icon(playing && clipped == loop ? Icons.pause : Icons.play_arrow),
+                    label: Text(playing && clipped == loop ? 'Pause' : loop ? 'Play Loop' : 'Play'),
                   )),
                   IconButton(tooltip: 'Forward 5 seconds', onPressed: busy ? null : () => seekTo(position + 5000),
                     icon: const Icon(Icons.forward_5)),
@@ -482,7 +560,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
                 CheckboxListTile(
                   contentPadding: EdgeInsets.zero, dense: true,
                   title: const Text('Loop selection'),
-                  subtitle: const Text('Repeat Preview Trim'),
+                  subtitle: const Text('Repeat between Start and End'),
                   value: loop, onChanged: busy ? null : (v) => changeLoop(v ?? false)),
                 Row(crossAxisAlignment: CrossAxisAlignment.start,
                   children: [pointCard(true), const SizedBox(width: 8), pointCard(false)]),
