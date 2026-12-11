@@ -416,12 +416,31 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
           )),
         );
       }),
-      if (zoom > 1) Slider(
-        value: windowStart.clamp(0.0, total - span).toDouble(),
-        max: total - span,
-        onChanged: (v) => setState(() => windowStart = v),
-        semanticFormatterCallback: (v) => 'Waveform view ${trimTime(v.round())}',
-      ),
+      if (zoom > 1) ...[
+        Row(children: [
+          Icon(Icons.swap_horiz, size: 16, color: blue),
+          const SizedBox(width: 5),
+          Expanded(child: Text('Scroll waveform',
+            style: TextStyle(color: blue, fontSize: 11,
+              fontWeight: FontWeight.w600, fontStyle: FontStyle.normal))),
+        ]),
+        SliderTheme(
+          data: SliderTheme.of(context).copyWith(
+            trackHeight: 5,
+            activeTrackColor: dark ? const Color(0xff9bbaff) : const Color(0xff315baf),
+            inactiveTrackColor: dark ? const Color(0xff52627d) : const Color(0xff939fb2),
+            thumbColor: dark ? const Color(0xffb8ceff) : const Color(0xff315baf),
+            overlayColor: blue.withAlpha(32),
+            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 10),
+          ),
+          child: Slider(
+            value: windowStart.clamp(0.0, total - span).toDouble(),
+            max: total - span,
+            onChanged: (v) => setState(() => windowStart = v),
+            semanticFormatterCallback: (v) => 'Waveform view ${trimTime(v.round())}',
+          ),
+        ),
+      ],
       Text(waveformLoading ? 'Analyzing audio… You can still trim.'
         : waveform.isEmpty ? 'Waveform unavailable. Use the timeline and time controls.'
         : total > 120000 ? 'Sampled overview · drag START or END below the waveform. Use listening and time controls for exact cuts.'
