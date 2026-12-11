@@ -57,7 +57,8 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
   Timer? positionTimer;
   bool playRequested = false;
   int total = 0, start = 0, end = 0, position = 0;
-  int clipOffset = 0;
+  int clipOffset = 0, clipEnd = 0;
+  bool get rangePending => clipped && (clipOffset != start || clipEnd != end);
   int zoom = 1;
   double windowStart = 0;
   bool busy = true, playing = false, clipped = false, loop = false;
@@ -70,7 +71,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
   List<double> waveform = const [];
   int get minimum => total < 100 ? total : 100;
   double get span => total / zoom;
-  bool get canEdit => !busy && total > 0 && !(clipped && playing);
+  bool get canEdit => !busy && total > 0;
   bool get dark => Theme.of(context).brightness == Brightness.dark;
   Color get blue => dark ? const Color(0xff9bbaff) : const Color(0xff315baf);
   Color get green => dark ? const Color(0xff72ddb0) : const Color(0xff16805c);
@@ -96,7 +97,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
       if (!player.playing || player.processingState != ProcessingState.ready ||
           draggingCursor || total == 0) return;
       final next = (player.position.inMilliseconds + clipOffset)
-          .clamp(clipped ? start : 0, clipped ? end : total).toInt();
+          .clamp(clipped ? clipOffset : 0, clipped ? clipEnd : total).toInt();
       if (next == position) return;
       setState(() {
         position = next;
@@ -120,13 +121,16 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
 
   void handleCompletion() {
     if (!mounted || busy || !playRequested) return;
+    // Keep the current native clip valid during a handle drag. Apply the
+    // new bounds once the gesture finishes, even if the old clip ended.
+    if (rangePending && (dragTarget == 'start' || dragTarget == 'end')) return;
     if (clipped && loop) {
       // Native LoopMode.one is preferred. Some decoders may still report
       // completion, so restart only while the user still requests playback.
       unawaited(restartSelection());
     } else {
       playRequested = false;
-      setState(() { position = clipped ? end : total; playing = false; });
+      setState(() { position = clipped ? clipEnd : total; playing = false; });
       unawaited(player.pause().catchError((Object _) {}));
     }
   }
@@ -138,7 +142,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
       await player.pause().timeout(const Duration(seconds: 4));
       await player.seek(Duration.zero).timeout(const Duration(seconds: 5));
       if (!mounted || !playRequested || !loop) return;
-      setState(() { position = start; centerWindow(start); });
+      setState(() { position = clipOffset; centerWindow(clipOffset); });
       startPlayback();
     } catch (_) {
       if (mounted) setState(() { playRequested = false; error = 'Could not repeat selection.'; });
@@ -196,6 +200,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
     await player.setFilePath(widget.path).timeout(const Duration(seconds: 12));
     clipped = false;
     clipOffset = 0;
+    clipEnd = 0;
     await player.setLoopMode(LoopMode.off);
   }
 
@@ -209,7 +214,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
       if (stopOnly) {
         if (mounted) setState(() {
           position = (player.position.inMilliseconds + clipOffset)
-              .clamp(clipped ? start : 0, clipped ? end : total).toInt();
+              .clamp(clipped ? clipOffset : 0, clipped ? clipEnd : total).toInt();
         });
         return;
       }
@@ -218,6 +223,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
         await player.setFilePath(widget.path).timeout(const Duration(seconds: 12));
         clipped = true;
         clipOffset = start;
+        clipEnd = end;
         await player.setClip(start: Duration(milliseconds: start),
           end: end == total ? null : Duration(milliseconds: end))
             .timeout(const Duration(seconds: 8));
@@ -287,6 +293,47 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
     if (mounted && loop && switchToSelection) await playMode(true);
   }
 
+  // Update the native preview only once per completed drag or exact edit.
+  // The original file stays loaded; the clip is replaced without creating
+  // a new player. Retain the absolute playback position if it still fits.
+  Future<void> applyLiveRange() async {
+    if (!mounted || busy || !playRequested || !rangePending) return;
+    final nextStart = start;
+    final nextEnd = end;
+    final absolute = (player.position.inMilliseconds + clipOffset)
+        .clamp(clipOffset, clipEnd).toInt();
+    final resumeAt = absolute >= nextStart && absolute < nextEnd
+        ? absolute : nextStart;
+    setState(() { busy = true; error = null; });
+    try {
+      await player.pause().timeout(const Duration(seconds: 4));
+      if (!mounted) return;
+      await player.setClip(start: Duration(milliseconds: nextStart),
+        end: nextEnd == total ? null : Duration(milliseconds: nextEnd))
+          .timeout(const Duration(seconds: 8));
+      if (!mounted) return;
+      clipOffset = nextStart;
+      clipEnd = nextEnd;
+      await player.setLoopMode(loop ? LoopMode.one : LoopMode.off);
+      await player.seek(Duration(milliseconds: resumeAt - nextStart))
+          .timeout(const Duration(seconds: 5));
+      if (!mounted) return;
+      setState(() {
+        position = resumeAt;
+        if (position < windowStart || position > windowStart + span) centerWindow(position);
+      });
+      startPlayback();
+    } catch (_) {
+      playRequested = false;
+      if (mounted) {
+        unawaited(player.pause().catchError((Object _) {}));
+        setState(() { error = 'Could not update preview. Tap Preview to retry.'; });
+      }
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
   void setPoint(bool first, int value, {bool reveal = false}) {
     if (!canEdit) return;
     setState(() {
@@ -298,6 +345,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
       final at = first ? start : end;
       if (reveal && (at < windowStart || at > windowStart + span)) centerWindow(at);
     });
+    if (dragTarget != 'start' && dragTarget != 'end') unawaited(applyLiveRange());
   }
 
   Future<void> editPoint(bool first) async {
@@ -378,9 +426,16 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
 
   void finishDrag() {
     final seek = draggingCursor;
+    final editingRange = dragTarget == 'start' || dragTarget == 'end';
     draggingCursor = false;
     dragTarget = null;
-    if (seek) unawaited(seekTo(position));
+    if (seek) {
+      unawaited(seekTo(position));
+    } else if (editingRange && playRequested && rangePending) {
+      unawaited(applyLiveRange());
+    } else if (player.processingState == ProcessingState.completed) {
+      handleCompletion();
+    }
   }
 
   Widget waveformView(double height) => Column(
@@ -555,7 +610,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
     final durationLabel = hours > 0
         ? '${hours} hr ${minutes % 60} min ${seconds} sec'
         : '${minutes} min ${seconds} sec';
-    final cursorColor = dark ? const Color(0xffffd54f) : const Color(0xffa85a00);
+    final cursorColor = dark ? const Color(0xfffff176) : const Color(0xff7139c6);
     Widget readout(String label, String time, String detail, Color color) {
       return Expanded(child: Semantics(
         label: '$label, $time',
@@ -649,8 +704,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
             const SizedBox(height: 5),
             pointCard(false),
             const SizedBox(height: 3),
-            Text(clipped && playing ? 'Pause preview to edit cut points.'
-              : 'Tap time to edit · −/+ adjusts 0.1s',
+            Text('Tap time to edit · −/+ adjusts 0.1s',
               textAlign: TextAlign.center, style: const TextStyle(fontSize: 10)),
           ],
           if (error != null) Padding(padding: const EdgeInsets.only(top: 4),
@@ -831,12 +885,17 @@ class _TrimWaveformPainter extends CustomPainter {
     marker(end, centers[1], red);
     final cursor = x(position);
     if (cursor >= 0 && cursor <= width) {
-      // A warm playhead contrasts with the blue waveform and both trim markers.
-      final cursorColor = dark ? const Color(0xffffd54f) : const Color(0xffa85a00);
-      final paint = Paint()..color = cursorColor..strokeWidth = 2.5;
+      // A contrasting outline keeps the cursor legible over dense peaks.
+      final cursorColor = dark ? const Color(0xfffff176) : const Color(0xff7139c6);
+      final outline = Paint()..color = (dark ? const Color(0xff10131a) : Colors.white)
+        ..strokeWidth = 6..strokeCap = StrokeCap.round;
+      final paint = Paint()..color = cursorColor..strokeWidth = 3.5..strokeCap = StrokeCap.round;
+      canvas.drawLine(Offset(cursor, top), Offset(cursor, bottom + 3), outline);
       canvas.drawLine(Offset(cursor, top), Offset(cursor, bottom + 3), paint);
-      canvas.drawPath(Path()..moveTo(cursor - 5, bottom + 5)
-        ..lineTo(cursor + 5, bottom + 5)..lineTo(cursor, bottom - 2)..close(), paint);
+      final pointer = Path()..moveTo(cursor - 6, bottom + 5)
+        ..lineTo(cursor + 6, bottom + 5)..lineTo(cursor, bottom - 3)..close();
+      canvas.drawPath(pointer, outline..style = PaintingStyle.stroke..strokeWidth = 2);
+      canvas.drawPath(pointer, paint..style = PaintingStyle.fill);
     }
     for (var i = 0; i <= 4; i++) {
       label(trimTime((windowStart + span * i / 4).round()).split('.').first,
