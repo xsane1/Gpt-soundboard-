@@ -1,5 +1,7 @@
 name: Android APK
 on:
+  push:
+    branches: [premium-tools-test]
   workflow_dispatch:
     inputs:
       build_type:
@@ -17,6 +19,7 @@ permissions:
   contents: write
 jobs:
   build:
+    if: github.ref_name != 'premium-tools-test' || inputs.build_type != 'play-aab'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -260,8 +263,16 @@ jobs:
       - name: Clean signing material
         if: always()
         run: rm -f "$RUNNER_TEMP/soundboard-upload.jks"
+      - name: Upload premium test APK
+        if: github.ref_name == 'premium-tools-test' && inputs.build_type != 'play-aab'
+        uses: actions/upload-artifact@v4
+        with:
+          name: SoundboardX-Premium-Test
+          path: build/app/outputs/flutter-apk/app-release.apk
+          retention-days: 7
+          if-no-files-found: error
       - name: Publish APK to GitHub Releases
-        if: inputs.build_type != 'play-aab'
+        if: github.ref_name == 'main' && inputs.build_type != 'play-aab'
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
         run: |
