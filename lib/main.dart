@@ -2571,17 +2571,17 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
             Padding(
               padding: const EdgeInsets.fromLTRB(9, 7, 5, 9),
               child: Row(children: [
-                SizedBox(width: 20, height: 14, child: CustomPaint(painter: metal ? const MetalVentPainter() : const _HeaderMark())),
+                const SizedBox(width: 20, height: 14, child: CustomPaint(painter: _HeaderMark())),
                 const SizedBox(width: 6),
                 Expanded(child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text.rich(
                   TextSpan(
                     text: 'SOUNDBOARD',
-                    style: TextStyle(fontFamily: 'Roboto', color: metal ? const Color(0xffe4e7e9) : dark ? const Color(0xffe2deea) : const Color(0xff414654),
+                    style: TextStyle(fontFamily: 'Roboto', color: (metal || dark) ? const Color(0xffe2deea) : const Color(0xff414654),
                       fontSize: 14, fontWeight: FontWeight.w600,
                       fontStyle: FontStyle.normal, letterSpacing: 1.15, height: 1.0),
                     children: [
                       TextSpan(text: ' X', style: TextStyle(
-                        color: metal ? const Color(0xffe66a60) : dark ? const Color(0xffc6afff) : const Color(0xff716397), fontWeight: FontWeight.w800,
+                        color: (metal || dark) ? const Color(0xffc6afff) : const Color(0xff716397), fontWeight: FontWeight.w800,
                         fontSize: 15, letterSpacing: .65)),
                     ],
                   ),
