@@ -63,8 +63,19 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
   double windowStart = 0;
   bool busy = true, playing = false, clipped = false, loop = false;
   bool waveformLoading = true;
-  Timer? waveformProgressTimer, initialFocusTimer;
+  Timer? waveformProgressTimer, initialFocusTimer, waveformRetryTimer;
   bool waveformProgressReading = false, waveformInteracted = false;
+  bool waveformRequesting = false, waveformRetryPending = false;
+  int waveformAttempts = 0;
+  static const int maxWaveformAttempts = 4;
+  static const int maxDetailAttempts = 4;
+  int detailAttempts = 0;
+  int attemptFrom = -1, attemptUntil = -1;
+  DateTime? detailRetryAfter;
+  // This state is only for analysis. It must never control audio playback,
+  // trim bounds, the saved selection or the seek position.
+  bool get overviewUsable => waveform.any((v) => v >= 0);
+  bool get overviewNeedsRetry => !overviewUsable || waveform.length < 1024;
   bool draggingCursor = false;
   String? dragTarget;
   double handleDragOriginX = 0;
@@ -170,75 +181,111 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
     }
   }
 
+  void acceptWaveform(List<num> values) {
+    if (!mounted || values.isEmpty) return;
+    final next = values.map((v) => v.isFinite
+        ? v.toDouble().clamp(-1.0, 1.0).toDouble() : -1.0).toList(growable: false);
+    final known = next.where((v) => v >= 0).length;
+    if (known == 0) return;
+    // Never replace a usable full timeline with an incomplete retry.
+    final previousKnown = waveform.where((v) => v >= 0).length;
+    final nextCoverage = known / next.length;
+    final previousCoverage = waveform.isEmpty ? 0.0 : previousKnown / waveform.length;
+    if (previousKnown > 0 && nextCoverage + .001 < previousCoverage) return;
+    if (waveform.length >= 1024 && next.length < 1024 && previousCoverage >= .95) return;
+    setState(() => waveform = next);
+  }
+
   Future<void> readWaveformProgress() async {
-    if (!mounted || !waveformLoading || waveformProgressReading) return;
+    if (!mounted || !waveformRequesting || waveformProgressReading) return;
     waveformProgressReading = true;
     try {
       final values = await const MethodChannel('audioxpert/soundboard_support')
           .invokeListMethod<num>('readWaveformProgress', {'path': widget.path})
           .timeout(const Duration(seconds: 2));
-      if (!mounted || !waveformLoading || values == null || values.isEmpty) return;
-      setState(() => waveform = values.map((v) =>
-        v.toDouble().clamp(-1.0, 1.0).toDouble()).toList(growable: false));
+      if (!mounted || !waveformRequesting || values == null) return;
+      acceptWaveform(values);
     } catch (_) {
-      // A progress update is optional; the final result still arrives.
+      // Progress polling is optional; it never changes the trim state.
     } finally {
       waveformProgressReading = false;
     }
   }
 
+  void scheduleOverviewRetry() {
+    waveformRetryTimer?.cancel();
+    if (!mounted || waveformAttempts >= maxWaveformAttempts) return;
+    final delay = Duration(seconds: 2 * (1 << (waveformAttempts - 1).clamp(0, 3).toInt()));
+    setState(() => waveformRetryPending = true);
+    waveformRetryTimer = Timer(delay, () {
+      if (mounted) unawaited(loadWaveform());
+    });
+  }
+
   Future<void> loadWaveform() async {
+    if (!mounted || waveformRequesting) return;
+    waveformRetryTimer?.cancel();
     waveformProgressTimer?.cancel();
-    if (mounted) setState(() => waveformLoading = true);
+    waveformRequesting = true;
+    waveformAttempts++;
+    setState(() { waveformLoading = true; waveformRetryPending = false; });
     waveformProgressTimer = Timer.periodic(const Duration(milliseconds: 500),
       (_) => unawaited(readWaveformProgress()));
+    var failed = false;
     try {
-      List<num>? values;
-      // Closing and quickly reopening the editor can leave a previous
-      // native scan running. Retry temporary contention, not bad audio.
-      for (var attempt = 0; attempt < 4; attempt++) {
-        if (!mounted) return;
-        try {
-          values = await const MethodChannel('audioxpert/soundboard_support')
-              .invokeListMethod<num>('readWaveform', {'path': widget.path})
-              .timeout(const Duration(seconds: 145));
-          break;
-        } on PlatformException catch (e) {
-          if (e.code != 'waveform_busy' || attempt == 3) rethrow;
-          await readWaveformProgress();
-          await Future<void>.delayed(const Duration(milliseconds: 750));
-        }
-      }
+      final values = await const MethodChannel('audioxpert/soundboard_support')
+          .invokeListMethod<num>('readWaveform', {'path': widget.path})
+          .timeout(const Duration(seconds: 145));
       if (!mounted) return;
-      if (values != null && values.isNotEmpty) {
-        setState(() => waveform = values!.map((v) =>
-          v.toDouble().clamp(-1.0, 1.0).toDouble()).toList());
-      }
+      if (values != null) acceptWaveform(values);
+      failed = values == null || !values.any((v) => v.isFinite && v >= 0);
     } catch (e) {
+      failed = true;
       debugPrint('Soundboard waveform overview: $e');
-      // Preserve already decoded progress, rather than clearing the display.
+      // Keep any already decoded data visible.
     } finally {
+      waveformRequesting = false;
       waveformProgressTimer?.cancel();
       if (mounted) {
         setState(() => waveformLoading = false);
+        if (failed || overviewNeedsRetry) scheduleOverviewRetry();
         scheduleDetail();
       }
     }
   }
 
-  // One bounded native decode at a time. Ignore old results if the view moved.
+  // Bounded retries per visible range. Scrolling invalidates stale results
+  // and starts a new retry budget; playback and cut points stay untouched.
   void scheduleDetail() {
     detailTimer?.cancel();
     if (!mounted || !wantsDetail || hasDetail || detailRequesting) return;
-    if (detailFailed && failedFrom == viewFrom && failedUntil == viewUntil) return;
-    detailTimer = Timer(const Duration(milliseconds: 180), () => unawaited(loadDetail()));
+    if (attemptFrom != viewFrom || attemptUntil != viewUntil) {
+      attemptFrom = viewFrom; attemptUntil = viewUntil;
+      detailAttempts = 0;
+      detailRetryAfter = null;
+    }
+    if (detailAttempts >= maxDetailAttempts) return;
+    var delay = const Duration(milliseconds: 180);
+    final retry = detailRetryAfter;
+    if (retry != null) {
+      final remaining = retry.difference(DateTime.now());
+      if (remaining > delay) delay = remaining;
+    }
+    detailTimer = Timer(delay, () => unawaited(loadDetail()));
   }
 
   Future<void> loadDetail() async {
-    if (!mounted || !wantsDetail || hasDetail || detailRequesting) return;
+    if (!mounted || !wantsDetail || hasDetail || detailRequesting ||
+        detailAttempts >= maxDetailAttempts) return;
     final from = viewFrom, until = viewUntil;
     if (until <= from || until - from > 30000000) return;
+    if (attemptFrom != from || attemptUntil != until) {
+      attemptFrom = from; attemptUntil = until;
+      detailAttempts = 0;
+      detailRetryAfter = null;
+    }
     detailRequesting = true;
+    detailAttempts++;
     try {
       final data = await const MethodChannel('audioxpert/soundboard_support')
           .invokeListMethod<num>('readWaveformRange', {
@@ -247,15 +294,22 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
       if (!mounted) return;
       if (viewFrom == from && viewUntil == until && wantsDetail) {
         final values = (data ?? []).map((v) => v.toDouble()).toList(growable: false);
-        if (values.isEmpty || values.length.isOdd) throw StateError('Missing waveform detail');
+        if (values.isEmpty || values.length.isOdd ||
+            !values.any((v) => v.isFinite && v >= -1 && v <= 1)) {
+          throw StateError('Missing waveform detail');
+        }
         setState(() {
           detailWave = values; detailFrom = from; detailUntil = until; detailFailed = false;
+          detailRetryAfter = null;
         });
       }
     } catch (e) {
       debugPrint('Soundboard waveform detail: $e');
       if (mounted && viewFrom == from && viewUntil == until) {
-        setState(() { detailFailed = true; failedFrom = from; failedUntil = until; });
+        setState(() {
+          detailFailed = true; failedFrom = from; failedUntil = until;
+          detailRetryAfter = DateTime.now().add(Duration(seconds: 1 << detailAttempts));
+        });
       }
     } finally {
       detailRequesting = false;
@@ -620,25 +674,29 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
           ),
         )),
       ]),
-      if (wantsDetail || waveformLoading || waveform.isEmpty || waveform.length < 1024 || waveform.any((v) => v < 0))
+      if (wantsDetail || waveformLoading || waveformRetryPending || waveform.isEmpty || waveform.length < 1024 || waveform.any((v) => v < 0))
         Text(sampleDetail ? 'PCM samples · first channel · 1 ms trim controls'
           : hasDetail ? (waveformLoading ? 'Detail ready · full waveform loading' : 'Detailed waveform · original PCM peaks')
           : wantsDetail && detailFailed && failedFrom == viewFrom && failedUntil == viewUntil
-            ? 'Detail unavailable · overview only'
+            ? (detailAttempts < maxDetailAttempts ? 'Retrying detail in background…' : 'Detail unavailable · overview only')
           : wantsDetail ? 'Reading detailed waveform…'
           : waveformLoading ? (waveform.isEmpty ? 'Loading waveform…' : 'Quick overview · refining audio…')
+          : waveformRetryPending ? 'Retrying waveform in background…'
           : waveform.isEmpty ? 'Waveform unavailable. Retry or zoom for detail.'
           : waveform.length < 1024 ? 'Approximate overview · zoom for exact cuts.'
           : waveform.any((v) => v < 0) ? 'Partial waveform · zoom for exact cuts.'
           : 'Waveform overview · zoom for precise cuts.',
           style: const TextStyle(fontSize: 10)),
-      if (!waveformLoading && (waveform.isEmpty || (wantsDetail && detailFailed)))
+      if (!waveformLoading && !waveformRetryPending &&
+          ((overviewNeedsRetry && waveformAttempts >= maxWaveformAttempts) ||
+           (wantsDetail && detailFailed && detailAttempts >= maxDetailAttempts)))
         Align(alignment: Alignment.centerLeft, child: TextButton.icon(
           onPressed: () {
-            if (wantsDetail) {
-              setState(() => detailFailed = false);
+            if (wantsDetail && detailFailed) {
+              setState(() { detailFailed = false; detailAttempts = 0; detailRetryAfter = null; });
               scheduleDetail();
             } else {
+              waveformAttempts = 0;
               unawaited(loadWaveform());
             }
           },
@@ -744,6 +802,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
     positionTimer?.cancel();
     detailTimer?.cancel();
     waveformProgressTimer?.cancel();
+    waveformRetryTimer?.cancel();
     initialFocusTimer?.cancel();
     unawaited(player.dispose().catchError((Object _) {}));
     super.dispose();
