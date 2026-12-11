@@ -176,7 +176,7 @@ jobs:
         if: inputs.build_type != 'play-aab'
         env:
           LINT_PRINT_STACKTRACE: 'true'
-        run: flutter build apk --release --no-pub --dart-define=USE_NEXT_GEN_SDK=true
+        run: flutter build apk --release --no-pub --dart-define=USE_NEXT_GEN_SDK=true --dart-define=ADMOB_REWARDED_ID=ca-app-pub-3940256099942544/5224354917
       - name: Verify test APK native alignment and manifest
         if: inputs.build_type != 'play-aab'
         run: |
@@ -194,9 +194,13 @@ jobs:
           PLAY_KEY_ALIAS: ${{ secrets.PLAY_KEY_ALIAS }}
           PLAY_KEY_PASSWORD: ${{ secrets.PLAY_KEY_PASSWORD }}
           ADMOB_BANNER_ID: ${{ vars.ADMOB_BANNER_ID || 'ca-app-pub-2773244009790944/4701194033' }}
+          ADMOB_REWARDED_ID: ${{ vars.ADMOB_REWARDED_ID }}
           VERSION_CODE: ${{ inputs.version_code }}
         run: |
-          flutter build appbundle --release --no-pub --dart-define=USE_NEXT_GEN_SDK=true --build-number="$VERSION_CODE" --dart-define="ADMOB_BANNER_ID=$ADMOB_BANNER_ID"
+          if [[ -n "$ADMOB_REWARDED_ID" ]]; then
+            [[ "$ADMOB_REWARDED_ID" =~ ^ca-app-pub-[0-9]{16}/[0-9]{10}$ ]] && [[ "$ADMOB_REWARDED_ID" != ca-app-pub-3940256099942544/* ]] && [[ "$ADMOB_REWARDED_ID" != "$ADMOB_BANNER_ID" ]] || { echo "::error::Set a separate production rewarded ad unit ID"; exit 1; }
+          fi
+          flutter build appbundle --release --no-pub --dart-define=USE_NEXT_GEN_SDK=true --build-number="$VERSION_CODE" --dart-define="ADMOB_BANNER_ID=$ADMOB_BANNER_ID" --dart-define="ADMOB_REWARDED_ID=$ADMOB_REWARDED_ID"
           aab=build/app/outputs/bundle/release/app-release.aab
           python3 scripts/check_native_alignment.py "$aab"
           jarsigner -verify "$aab"
