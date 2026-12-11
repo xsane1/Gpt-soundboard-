@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart';
 
@@ -70,7 +71,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
       if (next == position) return;
       setState(() {
         position = next;
-        if (playing && (position < windowStart || position > windowStart + span)) {
+        if (playing && dragTarget == null && (position < windowStart || position > windowStart + span)) {
           centerWindow(position);
         }
       });
@@ -306,6 +307,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
         final width = constraints.maxWidth;
         return GestureDetector(
           behavior: HitTestBehavior.opaque,
+          dragStartBehavior: DragStartBehavior.down,
           onTapUp: busy ? null : (event) {
             final offset = event.localPosition;
             dragWave(offset.dx, offset.dy, width, begin: true);
@@ -543,7 +545,7 @@ class _TrimWaveformPainter extends CustomPainter {
       canvas.drawRRect(RRect.fromRectAndRadius(
         Rect.fromCenter(center: Offset(handleX, top + 13), width: 18, height: 26),
         const Radius.circular(4)), paint);
-      final grip = Paint()..color = dark ? const Color(0xff1c2431) : Colors.white..strokeWidth = 1.5;
+      final grip = Paint()..color = (dark ? const Color(0xff1c2431) : Colors.white)..strokeWidth = 1.5;
       for (final offset in [-3.0, 3.0]) {
         canvas.drawLine(Offset(handleX + offset, top + 7), Offset(handleX + offset, top + 19), grip);
       }
