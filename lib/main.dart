@@ -220,11 +220,31 @@ class Board extends StatefulWidget {
   State<Board> createState() => _BoardState();
 }
 
+class _PreparedPad {
+  const _PreparedPad(this.player, this.file, this.start, this.end, this.loop, this.volume);
+  final AudioPlayer player;
+  final String file;
+  final int start;
+  final int? end;
+  final bool loop;
+  final double volume;
+  bool matches(Pad pad) => file == pad.file && start == pad.trimStartMs &&
+      end == pad.trimEndMs && loop == pad.loop && volume == pad.volume;
+}
+
 class _BoardState extends State<Board> with WidgetsBindingObserver {
   final banks = <PadBank>[PadBank(0, 'Main')];
   final pads = <int, Pad>{for (var i = 0; i < padsPerBank; i++) i: Pad(padPalette[i % padPalette.length])};
   final players = <int, AudioPlayer>{};
   final loaded = <int, String?>{};
+  final _prepared = <int, _PreparedPad>{};
+  Timer? _warmTimer;
+  bool _warming = false;
+  int _warmGeneration = 0;
+  int? _warmAnchor;
+  bool get _canWarm => mounted && ready && !mix && !editing && !stopping &&
+      pending.isEmpty && (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed ||
+      WidgetsBinding.instance.lifecycleState == null);
   int currentBankId = 0;
   int nextBankId = 1;
   bool factorySoundsInstalled = false;
@@ -235,8 +255,8 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   int _gridColumns = 3;
   double _gridStride = 0;
 
-  AudioPlayer playerFor(int index) => players.putIfAbsent(index, () {
-    final player = AudioPlayer();
+  AudioPlayer playerFor(int index, {AudioPlayer? prepared}) => players.putIfAbsent(index, () {
+    final player = prepared ?? AudioPlayer();
     playerSubscriptions[index] = player.playerStateStream.listen((state) {
       if (!mounted || !identical(players[index], player) ||
           !pads.containsKey(index) || pending.containsKey(index)) return;
@@ -261,6 +281,106 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     });
     return player;
   });
+
+  // Keep at most two silent, streaming players ready in Solo mode.
+  // Preparation is independent of the playback command queue, so an
+  // unexpected tap never waits for a different pad to finish preloading.
+  void _clearPrepared() {
+    _warmTimer?.cancel();
+    _warmTimer = null;
+    _warmGeneration++;
+    _warmAnchor = null;
+    for (final entry in _prepared.values) {
+      unawaited(entry.player.dispose().catchError((Object _) {}));
+    }
+    _prepared.clear();
+  }
+
+  void _scheduleWarm([int? anchor]) {
+    _warmTimer?.cancel();
+    if (anchor != null) _warmAnchor = anchor;
+    if (!_canWarm || _warming) return;
+    _warmTimer = Timer(const Duration(milliseconds: 180), () {
+      _warmTimer = null;
+      if (_canWarm && !_warming) unawaited(_warmUpcoming());
+    });
+  }
+
+  Future<void> _warmUpcoming() async {
+    if (!_canWarm || _warming) return;
+    _warming = true;
+    final generation = _warmGeneration;
+    final bankId = currentBankId;
+    final base = bankId * padsPerBank;
+    final anchor = _warmAnchor;
+    final first = anchor != null && anchor ~/ padsPerBank == bankId
+        ? (anchor % padsPerBank + 1) % padsPerBank : 0;
+    bool valid() => _canWarm && generation == _warmGeneration && currentBankId == bankId;
+    try {
+      final targets = <int>[];
+      for (var i = 0; i < padsPerBank && targets.length < 2; i++) {
+        final index = base + (first + i) % padsPerBank;
+        if (pads[index]?.file != null && !players.containsKey(index)) targets.add(index);
+      }
+      for (final index in _prepared.keys.toList()) {
+        final entry = _prepared[index]!;
+        final pad = pads[index];
+        if (!targets.contains(index) || pad == null || !entry.matches(pad)) {
+          _prepared.remove(index);
+          try { await entry.player.dispose(); } catch (_) {}
+        }
+      }
+      for (final index in targets) {
+        if (!valid()) break;
+        if (_prepared.containsKey(index)) continue;
+        final pad = pads[index];
+        final file = pad?.file;
+        if (pad == null || file == null || players.containsKey(index)) continue;
+        final player = AudioPlayer();
+        final entry = _PreparedPad(player, file, pad.trimStartMs, pad.trimEndMs, pad.loop, pad.volume);
+        var keep = false;
+        try {
+          if (!await validateAudioFile(file) || !valid()) continue;
+          await _prepareSource(player, entry.file, entry.start, entry.end);
+          if (!valid()) continue;
+          await player.setLoopMode(entry.loop ? LoopMode.one : LoopMode.off)
+              .timeout(const Duration(seconds: 4));
+          await player.setVolume(entry.volume).timeout(const Duration(seconds: 4));
+          await player.seek(Duration.zero).timeout(const Duration(seconds: 4));
+          final latest = pads[index];
+          if (valid() && latest != null && entry.matches(latest) &&
+              !players.containsKey(index) && player.processingState == ProcessingState.ready) {
+            _prepared[index] = entry;
+            keep = true;
+          }
+        } catch (_) {
+          // A failed warm-up never blocks or disables normal playback.
+        } finally {
+          if (!keep) {
+            try { await player.dispose(); } catch (_) {}
+          }
+        }
+      }
+    } finally {
+      _warming = false;
+      // A tap may have moved the desired window while a decoder was loading.
+      if (generation == _warmGeneration && _warmAnchor != anchor) _scheduleWarm();
+    }
+  }
+
+  Future<void> _prepareSource(AudioPlayer player, String file, int start, int? end) async {
+    final duration = await player.setFilePath(pathFor(file)).timeout(const Duration(seconds: 12));
+    if (start > 0 || end != null) {
+      final full = duration?.inMilliseconds;
+      if (start < 0 || (end != null && end <= start) ||
+          (full != null && (start >= full || (end != null && end > full)))) {
+        throw StateError('Trim range is outside the audio duration.');
+      }
+      await player.setClip(start: Duration(milliseconds: start),
+        end: end == null ? null : Duration(milliseconds: end))
+          .timeout(const Duration(seconds: 8));
+    }
+  }
 
   // A pending request is a ticket, not a count. New taps replace old requests.
   final pending = <int, int>{};
@@ -391,11 +511,15 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     if (state == AppLifecycleState.hidden || state == AppLifecycleState.paused) {
       // Release unused decoded images without affecting active audio or saved banks.
       PaintingBinding.instance.imageCache.clear();
+      _clearPrepared();
+    } else if (state == AppLifecycleState.resumed) {
+      _scheduleWarm(soloPad);
     }
   }
 
   @override
   void didHaveMemoryPressure() {
+    _clearPrepared();
     PaintingBinding.instance.imageCache.clear();
     // These are derived metadata only. Do not interrupt playback or an import
     // that is comparing files while the device is under memory pressure.
@@ -496,6 +620,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   Future<void> openSetup() async {
     if (!ready || editing || stopping) return;
     final dark = _isCharcoal(context);
+    _clearPrepared();
     setState(() => editing = true);
     try {
       final action = await showModalBottomSheet<String>(
@@ -682,7 +807,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       message('Could not open settings.');
       await readAdConsent();
     } finally {
-      if (mounted) setState(() => editing = false);
+      if (mounted) { setState(() => editing = false); _scheduleWarm(soloPad); }
     }
   }
 
@@ -825,6 +950,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       }
       if (mounted) {
         setState(() { ready = true; _storageError = false; });
+        _scheduleWarm();
         if (missing.isNotEmpty) message('${missing.length} audio files are missing. Their pad assignments were preserved.');
       }
     } catch (_) {
@@ -1616,6 +1742,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
 
   Future<void> assign(int index) async {
     if (!ready || editing || stopping || busy.contains(index)) return;
+    _clearPrepared();
     setState(() { editing = true; busy.add(index); });
     String? copied;
     try {
@@ -1706,7 +1833,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       message('Unable to import this audio file. Select a supported audio format.');
     } finally {
       await deleteAudio(copied);
-      if (mounted) setState(() { editing = false; busy.remove(index); });
+      if (mounted) { setState(() { editing = false; busy.remove(index); }); _scheduleWarm(soloPad); }
     }
   }
 
@@ -1755,12 +1882,27 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       if (!identical(players[index], player) ||
           playTickets[index] != ticket || pending.containsKey(index) ||
           player.processingState != ProcessingState.completed) return;
-      await halt(index);
+      // Retain only the last Solo player while it is the selected pad.
+      // Pause and rewind so the next tap can reuse the existing decoder.
+      if (!mix && soloPad == index && index ~/ padsPerBank == currentBankId &&
+          !editing && !stopping && loaded[index] == pads[index]?.file) {
+        playTickets.remove(index);
+        if (mounted && active.contains(index)) setState(() => active.remove(index));
+        try {
+          await player.pause().timeout(const Duration(seconds: 4));
+          await player.seek(Duration.zero).timeout(const Duration(seconds: 4));
+        } catch (_) {
+          await halt(index);
+        }
+      } else {
+        await halt(index);
+      }
     }).catchError((Object _) {}));
   }
 
   Future<void> stopAll() async {
     if (stopping) return;
+    _clearPrepared();
     stopEpoch++;
     setState(() {
       stopping = true;
@@ -1837,15 +1979,19 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
           }
         }
 
-        // Pause before seeking; explicitly start again even when the same
-        // pad is tapped repeatedly or its last playback has completed.
-        var player = playerFor(index);
+        // Adopt a fully prepared player only if its current assignment
+        // still matches. In-flight warm-ups are never awaited by a tap.
+        final warm = _prepared.remove(index);
+        final useWarm = warm != null && !mix && !players.containsKey(index) &&
+            warm.matches(pad) && warm.player.processingState == ProcessingState.ready;
+        if (warm != null && !useWarm) {
+          unawaited(warm.player.dispose().catchError((Object _) {}));
+        }
+        final player = playerFor(index, prepared: useWarm ? warm.player : null);
+        if (useWarm) loaded[index] = file;
         try {
         playTickets.remove(index);
-        if (player.processingState == ProcessingState.completed) {
-          await halt(index);
-          player = playerFor(index);
-        } else if (player.playing) {
+        if (player.playing) {
           await player.pause().timeout(const Duration(seconds: 4));
         }
         if (!isCurrent()) {
@@ -1853,29 +1999,24 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
           return;
         }
         if (loaded[index] != file || player.processingState == ProcessingState.idle) {
-          final duration = await player.setFilePath(pathFor(file)).timeout(const Duration(seconds: 12));
-          if (pad.trimStartMs > 0 || pad.trimEndMs != null) {
-            final full = duration?.inMilliseconds;
-            final start = pad.trimStartMs;
-            final end = pad.trimEndMs;
-            if (start < 0 || (end != null && end <= start) ||
-                (full != null && (start >= full || (end != null && end > full)))) {
-              throw StateError('Trim range is outside the audio duration.');
-            }
-            await player.setClip(
-              start: Duration(milliseconds: start),
-              end: end == null ? null : Duration(milliseconds: end),
-            ).timeout(const Duration(seconds: 8));
-          }
+          await _prepareSource(player, file, pad.trimStartMs, pad.trimEndMs);
           loaded[index] = file;
         }
         if (!isCurrent()) {
           await halt(index);
           return;
         }
-        await player.setLoopMode(pad.loop ? LoopMode.one : LoopMode.off).timeout(const Duration(seconds: 4));
-        await player.setVolume(pad.volume).timeout(const Duration(seconds: 4));
-        await player.seek(Duration.zero).timeout(const Duration(seconds: 4));
+        final targetLoop = pad.loop ? LoopMode.one : LoopMode.off;
+        if (player.loopMode != targetLoop) {
+          await player.setLoopMode(targetLoop).timeout(const Duration(seconds: 4));
+        }
+        if (player.volume != pad.volume) {
+          await player.setVolume(pad.volume).timeout(const Duration(seconds: 4));
+        }
+        if (!useWarm && (player.position != Duration.zero ||
+            player.processingState == ProcessingState.completed)) {
+          await player.seek(Duration.zero).timeout(const Duration(seconds: 4));
+        }
         if (!isCurrent()) {
           await halt(index);
           return;
@@ -1926,12 +2067,14 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
             player.processingState == ProcessingState.completed) {
           releaseCompleted(index, player, ticket);
         }
+        _scheduleWarm(index);
       }
     }
   }
 
   Future<void> edit(int index) async {
     if (!ready || editing || stopping || busy.contains(index)) return;
+    _clearPrepared();
     setState(() => editing = true);
     final pad = pads[index]!;
     final controller = TextEditingController(text: pad.name);
@@ -2063,7 +2206,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         await enqueuePlayback(() => halt(index));
         message('Could not save pad settings. Previous settings kept.');
       }
-      finally { if (mounted) setState(() => editing = false); }
+      finally { if (mounted) { setState(() => editing = false); _scheduleWarm(soloPad); } }
     } else if (action == 'remove') {
       try {
         await enqueuePlayback(() => halt(index));
@@ -2077,16 +2220,19 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         _rollbackBoard();
         message('Could not remove sound. Previous sound kept.');
       }
-      finally { if (mounted) setState(() => editing = false); }
+      finally { if (mounted) { setState(() => editing = false); _scheduleWarm(soloPad); } }
     } else {
       setState(() => editing = false);
+      _scheduleWarm(soloPad);
     }
   }
 
   Future<void> selectBank(int id) async {
     if (!ready || editing || stopping || !banks.any((bank) => bank.id == id)) return;
     if (currentBankId == id) return;
+    _clearPrepared();
     setState(() => currentBankId = id);
+    _scheduleWarm();
     try { await save(selectionOnly: true); } catch (_) {
       final encoded = _committedBoard;
       if (mounted && currentBankId == id && encoded != null) {
@@ -2112,6 +2258,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         hits.add(_BoardSearchHit(bank.id, bank.name, slot: slot, song: name));
       }
     }
+    _clearPrepared();
     setState(() => editing = true);
     _BoardSearchHit? result;
     try {
@@ -2120,7 +2267,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         builder: (context) => _BoardSearchDialog(hits: hits),
       );
     } finally {
-      if (mounted) setState(() => editing = false);
+      if (mounted) { setState(() => editing = false); _scheduleWarm(soloPad); }
     }
     if (!mounted || result == null || stopping || !ready) return;
     final hit = result;
@@ -2174,6 +2321,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
 
   Future<void> manageBanks() async {
     if (!ready || editing || stopping) return;
+    _clearPrepared();
     setState(() => editing = true);
     try {
       final action = await showModalBottomSheet<String>(
@@ -2289,7 +2437,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       _rollbackBoard();
       message('Could not complete bank changes. Previous settings kept.');
     } finally {
-      if (mounted) setState(() => editing = false);
+      if (mounted) { setState(() => editing = false); _scheduleWarm(soloPad); }
     }
   }
 
@@ -2355,6 +2503,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _clearPrepared();
     _padScroll.dispose();
     unawaited(_remoteAdsSubscription?.cancel() ?? Future<void>.value());
     for (final sub in playerSubscriptions.values) { unawaited(sub.cancel()); }
