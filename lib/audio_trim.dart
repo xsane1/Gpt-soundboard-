@@ -511,6 +511,50 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
     super.dispose();
   }
 
+  Widget timingSummary() {
+    final minutes = total ~/ 60000;
+    final seconds = total ~/ 1000 % 60;
+    final hours = minutes ~/ 60;
+    final durationLabel = hours > 0
+        ? '${hours} hr ${minutes % 60} min ${seconds} sec'
+        : '${minutes} min ${seconds} sec';
+    final cursorColor = dark ? const Color(0xffffd54f) : const Color(0xffa85a00);
+    Widget readout(String label, String time, String detail, Color color) {
+      return Expanded(child: Semantics(
+        label: '$label, $time',
+        excludeSemantics: true,
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          FittedBox(fit: BoxFit.scaleDown, child: Text(label,
+            style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600,
+              fontStyle: FontStyle.normal, letterSpacing: .4,
+              color: Theme.of(context).colorScheme.onSurfaceVariant))),
+          const SizedBox(height: 4),
+          FittedBox(fit: BoxFit.scaleDown, child: Text(time,
+            style: TextStyle(fontFamily: 'monospace', fontSize: 22,
+              fontWeight: FontWeight.w700, fontStyle: FontStyle.normal, color: color))),
+          const SizedBox(height: 2),
+          FittedBox(fit: BoxFit.scaleDown, child: Text(detail,
+            style: TextStyle(fontSize: 10, fontStyle: FontStyle.normal,
+              color: Theme.of(context).colorScheme.onSurfaceVariant))),
+        ]),
+      ));
+    }
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surfaceContainerHighest.withAlpha(130),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
+      ),
+      child: Row(children: [
+        readout('TOTAL SONG LENGTH', trimTime(total), durationLabel, blue),
+        Container(height: 40, width: 1, margin: const EdgeInsets.symmetric(horizontal: 8),
+          color: Theme.of(context).colorScheme.outlineVariant),
+        readout('CURRENT POSITION', trimTime(position), 'MM:SS.mmm', cursorColor),
+      ]),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => Dialog(
     insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
@@ -525,6 +569,12 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
             IconButton(tooltip: 'Cancel', onPressed: () => Navigator.pop(context),
               icon: const Icon(Icons.close)),
           ]),
+          // Keep the actual song length and playhead time visible while
+          // scrolling the cutting controls below.
+          if (total > 0) ...[
+            timingSummary(),
+            const SizedBox(height: 8),
+          ],
           Flexible(child: SingleChildScrollView(child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -532,17 +582,6 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
               if (total == 0 && busy) const Padding(padding: EdgeInsets.all(24),
                 child: Center(child: CircularProgressIndicator())),
               if (total > 0) ...[
-                const SizedBox(height: 12),
-                Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-                  const Text('Total duration'), Text(trimTime(total),
-                    style: const TextStyle(fontWeight: FontWeight.bold)),
-                ]),
-                const SizedBox(height: 16),
-                const Text('CURRENT PLAYBACK TIME', textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 11)),
-                Text(trimTime(position), textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 32, fontWeight: FontWeight.bold, color: blue)),
-                Text('of ${trimTime(total)}', textAlign: TextAlign.center),
                 const SizedBox(height: 8),
                 waveformView(),
                 const SizedBox(height: 8),
