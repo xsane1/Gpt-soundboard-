@@ -188,17 +188,35 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
   }
 
   Future<void> loadWaveform() async {
+    waveformProgressTimer?.cancel();
+    if (mounted) setState(() => waveformLoading = true);
     waveformProgressTimer = Timer.periodic(const Duration(milliseconds: 500),
       (_) => unawaited(readWaveformProgress()));
     try {
-      final values = await const MethodChannel('audioxpert/soundboard_support')
-          .invokeListMethod<num>('readWaveform', {'path': widget.path})
-          .timeout(const Duration(seconds: 125));
+      List<num>? values;
+      // Closing and quickly reopening the editor can leave a previous
+      // native scan running. Retry temporary contention, not bad audio.
+      for (var attempt = 0; attempt < 4; attempt++) {
+        if (!mounted) return;
+        try {
+          values = await const MethodChannel('audioxpert/soundboard_support')
+              .invokeListMethod<num>('readWaveform', {'path': widget.path})
+              .timeout(const Duration(seconds: 145));
+          break;
+        } on PlatformException catch (e) {
+          if (e.code != 'waveform_busy' || attempt == 3) rethrow;
+          await readWaveformProgress();
+          await Future<void>.delayed(const Duration(milliseconds: 750));
+        }
+      }
       if (!mounted) return;
-      setState(() => waveform = (values ?? []).map((v) =>
-        v.toDouble().clamp(-1.0, 1.0).toDouble()).toList());
-    } catch (_) {
-      // Timing and playback controls remain usable without a waveform.
+      if (values != null && values.isNotEmpty) {
+        setState(() => waveform = values!.map((v) =>
+          v.toDouble().clamp(-1.0, 1.0).toDouble()).toList());
+      }
+    } catch (e) {
+      debugPrint('Soundboard waveform overview: $e');
+      // Preserve already decoded progress, rather than clearing the display.
     } finally {
       waveformProgressTimer?.cancel();
       if (mounted) {
@@ -234,7 +252,8 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
           detailWave = values; detailFrom = from; detailUntil = until; detailFailed = false;
         });
       }
-    } catch (_) {
+    } catch (e) {
+      debugPrint('Soundboard waveform detail: $e');
       if (mounted && viewFrom == from && viewUntil == until) {
         setState(() { detailFailed = true; failedFrom = from; failedUntil = until; });
       }
@@ -601,16 +620,31 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
           ),
         )),
       ]),
-      if (wantsDetail || waveformLoading || waveform.isEmpty)
+      if (wantsDetail || waveformLoading || waveform.isEmpty || waveform.length < 1024 || waveform.any((v) => v < 0))
         Text(sampleDetail ? 'PCM samples · first channel · 1 ms trim controls'
           : hasDetail ? (waveformLoading ? 'Detail ready · full waveform loading' : 'Detailed waveform · original PCM peaks')
           : wantsDetail && detailFailed && failedFrom == viewFrom && failedUntil == viewUntil
             ? 'Detail unavailable · overview only'
           : wantsDetail ? 'Reading detailed waveform…'
-          : waveformLoading ? 'Loading waveform progressively…'
-          : waveform.isEmpty ? 'Waveform unavailable. Use time controls.'
+          : waveformLoading ? (waveform.isEmpty ? 'Loading waveform…' : 'Quick overview · refining audio…')
+          : waveform.isEmpty ? 'Waveform unavailable. Retry or zoom for detail.'
+          : waveform.length < 1024 ? 'Approximate overview · zoom for exact cuts.'
+          : waveform.any((v) => v < 0) ? 'Partial waveform · zoom for exact cuts.'
           : 'Waveform overview · zoom for precise cuts.',
           style: const TextStyle(fontSize: 10)),
+      if (!waveformLoading && (waveform.isEmpty || (wantsDetail && detailFailed)))
+        Align(alignment: Alignment.centerLeft, child: TextButton.icon(
+          onPressed: () {
+            if (wantsDetail) {
+              setState(() => detailFailed = false);
+              scheduleDetail();
+            } else {
+              unawaited(loadWaveform());
+            }
+          },
+          icon: const Icon(Icons.refresh, size: 16),
+          label: const Text('Retry waveform'),
+        )),
     ],
   );
 
