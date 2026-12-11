@@ -428,9 +428,15 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         () { if (!updated.isCompleted) updated.complete(true); },
         (error) { if (!updated.isCompleted) updated.complete(false); },
       );
+      // UMP permits checking consent from a previous session immediately
+      // after requesting its refresh. Do not block the first ad on the network.
+      await readAdConsent();
       final ok = await updated.future.timeout(const Duration(seconds: 30), onTimeout: () => false);
       if (!mounted) return;
       if (ok) {
+        // Recheck the refreshed decision before presenting any required form.
+        await readAdConsent();
+        if (!mounted) return;
         final dismissed = Completer<void>();
         await ConsentForm.loadAndShowConsentFormIfRequired((error) {
           if (!dismissed.isCompleted) dismissed.complete();
@@ -2373,8 +2379,11 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
           // The fixed, non-interactive ad footer shares the outer hardware
           // chassis, but remains separated from the playable pad grid.
           // Allow for the chassis border and padding around the 320 dp ad.
-          final showBanner = Platform.isAndroid && ready && adsAllowed &&
-              remoteAdsEnabled && viewport.maxHeight >= 440 && boardWidth >= 340;
+          // Reserve the same footer from the first frame. Only the ad itself
+          // depends on consent and Firebase; the pad grid never jumps on load.
+          final reserveBanner = Platform.isAndroid &&
+              viewport.maxHeight >= 440 && boardWidth >= 340;
+          final enableBanner = adsAllowed && remoteAdsEnabled;
           final boardHeight = shortWindow ? 300.0 : viewport.maxHeight;
           final board = SizedBox(
             height: boardHeight,
@@ -2519,7 +2528,8 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                 ),
               );
             })),
-            if (showBanner) const _BankBannerPlacement(),
+            if (reserveBanner) _BankBannerPlacement(
+              enabled: enableBanner, showAd: ready),
           ]),
         ),
         ),
@@ -2640,7 +2650,9 @@ class _BoardSearchDialogState extends State<_BoardSearchDialog> {
 // Fixed banner below the pad grid inside the outer chassis.
 // Switching banks does not recreate it.
 class _BankBannerPlacement extends StatelessWidget {
-  const _BankBannerPlacement();
+  const _BankBannerPlacement({required this.enabled, required this.showAd});
+  final bool enabled;
+  final bool showAd;
 
   @override
   Widget build(BuildContext context) {
@@ -2649,7 +2661,10 @@ class _BankBannerPlacement extends StatelessWidget {
       child: Column(
         children: [
           const SizedBox(height: 32),
-          const _BoardBanner(),
+          // Start loading while the saved board is still initializing.
+          // Do not attach the ad view until the board is ready.
+          if (enabled) _BoardBanner(showAd: showAd)
+          else const SizedBox(height: 50),
           const SizedBox(height: 16),
         ],
       ),
@@ -2658,7 +2673,8 @@ class _BankBannerPlacement extends StatelessWidget {
 }
 
 class _BoardBanner extends StatefulWidget {
-  const _BoardBanner();
+  const _BoardBanner({required this.showAd});
+  final bool showAd;
 
   @override
   State<_BoardBanner> createState() => _BoardBannerState();
@@ -2739,9 +2755,11 @@ class _BoardBannerState extends State<_BoardBanner> with WidgetsBindingObserver 
     if (!mounted || !_foreground || _requesting || _banner != null ||
         _failures > _retryDelays.length) return;
     _requesting = true;
+    final startup = Stopwatch()..start();
     try {
-      // Recheck consent immediately before requesting an ad.
+      // Never initialize the SDK or request ads without UMP permission.
       if (!await ConsentInformation.instance.canRequestAds()) return;
+      if (!mounted || !_foreground) return;
       try {
         await (_initialization ??= MobileAds.instance.initialize());
       } catch (_) {
@@ -2751,6 +2769,8 @@ class _BoardBannerState extends State<_BoardBanner> with WidgetsBindingObserver 
       if (!mounted || !_foreground) return;
       if (!await ConsentInformation.instance.canRequestAds()) return;
       if (!mounted || !_foreground) return;
+      debugPrint('Soundboard ad setup: ${startup.elapsedMilliseconds} ms');
+      final response = Stopwatch()..start();
       final banner = BannerAd(
         adUnitId: _productionBannerId.isNotEmpty ? _productionBannerId : _testBannerId,
         size: AdSize.banner,
@@ -2758,6 +2778,7 @@ class _BoardBannerState extends State<_BoardBanner> with WidgetsBindingObserver 
         listener: BannerAdListener(
           onAdLoaded: (ad) {
             if (!mounted || !identical(_banner, ad)) return;
+            if (!_loaded) debugPrint('Soundboard banner response: ${response.elapsedMilliseconds} ms');
             _retry?.cancel();
             _retry = null;
             _failures = 0;
@@ -2796,7 +2817,7 @@ class _BoardBannerState extends State<_BoardBanner> with WidgetsBindingObserver 
     return SizedBox(
       height: 50,
       child: Center(
-        child: _loaded && banner != null
+        child: widget.showAd && _loaded && banner != null
           ? SizedBox(width: 320, height: 50, child: AdWidget(ad: banner))
           : const SizedBox.shrink(),
       ),
