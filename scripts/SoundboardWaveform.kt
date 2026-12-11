@@ -44,7 +44,31 @@ object SoundboardWaveform {
         }.start()
     }
 
-    private fun decode(path: String): DoubleArray {
+    // Decode just the visible range. Return signed min/max pairs for detail,
+    // or timestamp/amplitude pairs (first channel) at sample zoom.
+    fun readRange(activity: Activity, path: String?, fromUs: Long, untilUs: Long,
+                  result: MethodChannel.Result) {
+        if (!analyzing.compareAndSet(false, true)) {
+            result.error("waveform_busy", "Audio analysis is already running.", null)
+            return
+        }
+        Thread {
+            try {
+                val file = File(requireNotNull(path)).canonicalFile
+                val root = File(activity.applicationInfo.dataDir).canonicalFile
+                require(file.path.startsWith(root.path + File.separator) && file.isFile)
+                require(fromUs >= 0 && untilUs > fromUs && untilUs - fromUs <= 30_000_000L)
+                val values = decode(file.path, fromUs, untilUs)
+                activity.runOnUiThread { result.success(values.toList()) }
+            } catch (e: Exception) {
+                activity.runOnUiThread { result.error("waveform", e.message, null) }
+            } finally {
+                analyzing.set(false)
+            }
+        }.start()
+    }
+
+    private fun decode(path: String, fromUs: Long? = null, untilUs: Long? = null): DoubleArray {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
         var started = false
@@ -62,12 +86,21 @@ object SoundboardWaveform {
             decoder.configure(format, null, null, 0)
             decoder.start()
             started = true
+            val detail = fromUs != null && untilUs != null
+            val from = fromUs ?: 0L
+            val until = untilUs ?: duration
+            val samples = detail && until - from <= 5_000L
+            if (detail) {
+                require(from < duration && until > from)
+                extractor.seekTo(from, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            }
             // For long tracks, decode short evenly spaced windows rather than
             // every PCM frame. All displayed amplitudes come from real audio.
-            if (duration > 120_000_000L) {
+            if (!detail && duration > 120_000_000L) {
                 return sampledOverview(extractor, decoder, format, duration)
             }
-            val peaks = DoubleArray(480)
+            val peaks = DoubleArray(if (detail) 2048 else 480) { if (detail) 2.0 else 0.0 }
+            val samplePoints = ArrayList<Double>(512)
             var rate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
             var channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
             var encoding = AudioFormat.ENCODING_PCM_16BIT
@@ -75,7 +108,7 @@ object SoundboardWaveform {
             var inputDone = false
             var outputDone = false
             var decoded = false
-            val deadline = SystemClock.elapsedRealtime() + 25_000L
+            val deadline = SystemClock.elapsedRealtime() + if (detail) 10_000L else 25_000L
             while (!outputDone) {
                 check(SystemClock.elapsedRealtime() < deadline) { "Waveform analysis timed out" }
                 if (!inputDone) {
@@ -83,7 +116,9 @@ object SoundboardWaveform {
                     if (index >= 0) {
                         val buffer = requireNotNull(decoder.getInputBuffer(index))
                         buffer.clear()
-                        val count = extractor.readSampleData(buffer, 0)
+                        val time = extractor.sampleTime
+                        val count = if (detail && (time < 0 || time > until + 100_000L)) -1
+                            else extractor.readSampleData(buffer, 0)
                         if (count < 0) {
                             decoder.queueInputBuffer(index, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                             inputDone = true
@@ -115,21 +150,55 @@ object SoundboardWaveform {
                             }
                             require(rate > 0 && channels > 0)
                             val frameBytes = channels * bytes
-                            var frame = 0L
-                            while (buffer.remaining() >= frameBytes) {
-                                var peak = 0.0
-                                repeat(channels) {
+                            val base = buffer.position()
+                            val frames = buffer.remaining() / frameBytes
+                            val first = if (detail) (((from - info.presentationTimeUs) * rate + 999_999L) / 1_000_000L)
+                                .coerceIn(0L, frames.toLong()).toInt() else 0
+                            val last = if (detail) (((until - info.presentationTimeUs) * rate + 999_999L) / 1_000_000L)
+                                .coerceIn(0L, frames.toLong()).toInt() else frames
+                            buffer.position(base + first * frameBytes)
+                            for (frame in first until last) {
+                                val time = info.presentationTimeUs + frame.toLong() * 1_000_000L / rate
+                                var low = 1.0
+                                var high = -1.0
+                                var firstChannel = 0.0
+                                var seen = false
+                                repeat(channels) { channel ->
                                     val amplitude = when (encoding) {
-                                        AudioFormat.ENCODING_PCM_FLOAT -> abs(buffer.float.toDouble())
-                                        AudioFormat.ENCODING_PCM_8BIT -> abs((buffer.get().toInt() and 255) - 128) / 128.0
-                                        else -> abs(buffer.short.toInt()) / 32768.0
+                                        AudioFormat.ENCODING_PCM_FLOAT -> buffer.float.toDouble()
+                                        AudioFormat.ENCODING_PCM_8BIT -> ((buffer.get().toInt() and 255) - 128) / 128.0
+                                        else -> buffer.short.toInt() / 32768.0
                                     }
-                                    if (amplitude.isFinite()) peak = max(peak, amplitude)
+                                    if (amplitude.isFinite()) {
+                                        val value = amplitude.coerceIn(-1.0, 1.0)
+                                        if (channel == 0) firstChannel = value
+                                        low = minOf(low, value)
+                                        high = max(high, value)
+                                        seen = true
+                                    }
                                 }
-                                val time = max(0L, info.presentationTimeUs + frame * 1000000L / rate)
-                                val bin = (time.toDouble() / duration * peaks.size).toInt().coerceIn(0, peaks.lastIndex)
-                                peaks[bin] = max(peaks[bin], peak.coerceIn(0.0, 1.0))
-                                frame++
+                                if (!seen || (detail && (time < from || time >= until))) continue
+                                if (samples) {
+                                    // Bounded even for unusual high sample-rate files.
+                                    if (samplePoints.size < 8192) {
+                                        samplePoints.add((time - from).toDouble() / (until - from))
+                                        samplePoints.add(firstChannel)
+                                    }
+                                } else if (detail) {
+                                    val bin = ((time - from).toDouble() / (until - from) * (peaks.size / 2))
+                                        .toInt().coerceIn(0, peaks.size / 2 - 1) * 2
+                                    if (peaks[bin] == 2.0) {
+                                        peaks[bin] = low
+                                        peaks[bin + 1] = high
+                                    } else {
+                                        peaks[bin] = minOf(peaks[bin], low)
+                                        peaks[bin + 1] = max(peaks[bin + 1], high)
+                                    }
+                                } else {
+                                    val bin = (max(0L, time).toDouble() / duration * peaks.size)
+                                        .toInt().coerceIn(0, peaks.lastIndex)
+                                    peaks[bin] = max(peaks[bin], max(abs(low), abs(high)))
+                                }
                                 decoded = true
                             }
                         }
@@ -140,7 +209,7 @@ object SoundboardWaveform {
                 }
             }
             check(decoded) { "No decoded audio samples" }
-            return peaks
+            return if (samples) samplePoints.toDoubleArray() else peaks
         } finally {
             if (started) try { codec?.stop() } catch (_: Exception) {}
             try { codec?.release() } catch (_: Exception) {}
