@@ -8,6 +8,9 @@ import android.media.MediaFormat
 import android.os.SystemClock
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.security.MessageDigest
 import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
@@ -15,9 +18,11 @@ import kotlin.math.max
 
 object SoundboardWaveform {
     private val analyzing = AtomicBoolean(false)
+    private val detailing = AtomicBoolean(false)
+    @Volatile private var progress: Pair<String, DoubleArray>? = null
     private val cache = object : LinkedHashMap<String, DoubleArray>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, DoubleArray>?): Boolean =
-            size > 24
+            size > 12
     }
 
     fun read(activity: Activity, path: String?, result: MethodChannel.Result) {
@@ -26,15 +31,24 @@ object SoundboardWaveform {
             result.error("waveform_busy", "Audio analysis is already running.", null)
             return
         }
+        progress = null
         Thread {
             try {
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
                 val file = File(requireNotNull(path)).canonicalFile
                 val root = File(activity.applicationInfo.dataDir).canonicalFile
                 require(file.path.startsWith(root.path + File.separator) && file.isFile)
                 val key = "${file.path}:${file.length()}:${file.lastModified()}"
-                val peaks = synchronized(cache) { cache[key] } ?: decode(file.path).also {
-                    synchronized(cache) { cache[key] = it }
+                val dir = File(activity.cacheDir, "waveforms_v2")
+                val name = MessageDigest.getInstance("SHA-256").digest(key.toByteArray(Charsets.UTF_8))
+                    .joinToString("") { "%02x".format(it.toInt() and 255) }
+                val stored = File(dir, name)
+                val peaks = synchronized(cache) { cache[key] } ?: readCache(stored) ?: decode(file.path,
+                    onProgress = { values -> progress = Pair(path.orEmpty(), values) }).also {
+                    writeCache(dir, stored, it)
                 }
+                synchronized(cache) { cache[key] = peaks }
+                progress = Pair(path.orEmpty(), peaks)
                 activity.runOnUiThread { result.success(peaks.toList()) }
             } catch (e: Exception) {
                 activity.runOnUiThread { result.error("waveform", e.message, null) }
@@ -44,11 +58,38 @@ object SoundboardWaveform {
         }.start()
     }
 
+    fun readProgress(path: String?, result: MethodChannel.Result) {
+        val current = progress
+        result.success(if (current != null && current.first == path) current.second.toList() else null)
+    }
+
+    private fun readCache(file: File): DoubleArray? = try {
+        DataInputStream(file.inputStream().buffered()).use { stream ->
+            val size = stream.readInt()
+            require(size in 1024..32768 && file.length() == 4L + size * 8L)
+            DoubleArray(size) { stream.readDouble().also { require(it.isFinite() && it in -1.0..1.0) } }
+        }
+    } catch (_: Exception) { null }
+
+    private fun writeCache(dir: File, file: File, peaks: DoubleArray) {
+        val temp = File(dir, file.name + ".tmp")
+        try {
+            dir.mkdirs()
+            DataOutputStream(temp.outputStream().buffered()).use { stream ->
+                stream.writeInt(peaks.size)
+                for (peak in peaks) stream.writeDouble(peak)
+            }
+            if (!temp.renameTo(file)) temp.delete()
+            dir.listFiles()?.filter { it.isFile && !it.name.endsWith(".tmp") }
+                ?.sortedByDescending { it.lastModified() }?.drop(12)?.forEach { it.delete() }
+        } catch (_: Exception) { temp.delete() }
+    }
+
     // Decode just the visible range. Return signed min/max pairs for detail,
     // or timestamp/amplitude pairs (first channel) at sample zoom.
     fun readRange(activity: Activity, path: String?, fromUs: Long, untilUs: Long,
                   result: MethodChannel.Result) {
-        if (!analyzing.compareAndSet(false, true)) {
+        if (!detailing.compareAndSet(false, true)) {
             result.error("waveform_busy", "Audio analysis is already running.", null)
             return
         }
@@ -63,12 +104,13 @@ object SoundboardWaveform {
             } catch (e: Exception) {
                 activity.runOnUiThread { result.error("waveform", e.message, null) }
             } finally {
-                analyzing.set(false)
+                detailing.set(false)
             }
         }.start()
     }
 
-    private fun decode(path: String, fromUs: Long? = null, untilUs: Long? = null): DoubleArray {
+    private fun decode(path: String, fromUs: Long? = null, untilUs: Long? = null,
+                       onProgress: ((DoubleArray) -> Unit)? = null): DoubleArray {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
         var started = false
@@ -107,11 +149,14 @@ object SoundboardWaveform {
             var inputDone = false
             var outputDone = false
             var decoded = false
-            val deadline = SystemClock.elapsedRealtime() + if (detail) 10_000L else 90_000L
+            val deadline = SystemClock.elapsedRealtime() + if (detail) 10_000L else 120_000L
+            var lastProgress = 0L
             while (!outputDone) {
                 check(SystemClock.elapsedRealtime() < deadline) { "Waveform analysis timed out" }
+                // Visible precision work gets CPU priority over the overview.
+                if (!detail && detailing.get()) Thread.sleep(8)
                 if (!inputDone) {
-                    val index = decoder.dequeueInputBuffer(1000)
+                    val index = decoder.dequeueInputBuffer(0)
                     if (index >= 0) {
                         val buffer = requireNotNull(decoder.getInputBuffer(index))
                         buffer.clear()
@@ -156,7 +201,46 @@ object SoundboardWaveform {
                             val last = if (detail) (((until - info.presentationTimeUs) * rate + 999_999L) / 1_000_000L)
                                 .coerceIn(0L, frames.toLong()).toInt() else frames
                             buffer.position(base + first * frameBytes)
-                            for (frame in first until last) {
+                            if (!detail) {
+                                // Compute time-bin boundaries once per group of frames,
+                                // not for every PCM sample. All samples still contribute.
+                                var frame = first
+                                while (frame < last) {
+                                    val time = max(0L, info.presentationTimeUs + frame.toLong() * 1_000_000L / rate)
+                                    val bin = (time * peaks.size / duration).coerceIn(0L, peaks.lastIndex.toLong()).toInt()
+                                    val boundary = ((bin + 1L) * duration + peaks.size - 1L) / peaks.size
+                                    val endFrame = (((boundary - info.presentationTimeUs) * rate + 999_999L) / 1_000_000L)
+                                        .coerceIn(frame.toLong() + 1L, last.toLong()).toInt()
+                                    val count = (endFrame - frame) * channels
+                                    var peak = -1.0
+                                    when (encoding) {
+                                        AudioFormat.ENCODING_PCM_16BIT -> {
+                                            var maximum = 0
+                                            repeat(count) { maximum = max(maximum, abs(buffer.short.toInt())) }
+                                            peak = maximum / 32768.0
+                                        }
+                                        AudioFormat.ENCODING_PCM_8BIT -> {
+                                            var maximum = 0
+                                            repeat(count) { maximum = max(maximum, abs((buffer.get().toInt() and 255) - 128)) }
+                                            peak = maximum / 128.0
+                                        }
+                                        else -> repeat(count) {
+                                            val value = abs(buffer.float.toDouble())
+                                            if (value.isFinite()) peak = max(peak, value.coerceAtMost(1.0))
+                                        }
+                                    }
+                                    if (peak >= 0.0) {
+                                        peaks[bin] = max(peaks[bin], peak)
+                                        decoded = true
+                                    }
+                                    frame = endFrame
+                                }
+                                val now = SystemClock.elapsedRealtime()
+                                if (onProgress != null && decoded && now - lastProgress >= 350L) {
+                                    onProgress(peaks.copyOf())
+                                    lastProgress = now
+                                }
+                            } else for (frame in first until last) {
                                 val time = info.presentationTimeUs + frame.toLong() * 1_000_000L / rate
                                 var low = 1.0
                                 var high = -1.0
@@ -193,10 +277,6 @@ object SoundboardWaveform {
                                         peaks[bin] = minOf(peaks[bin], low)
                                         peaks[bin + 1] = max(peaks[bin + 1], high)
                                     }
-                                } else {
-                                    val bin = (max(0L, time).toDouble() / duration * peaks.size)
-                                        .toInt().coerceIn(0, peaks.lastIndex)
-                                    peaks[bin] = max(peaks[bin], max(abs(low), abs(high)))
                                 }
                                 decoded = true
                             }
