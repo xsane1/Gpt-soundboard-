@@ -63,8 +63,8 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
   double windowStart = 0;
   bool busy = true, playing = false, clipped = false, loop = false;
   bool waveformLoading = true;
-  Timer? waveformProgressTimer;
-  bool waveformProgressReading = false;
+  Timer? waveformProgressTimer, initialFocusTimer;
+  bool waveformProgressReading = false, waveformInteracted = false;
   bool draggingCursor = false;
   String? dragTarget;
   double handleDragOriginX = 0;
@@ -261,6 +261,21 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
         position = total ~/ 2;
       });
       await player.seek(Duration(milliseconds: position));
+      // A cold long track need not finish its full scan before precise cuts.
+      // Cached tracks and short clips retain the normal Fit view.
+      if (mounted && total > 120000 && waveformLoading) {
+        initialFocusTimer = Timer(const Duration(milliseconds: 350), () {
+          if (!mounted || !waveformLoading || waveformInteracted || zoom != 1 || busy) return;
+          var focusedZoom = 1;
+          while (total / focusedZoom > 20000 && focusedZoom < maxZoom) {
+            focusedZoom *= 2;
+          }
+          setState(() {
+            zoom = focusedZoom;
+            centerWindow(position);
+          });
+        });
+      }
     } catch (_) {
       if (mounted) setState(() => error = 'Could not read audio duration.');
     } finally {
@@ -285,6 +300,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
 
   Future<void> playMode(bool selection) async {
     if (busy || total == 0) return;
+    waveformInteracted = true;
     final stopOnly = (playing || playRequested) && clipped == selection;
     playRequested = false;
     setState(() { busy = true; error = null; });
@@ -415,6 +431,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
 
   void setPoint(bool first, int value, {bool reveal = false}) {
     if (!canEdit) return;
+    waveformInteracted = true;
     setState(() {
       if (first) {
         start = value.clamp(0, end - minimum).toInt();
@@ -463,6 +480,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
   }
 
   void changeZoom(int value) {
+    waveformInteracted = true;
     if (total == 0) return;
     setState(() {
       zoom = value.clamp(1, maxZoom).toInt();
@@ -475,6 +493,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
     final value = (windowStart + (x / width).clamp(0.0, 1.0) * span).round()
         .clamp(0, total).toInt();
     if (begin) {
+      waveformInteracted = true;
       final sx = (start - windowStart) / span * width;
       final ex = (end - windowStart) / span * width;
       final centers = _trimHandleCenters(sx, ex, width);
@@ -574,6 +593,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
             value: windowStart.clamp(0.0, total - span).toDouble(),
             max: total - span,
             onChanged: (v) {
+              waveformInteracted = true;
               setState(() => windowStart = v);
               scheduleDetail();
             },
@@ -583,7 +603,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
       ]),
       if (wantsDetail || waveformLoading || waveform.isEmpty)
         Text(sampleDetail ? 'PCM samples · first channel · 1 ms trim controls'
-          : hasDetail ? 'Detailed waveform · original PCM peaks'
+          : hasDetail ? (waveformLoading ? 'Detail ready · full waveform loading' : 'Detailed waveform · original PCM peaks')
           : wantsDetail && detailFailed && failedFrom == viewFrom && failedUntil == viewUntil
             ? 'Detail unavailable · overview only'
           : wantsDetail ? 'Reading detailed waveform…'
@@ -690,6 +710,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
     positionTimer?.cancel();
     detailTimer?.cancel();
     waveformProgressTimer?.cancel();
+    initialFocusTimer?.cancel();
     unawaited(player.dispose().catchError((Object _) {}));
     super.dispose();
   }
