@@ -172,10 +172,10 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
     try {
       final values = await const MethodChannel('audioxpert/soundboard_support')
           .invokeListMethod<num>('readWaveform', {'path': widget.path})
-          .timeout(const Duration(seconds: 30));
+          .timeout(const Duration(seconds: 95));
       if (!mounted) return;
       setState(() => waveform = (values ?? []).map((v) =>
-        v.toDouble().clamp(0.0, 1.0).toDouble()).toList());
+        v.toDouble().clamp(-1.0, 1.0).toDouble()).toList());
     } catch (_) {
       // Timing and playback controls remain usable without a waveform.
     } finally {
@@ -559,7 +559,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
           ),
         )),
       ]),
-      if (wantsDetail || waveformLoading || waveform.isEmpty || total > 120000)
+      if (wantsDetail || waveformLoading || waveform.isEmpty)
         Text(sampleDetail ? 'PCM samples · first channel · 1 ms trim controls'
           : hasDetail ? 'Detailed waveform · original PCM peaks'
           : wantsDetail && detailFailed && failedFrom == viewFrom && failedUntil == viewUntil
@@ -567,7 +567,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
           : wantsDetail ? 'Reading detailed waveform…'
           : waveformLoading ? 'Analyzing audio…'
           : waveform.isEmpty ? 'Waveform unavailable. Use time controls.'
-          : 'Sampled waveform · listen for exact cuts.',
+          : 'Waveform overview · zoom for precise cuts.',
           style: const TextStyle(fontSize: 10)),
     ],
   );
@@ -920,44 +920,90 @@ class _TrimWaveformPainter extends CustomPainter {
       canvas.drawLine(Offset(dx, top), Offset(dx, bottom), grid);
     }
     canvas.drawLine(Offset(0, center), Offset(width, center), grid);
-    if (detail.isNotEmpty) {
+    // Draw a solid, continuous peak envelope. Reduce the source bins to
+    // screen columns by their extrema, preserving quiet gaps and transients.
+    // A missing bin is not a silent bin: do not join across missing data.
+    final waveColor = dark ? const Color(0xff70c5f5) : const Color(0xff2476b8);
+    if (samples && detail.isNotEmpty) {
       final pen = Paint()..strokeWidth = 1.2..strokeCap = StrokeCap.round;
-      if (samples) {
-        Offset? previous;
-        for (var i = 0; i + 1 < detail.length; i += 2) {
-          final dx = safe(detail[i] * width);
-          final time = windowStart + detail[i] * span;
-          final point = Offset(dx, center - detail[i + 1].clamp(-1.0, 1.0).toDouble() * amplitude);
-          pen.color = time >= start && time <= end ? blue : muted;
-          if (previous != null) canvas.drawLine(previous, point, pen);
-          if (detail.length <= width * 2) canvas.drawCircle(point, 1.6, pen);
-          previous = point;
-        }
-      } else {
-        final count = detail.length ~/ 2;
-        for (var i = 0; i < count; i++) {
-          final low = detail[i * 2], high = detail[i * 2 + 1];
-          if (low > 1 || high > 1) continue; // No decoded samples in this bin.
-          final fraction = (i + .5) / count;
-          final dx = width * fraction;
-          final time = windowStart + fraction * span;
-          pen.color = time >= start && time <= end ? blue : muted;
-          pen.strokeWidth = (width / count).clamp(.75, 2.0).toDouble();
-          canvas.drawLine(Offset(dx, center - high * amplitude),
-            Offset(dx, center - low * amplitude), pen);
-        }
+      Offset? previous;
+      for (var i = 0; i + 1 < detail.length; i += 2) {
+        final fraction = detail[i].clamp(0.0, 1.0).toDouble();
+        final time = windowStart + fraction * span;
+        final point = Offset(fraction * width,
+          center - detail[i + 1].clamp(-1.0, 1.0).toDouble() * amplitude);
+        pen.color = time >= start && time <= end ? waveColor : muted;
+        if (previous != null) canvas.drawLine(previous, point, pen);
+        if (detail.length <= width * 2) canvas.drawCircle(point, 1.6, pen);
+        previous = point;
       }
-    } else if (peaks.isNotEmpty) {
-      final first = (windowStart / total * peaks.length).floor().clamp(0, peaks.length - 1).toInt();
-      final last = ((windowStart + span) / total * peaks.length).ceil().clamp(first + 1, peaks.length).toInt();
-      final step = total / peaks.length / span * width;
-      final paint = Paint()..strokeWidth = step.clamp(0.8, 3.0).toDouble()..strokeCap = StrokeCap.round;
-      for (var i = first; i < last; i++) {
-        final t = (i + .5) * total / peaks.length;
-        final dx = safe(x(t));
-        final h = (peaks[i] * amplitude).clamp(0.5, amplitude).toDouble();
-        paint.color = t >= start && t <= end ? blue : muted.withAlpha(135);
-        canvas.drawLine(Offset(dx, center - h), Offset(dx, center + h), paint);
+    } else if (detail.isNotEmpty || peaks.isNotEmpty) {
+      final isDetail = detail.isNotEmpty;
+      final count = isDetail ? detail.length ~/ 2 : peaks.length;
+      final sourceFrom = isDetail ? windowStart : 0.0;
+      final sourceSpan = isDetail ? span : total.toDouble();
+      final columns = width.ceil().clamp(1, 1200).toInt();
+      final envelope = Path();
+      final upper = <Offset>[];
+      final lower = <Offset>[];
+      void finishSegment() {
+        if (upper.isEmpty) return;
+        envelope.moveTo(upper.first.dx, upper.first.dy);
+        for (final point in upper.skip(1)) {
+          envelope.lineTo(point.dx, point.dy);
+        }
+        for (final point in lower.reversed) {
+          envelope.lineTo(point.dx, point.dy);
+        }
+        envelope.close();
+        upper.clear();
+        lower.clear();
+      }
+      final baseline = Path();
+      for (var column = 0; column < columns; column++) {
+        final dx = width * column / columns;
+        final nextX = width * (column + 1) / columns;
+        final from = windowStart + span * column / columns;
+        final to = windowStart + span * (column + 1) / columns;
+        final first = ((from - sourceFrom) / sourceSpan * count)
+            .floor().clamp(0, count - 1).toInt();
+        final last = ((to - sourceFrom) / sourceSpan * count)
+            .ceil().clamp(first + 1, count).toInt();
+        var low = 0.0, high = 0.0;
+        var seen = false;
+        for (var i = first; i < last; i++) {
+          final l = isDetail ? detail[i * 2] : -peaks[i];
+          final h = isDetail ? detail[i * 2 + 1] : peaks[i];
+          if (!l.isFinite || !h.isFinite || h > 1 || l > 1 ||
+              l < -1 || h < -1 || l > h) continue;
+          seen = true;
+          if (l < low) low = l;
+          if (h > high) high = h;
+        }
+        if (!seen) {
+          finishSegment();
+          continue;
+        }
+        upper.add(Offset(dx, center - high * amplitude));
+        upper.add(Offset(nextX, center - high * amplitude));
+        lower.add(Offset(dx, center - low * amplitude));
+        lower.add(Offset(nextX, center - low * amplitude));
+        // Real zero or sub-pixel amplitude still has a readable center line.
+        baseline.moveTo(dx, center);
+        baseline.lineTo(nextX, center);
+      }
+      finishSegment();
+      void drawEnvelope(Color color) {
+        canvas.drawPath(envelope, Paint()..color = color);
+        canvas.drawPath(baseline, Paint()..color = color
+          ..style = PaintingStyle.stroke..strokeWidth = .8);
+      }
+      drawEnvelope(muted.withAlpha(150));
+      if (right > left) {
+        canvas.save();
+        canvas.clipRect(Rect.fromLTRB(left, top, right, bottom));
+        drawEnvelope(waveColor);
+        canvas.restore();
       }
     }
     canvas.restore();
