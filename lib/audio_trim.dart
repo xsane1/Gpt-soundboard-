@@ -460,7 +460,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
       foregroundColor: color,
     );
     final timeButton = TextButton(
-      style: editStyle.copyWith(alignment: const WidgetStatePropertyAll(Alignment.centerLeft)),
+      style: editStyle.copyWith(alignment: Alignment.centerLeft),
       onPressed: canEdit ? () => editPoint(first) : null,
       child: Column(mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start, children: [
