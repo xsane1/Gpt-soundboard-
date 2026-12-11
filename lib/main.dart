@@ -2549,13 +2549,14 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
           child: Container(
           padding: const EdgeInsets.fromLTRB(7, 4, 7, 8),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(24),
+            borderRadius: BorderRadius.circular(metal ? 17 : 24),
             gradient: LinearGradient(
               begin: Alignment.topLeft, end: Alignment.bottomRight,
+              stops: metal ? const [0.0, .15, .48, .85, 1.0] : null,
               colors: skin != 0 ? PremiumAppearance.chassis(skin, dark) : dark
                   ? const [Color(0xff34323c), Color(0xff1c1b22), Color(0xff25232c)]
                   : const [Color(0xfff7f8fc), Color(0xffdce1ec), Color(0xfff0f2f8)]),
-            border: Border.all(color: metal ? const Color(0xff777d81) : dark ? const Color(0xff494653) : Colors.white, width: 1.8),
+            border: Border.all(color: metal ? const Color(0xffb6babe) : dark ? const Color(0xff494653) : Colors.white, width: 1.8),
             boxShadow: dark ? const [
               BoxShadow(color: Color(0xff09090c), offset: Offset(0, 4), blurRadius: 12),
               BoxShadow(color: Color(0xff41404a), offset: Offset(0, -2), blurRadius: 5),
@@ -2638,13 +2639,13 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                   height: gridHeight + frameSpace,
                   padding: const EdgeInsets.all(inset),
                   decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(19),
+                    borderRadius: BorderRadius.circular(metal ? 8 : 19),
                     gradient: LinearGradient(
                       begin: Alignment.topLeft, end: Alignment.bottomRight,
-                      colors: metal ? const [Color(0xff24282b), Color(0xff191c1e), Color(0xff30353a)] : dark
+                      colors: metal ? const [Color(0xff171a1d), Color(0xff1b1e21), Color(0xff24272a)] : dark
                           ? const [Color(0xff14131a), Color(0xff22212a), Color(0xff14131a)]
                           : const [Color(0xffd1d7e4), Color(0xffe9edf5), Color(0xffcdd4e2)]),
-                    border: Border.all(color: metal ? const Color(0xff666d72) : dark ? const Color(0xff45424e) : Colors.white.withValues(alpha: .92), width: border),
+                    border: Border.all(color: metal ? const Color(0xff979da1) : dark ? const Color(0xff45424e) : Colors.white.withValues(alpha: .92), width: border),
                   ),
                   child: !ready ? Center(child: _storageError
                     ? SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -3563,7 +3564,7 @@ class _PhysicalBankKeyState extends State<_PhysicalBankKey>
             curve: Curves.easeOut,
             builder: (context, travel, _) {
               if (widget.metal) {
-                final ink = enabled ? (widget.wide ? const Color(0xff9ad8e9) : const Color(0xffe0e3e5)) : const Color(0xff829097);
+                final ink = enabled ? (widget.wide ? const Color(0xffa3edcc) : const Color(0xffe0e3e5)) : const Color(0xff829097);
                 return MetalKeyFace(travel: travel, enabled: enabled, lcd: widget.wide,
                   signal: widget.running ? const Color(0xff75e39b) : null,
                   child: Padding(padding: EdgeInsets.symmetric(horizontal: widget.wide ? 6 : 0),
