@@ -63,6 +63,8 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
   double windowStart = 0;
   bool busy = true, playing = false, clipped = false, loop = false;
   bool waveformLoading = true;
+  Timer? waveformProgressTimer;
+  bool waveformProgressReading = false;
   bool draggingCursor = false;
   String? dragTarget;
   double handleDragOriginX = 0;
@@ -168,17 +170,37 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
     }
   }
 
+  Future<void> readWaveformProgress() async {
+    if (!mounted || !waveformLoading || waveformProgressReading) return;
+    waveformProgressReading = true;
+    try {
+      final values = await const MethodChannel('audioxpert/soundboard_support')
+          .invokeListMethod<num>('readWaveformProgress', {'path': widget.path})
+          .timeout(const Duration(seconds: 2));
+      if (!mounted || !waveformLoading || values == null || values.isEmpty) return;
+      setState(() => waveform = values.map((v) =>
+        v.toDouble().clamp(-1.0, 1.0).toDouble()).toList(growable: false));
+    } catch (_) {
+      // A progress update is optional; the final result still arrives.
+    } finally {
+      waveformProgressReading = false;
+    }
+  }
+
   Future<void> loadWaveform() async {
+    waveformProgressTimer = Timer.periodic(const Duration(milliseconds: 500),
+      (_) => unawaited(readWaveformProgress()));
     try {
       final values = await const MethodChannel('audioxpert/soundboard_support')
           .invokeListMethod<num>('readWaveform', {'path': widget.path})
-          .timeout(const Duration(seconds: 95));
+          .timeout(const Duration(seconds: 125));
       if (!mounted) return;
       setState(() => waveform = (values ?? []).map((v) =>
         v.toDouble().clamp(-1.0, 1.0).toDouble()).toList());
     } catch (_) {
       // Timing and playback controls remain usable without a waveform.
     } finally {
+      waveformProgressTimer?.cancel();
       if (mounted) {
         setState(() => waveformLoading = false);
         scheduleDetail();
@@ -189,13 +211,13 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
   // One bounded native decode at a time. Ignore old results if the view moved.
   void scheduleDetail() {
     detailTimer?.cancel();
-    if (!mounted || !wantsDetail || hasDetail || waveformLoading || detailRequesting) return;
+    if (!mounted || !wantsDetail || hasDetail || detailRequesting) return;
     if (detailFailed && failedFrom == viewFrom && failedUntil == viewUntil) return;
     detailTimer = Timer(const Duration(milliseconds: 180), () => unawaited(loadDetail()));
   }
 
   Future<void> loadDetail() async {
-    if (!mounted || !wantsDetail || hasDetail || waveformLoading || detailRequesting) return;
+    if (!mounted || !wantsDetail || hasDetail || detailRequesting) return;
     final from = viewFrom, until = viewUntil;
     if (until <= from || until - from > 30000000) return;
     detailRequesting = true;
@@ -565,7 +587,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
           : wantsDetail && detailFailed && failedFrom == viewFrom && failedUntil == viewUntil
             ? 'Detail unavailable · overview only'
           : wantsDetail ? 'Reading detailed waveform…'
-          : waveformLoading ? 'Analyzing audio…'
+          : waveformLoading ? 'Loading waveform progressively…'
           : waveform.isEmpty ? 'Waveform unavailable. Use time controls.'
           : 'Waveform overview · zoom for precise cuts.',
           style: const TextStyle(fontSize: 10)),
@@ -667,6 +689,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
     playRequested = false;
     positionTimer?.cancel();
     detailTimer?.cancel();
+    waveformProgressTimer?.cancel();
     unawaited(player.dispose().catchError((Object _) {}));
     super.dispose();
   }
