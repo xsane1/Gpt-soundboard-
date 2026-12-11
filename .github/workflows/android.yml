@@ -1,5 +1,6 @@
 name: Android APK
 on:
+  # Workflow-only pushes trigger a test APK; signed Play AABs remain manual.
   push:
     branches: [main]
     paths:
