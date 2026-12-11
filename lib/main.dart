@@ -2447,6 +2447,23 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     }
   }
 
+  List<MeterTrack> metalMeterTracks() {
+    if (stopping || !ready) return const [];
+    final tracks = <MeterTrack>[];
+    for (final index in active.toList().reversed) {
+      final player = players[index];
+      final pad = pads[index];
+      final file = loaded[index];
+      if (player == null || pad == null || file == null ||
+          !player.playing || player.processingState != ProcessingState.ready ||
+          (!mix && soloPad != index)) continue;
+      tracks.add((path: pathFor(file),
+        positionMs: player.position.inMilliseconds + pad.trimStartMs,
+        volume: player.volume));
+    }
+    return tracks;
+  }
+
   Widget bankKey(IconData icon, String label, VoidCallback? onTap, {required bool running, bool metal = false}) {
     return _PhysicalBankKey(icon: icon, label: label, onTap: onTap, running: running, metal: metal);
   }
@@ -2570,7 +2587,30 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
             child: Column(children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(9, 7, 5, 9),
-              child: Row(children: [
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                if (metal)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 3, right: 9, bottom: 5),
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      const SizedBox(width: 20, height: 14, child: CustomPaint(painter: _HeaderMark(metal: true))),
+                      const SizedBox(width: 5),
+                      const Flexible(child: Text.rich(
+                        TextSpan(text: 'SOUNDBOARD',
+                          style: TextStyle(fontFamily: 'Roboto', color: Color(0xfff2f4f5),
+                            fontSize: 12, fontWeight: FontWeight.w700, letterSpacing: .7, height: 1.1),
+                          children: [TextSpan(text: ' X', style: TextStyle(
+                            color: Color(0xffff594a), fontSize: 15, fontWeight: FontWeight.w900))]),
+                        maxLines: 1, overflow: TextOverflow.ellipsis, textScaler: TextScaler.noScaling,
+                      )),
+                    ]),
+                  ),
+                Row(children: [
+                  if (metal)
+                    Expanded(child: MetalLevelMeter(
+                      running: !stopping && active.isNotEmpty,
+                      tracks: metalMeterTracks,
+                    ))
+                  else ...[
                 SizedBox(width: 20, height: 14, child: CustomPaint(painter: _HeaderMark(metal: metal))),
                 const SizedBox(width: 6),
                 Expanded(child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text.rich(
@@ -2587,6 +2627,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                   ),
                   maxLines: 1, softWrap: false, textScaler: TextScaler.noScaling,
                 ))),
+                  ],
                 const SizedBox(width: 4),
                 _UtilityKey(
                   text: 'FIND',
@@ -2614,6 +2655,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                   label: 'Setup',
                   onTap: ready && !editing && !stopping ? openSetup : null,
                 ),
+                ]),
               ]),
             ),
             bankPanel(metal: metal),
@@ -3199,7 +3241,7 @@ class _UtilityKeyState extends State<_UtilityKey> with SingleTickerProviderState
   }
 
   void syncRunningLight() {
-    if (!widget.metal && widget.running && widget.onTap != null && !reduceMotion) {
+    if (widget.running && widget.onTap != null && !reduceMotion) {
       if (!runningLight.isAnimating) runningLight.repeat();
     } else {
       runningLight.stop();
@@ -3260,11 +3302,24 @@ class _UtilityKeyState extends State<_UtilityKey> with SingleTickerProviderState
                 duration: Duration(milliseconds: pressed ? 35 : 90),
                 curve: Curves.easeOut,
                 builder: (context, travel, _) => widget.metal
-                  ? MetalKeyFace(travel: travel, enabled: enabled, signal: widget.running ? const Color(0xffee655a) : const Color(0xff87a8b2),
-                      child: widget.icon != null ? Icon(widget.icon, size: 17, color: const Color(0xffd8dde0)) : Text(widget.text,
-                        maxLines: 1, textScaler: TextScaler.noScaling,
-                        style: TextStyle(fontFamily: 'monospace', fontSize: 11, fontWeight: FontWeight.w700,
-                          color: widget.text == 'STOP' ? const Color(0xffff9189) : const Color(0xffe0e3e5))))
+                  ? MetalKeyFace(travel: travel, enabled: enabled,
+                      signal: widget.text == 'STOP' ? null : const Color(0xff87a8b2),
+                      child: widget.icon != null ? Icon(widget.icon, size: 17, color: const Color(0xffd8dde0)) :
+                        widget.text == 'STOP' ? RepaintBoundary(child: AnimatedBuilder(
+                          animation: runningLight,
+                          builder: (context, _) {
+                            final phase = reduceMotion ? 1.0 :
+                              .5 - .5 * math.cos(runningLight.value * 2 * math.pi);
+                            final ink = widget.running && enabled
+                              ? Color.lerp(const Color(0xffc22926), const Color(0xffff5043), phase)!
+                              : const Color(0xffc2c5c8);
+                            return Text('STOP', maxLines: 1, textScaler: TextScaler.noScaling,
+                              style: TextStyle(fontFamily: 'monospace', fontSize: 11,
+                                fontWeight: FontWeight.w900, color: ink));
+                          },
+                        )) : Text(widget.text, maxLines: 1, textScaler: TextScaler.noScaling,
+                          style: const TextStyle(fontFamily: 'monospace', fontSize: 11,
+                            fontWeight: FontWeight.w700, color: Color(0xffe0e3e5))))
                   : Stack(
                   clipBehavior: Clip.hardEdge,
                   children: [
@@ -3564,7 +3619,7 @@ class _PhysicalBankKeyState extends State<_PhysicalBankKey>
             curve: Curves.easeOut,
             builder: (context, travel, _) {
               if (widget.metal) {
-                final ink = enabled ? (widget.wide ? const Color(0xffa3edcc) : const Color(0xffe0e3e5)) : const Color(0xff829097);
+                final ink = enabled ? (widget.wide ? (widget.running ? const Color(0xffe0ffc6) : const Color(0xffc8ffb0)) : const Color(0xffe0e3e5)) : const Color(0xff829097);
                 return MetalKeyFace(travel: travel, enabled: enabled, lcd: widget.wide,
                   signal: widget.running ? const Color(0xff75e39b) : null,
                   child: Padding(padding: EdgeInsets.symmetric(horizontal: widget.wide ? 6 : 0),
