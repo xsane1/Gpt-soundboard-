@@ -15,6 +15,7 @@ import 'privacy_policy.dart';
 import 'audio_trim.dart';
 import 'audio_library.dart';
 import 'premium_tools.dart';
+import 'metal_console.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -287,7 +288,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   bool rewardedEnabled = true;
   int premiumHours = 6, premiumUntil = 0;
   bool premiumSession = false;
-  int premiumSkin = 0, premiumLayout = 0;
+  int premiumSkin = 0;
   Timer? premiumTimer;
   final premiumAudio = PremiumAudio();
   bool get premiumTimeValid => DateTime.now().millisecondsSinceEpoch < premiumUntil;
@@ -310,7 +311,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       final hours = premiumHours;
       final accepted = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
         title: const Text('Premium Tools'),
-        content: Text('Watch one optional rewarded ad to unlock premium themes, bank layouts, pitch, speed and EQ for $hours hours. Saved settings return automatically. Free tools and banner ads stay unchanged.'),
+        content: Text('Watch one optional rewarded ad to unlock premium themes, pitch, speed and EQ for $hours hours. Saved settings return automatically. Free tools and banner ads stay unchanged.'),
         actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Continue Free')),
           FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Watch Ad & Unlock All'))],
       ));
@@ -325,10 +326,10 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     }
     if (!mounted || !premiumTimeValid || !audioIdle) return;
     final result = await showDialog<PremiumAppearance>(context: context,
-      builder: (_) => PremiumAppearanceDialog(initial: PremiumAppearance(premiumSkin, premiumLayout),
+      builder: (_) => PremiumAppearanceDialog(initial: PremiumAppearance(premiumSkin),
         expires: DateTime.fromMillisecondsSinceEpoch(premiumUntil)));
     if (!mounted || result == null || !premiumTimeValid || !audioIdle) return;
-    setState(() { premiumSkin = result.skin; premiumLayout = result.layout; });
+    setState(() { premiumSkin = result.skin; });
     try { await save(); } catch (_) { _rollbackBoard(); message('Could not save premium appearance.'); }
   }
   StreamSubscription<dynamic>? _remoteAdsSubscription;
@@ -372,7 +373,6 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     factorySoundsInstalled = data['factorySoundsInstalled'] == true;
     mix = (data['mix'] as bool?) ?? prefs?.getBool('mix') ?? false;
     premiumSkin = PremiumAppearance.readSkin(data['premiumSkin']);
-    premiumLayout = PremiumAppearance.readLayout(data['premiumLayout']);
   }
 
   Future<void> _atomicWrite(File target, String encoded) async {
@@ -955,7 +955,6 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       'factorySoundsInstalled': factorySoundsInstalled,
       'mix': mix,
       'premiumSkin': premiumSkin,
-      'premiumLayout': premiumLayout,
       'banks': banks.map((bank) => {
         'id': bank.id,
         'name': bank.name,
@@ -1318,7 +1317,6 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         'factorySoundsInstalled': resultFactoryInstalled,
         'mix': resultMix,
         'premiumSkin': merge ? premiumSkin : PremiumAppearance.readSkin(board['premiumSkin']),
-        'premiumLayout': merge ? premiumLayout : PremiumAppearance.readLayout(board['premiumLayout']),
         'banks': resultBanks.map((bank) => {
           'id': bank.id,
           'name': bank.name,
@@ -1339,7 +1337,6 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
           mix = resultMix;
           if (!merge) {
             premiumSkin = PremiumAppearance.readSkin(board['premiumSkin']);
-            premiumLayout = PremiumAppearance.readLayout(board['premiumLayout']);
           }
           factorySoundsInstalled = resultFactoryInstalled;
         });
@@ -2386,11 +2383,11 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     }
   }
 
-  Widget bankKey(IconData icon, String label, VoidCallback? onTap, {required bool running}) {
-    return _PhysicalBankKey(icon: icon, label: label, onTap: onTap, running: running);
+  Widget bankKey(IconData icon, String label, VoidCallback? onTap, {required bool running, bool metal = false}) {
+    return _PhysicalBankKey(icon: icon, label: label, onTap: onTap, running: running, metal: metal);
   }
 
-  Widget bankPanel() {
+  Widget bankPanel({bool metal = false}) {
     final enabled = ready && !editing && !stopping;
     // Use real playback state, not pending taps or the MIX toggle. Bank IDs
     // are persistent and do not necessarily follow the displayed bank order.
@@ -2415,12 +2412,13 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         bankKey(Icons.chevron_left,
           playingBefore ? 'Previous bank. Audio playing in earlier banks' : 'Previous bank',
           enabled && banks.length > 1 ? () => stepBank(-1) : null,
-          running: playingBefore),
+          running: playingBefore, metal: metal),
         const SizedBox(width: 6),
         Expanded(child: _PhysicalBankKey(
           label: 'Bank ${bankIndex + 1} of ${banks.length}, ${currentBank.name}. '
               '${playingHere ? "Audio playing. " : ""}Manage banks',
           running: playingHere,
+          metal: metal,
           onTap: enabled ? manageBanks : null,
           onLongPress: enabled ? manageBanks : null,
           wide: true,
@@ -2440,7 +2438,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         bankKey(Icons.chevron_right,
           playingAfter ? 'Next bank. Audio playing in later banks' : 'Next bank',
           enabled && banks.length > 1 ? () => stepBank(1) : null,
-          running: playingAfter),
+          running: playingAfter, metal: metal),
       ]),
     );
   }
@@ -2461,7 +2459,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final dark = _isCharcoal(context);
     final skin = premiumSession ? premiumSkin : 0;
-    final layout = premiumSession ? premiumLayout : 0;
+    final metal = skin == PremiumAppearance.metalSkin;
     return Scaffold(
       body: SafeArea(
         top: true,
@@ -2493,7 +2491,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
               colors: skin != 0 ? PremiumAppearance.chassis(skin, dark) : dark
                   ? const [Color(0xff34323c), Color(0xff1c1b22), Color(0xff25232c)]
                   : const [Color(0xfff7f8fc), Color(0xffdce1ec), Color(0xfff0f2f8)]),
-            border: Border.all(color: dark ? const Color(0xff494653) : Colors.white, width: 1.8),
+            border: Border.all(color: metal ? const Color(0xff777d81) : dark ? const Color(0xff494653) : Colors.white, width: 1.8),
             boxShadow: dark ? const [
               BoxShadow(color: Color(0xff09090c), offset: Offset(0, 4), blurRadius: 12),
               BoxShadow(color: Color(0xff41404a), offset: Offset(0, -2), blurRadius: 5),
@@ -2502,21 +2500,23 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
               BoxShadow(color: Colors.white, offset: Offset(0, -2), blurRadius: 5),
             ],
           ),
-          child: Column(children: [
+          child: CustomPaint(
+            painter: metal ? const MetalChassisPainter() : null,
+            child: Column(children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(9, 7, 5, 9),
               child: Row(children: [
-                const SizedBox(width: 20, height: 14, child: CustomPaint(painter: _HeaderMark())),
+                SizedBox(width: 20, height: 14, child: CustomPaint(painter: metal ? const MetalVentPainter() : const _HeaderMark())),
                 const SizedBox(width: 6),
                 Expanded(child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text.rich(
                   TextSpan(
                     text: 'SOUNDBOARD',
-                    style: TextStyle(fontFamily: 'Roboto', color: dark ? const Color(0xffe2deea) : const Color(0xff414654),
+                    style: TextStyle(fontFamily: 'Roboto', color: metal ? const Color(0xffe4e7e9) : dark ? const Color(0xffe2deea) : const Color(0xff414654),
                       fontSize: 14, fontWeight: FontWeight.w600,
                       fontStyle: FontStyle.normal, letterSpacing: 1.15, height: 1.0),
                     children: [
                       TextSpan(text: ' X', style: TextStyle(
-                        color: dark ? const Color(0xffc6afff) : const Color(0xff716397), fontWeight: FontWeight.w800,
+                        color: metal ? const Color(0xffe66a60) : dark ? const Color(0xffc6afff) : const Color(0xff716397), fontWeight: FontWeight.w800,
                         fontSize: 15, letterSpacing: .65)),
                     ],
                   ),
@@ -2525,6 +2525,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                 const SizedBox(width: 4),
                 _UtilityKey(
                   text: 'FIND',
+                  metal: metal,
                   label: 'Search banks and sounds',
                   icon: Icons.search,
                   onTap: ready && !editing && !stopping ? searchBoard : null,
@@ -2532,6 +2533,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                 const SizedBox(width: 4),
                 _UtilityKey(
                   text: 'STOP',
+                  metal: metal,
                   label: 'Stop all sounds',
                   running: !stopping && active.any((index) {
                     final player = players[index];
@@ -2543,19 +2545,21 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                 const SizedBox(width: 4),
                 _UtilityKey(
                   text: 'SET',
+                  metal: metal,
                   label: 'Setup',
                   onTap: ready && !editing && !stopping ? openSetup : null,
                 ),
               ]),
             ),
-            bankPanel(),
+            bankPanel(metal: metal),
             Expanded(child: LayoutBuilder(builder: (context, size) {
               const gap = 4.0;
               const inset = 5.0;
               const border = 1.4;
               const frameSpace = 2 * (inset + border);
               // Larger square pads without reducing the stored 50-pad bank.
-              final columns = layout == 1 ? 2 : layout == 2 && size.maxWidth >= 300 ? 4 : (size.maxWidth >= 500 ? 4 : (size.maxWidth >= 210 ? 3 : 2));
+              final columns = size.maxWidth >= 500 ? 4 :
+                  (size.maxWidth >= 210 ? 3 : 2);
               final side = ((size.maxWidth - frameSpace - (columns - 1) * gap) / columns)
                   .clamp(1.0, double.infinity).toDouble();
               final gridWidth = columns * side + (columns - 1) * gap;
@@ -2573,10 +2577,10 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                     borderRadius: BorderRadius.circular(19),
                     gradient: LinearGradient(
                       begin: Alignment.topLeft, end: Alignment.bottomRight,
-                      colors: dark
+                      colors: metal ? const [Color(0xff24282b), Color(0xff191c1e), Color(0xff30353a)] : dark
                           ? const [Color(0xff14131a), Color(0xff22212a), Color(0xff14131a)]
                           : const [Color(0xffd1d7e4), Color(0xffe9edf5), Color(0xffcdd4e2)]),
-                    border: Border.all(color: dark ? const Color(0xff45424e) : Colors.white.withValues(alpha: .92), width: border),
+                    border: Border.all(color: metal ? const Color(0xff666d72) : dark ? const Color(0xff45424e) : Colors.white.withValues(alpha: .92), width: border),
                   ),
                   child: !ready ? Center(child: _storageError
                     ? SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -2623,6 +2627,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
             })),
             if (showBanner) const _BankBannerPlacement(),
           ]),
+          ),
         ),
         ),
           );
@@ -2936,14 +2941,22 @@ class _FrostPadState extends State<FrostPad> with TickerProviderStateMixin {
       duration: const Duration(milliseconds: 1500));
   }
 
+  bool get metal => widget.skin == PremiumAppearance.metalSkin;
+
   void syncPulse() {
+    final duration = Duration(milliseconds: metal ? 500 : 625);
+    if (pulse.duration != duration) {
+      pulse.stop();
+      pulse.duration = duration;
+      pulse.value = 1;
+    }
     if (widget.playing && !reduceMotion) {
       if (!pulse.isAnimating) pulse.repeat(reverse: true);
     } else {
       pulse.stop();
       pulse.value = 1;
     }
-    if (charcoal && widget.playing && !reduceMotion) {
+    if (!metal && charcoal && widget.playing && !reduceMotion) {
       if (!runningLight.isAnimating) runningLight.repeat();
     } else {
       runningLight.stop();
@@ -2962,7 +2975,7 @@ class _FrostPadState extends State<FrostPad> with TickerProviderStateMixin {
   @override
   void didUpdateWidget(covariant FrostPad oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.playing != widget.playing) syncPulse();
+    if (oldWidget.playing != widget.playing || oldWidget.skin != widget.skin) syncPulse();
   }
 
   @override
@@ -2981,7 +2994,7 @@ class _FrostPadState extends State<FrostPad> with TickerProviderStateMixin {
     final pad = widget.pad;
     final lit = widget.lit || pressed;
     final dark = _isCharcoal(context);
-    final labelColor = dark
+    final labelColor = metal ? const Color(0xffe0e3e5) : dark
         ? const Color(0xffd9c7ff)
         : const Color(0xff29313e);
     final songLabel = _SlidingPadLabel(
@@ -3011,7 +3024,8 @@ class _FrostPadState extends State<FrostPad> with TickerProviderStateMixin {
             builder: (context, travel, _) {
               return ClipRect(
                 child: CustomPaint(
-                  painter: _PhysicalPadPainter(
+                  painter: metal ? MetalPadPainter(travel: travel, playing: widget.playing,
+                    pulse: widget.playing && !reduceMotion ? pulse : null) : _PhysicalPadPainter(
                     light: PremiumAppearance.padLight(widget.skin, colors[pad.colorIndex]),
                     tint: PremiumAppearance.padTint(widget.skin, idleColors[pad.colorIndex], dark),
                     lit: lit,
@@ -3027,7 +3041,13 @@ class _FrostPadState extends State<FrostPad> with TickerProviderStateMixin {
                     child: Stack(
                       fit: StackFit.expand,
                       children: [
-                        Column(
+                        if (metal) ...[
+                          Align(alignment: Alignment.topLeft, child: Text('P${widget.number.toString().padLeft(2, '0')}',
+                            maxLines: 1, textScaler: TextScaler.noScaling,
+                            style: const TextStyle(fontFamily: 'monospace', fontSize: 10, height: 1.1, color: Color(0xffa2a7ab)))),
+                          if (pad.file != null)
+                            Center(child: Padding(padding: const EdgeInsets.only(top: 5, bottom: 10), child: songLabel)),
+                        ] else Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text('P${widget.number.toString().padLeft(2, '0')}',
@@ -3038,7 +3058,7 @@ class _FrostPadState extends State<FrostPad> with TickerProviderStateMixin {
                                 shadows: <Shadow>[])),
                             if (pad.file != null) ...[
                               const SizedBox(height: 3),
-                              if (dark && widget.playing)
+                              if (!metal && dark && widget.playing)
                                 AnimatedBuilder(
                                   animation: pulse,
                                   child: songLabel,
@@ -3089,7 +3109,8 @@ class _FrostPadState extends State<FrostPad> with TickerProviderStateMixin {
 // Paint a solid, shallow translucent key cap. All illumination is clipped
 // to the cap silhouette; no glow, coloured shadow or blur outside the pad.
 class _UtilityKey extends StatefulWidget {
-  const _UtilityKey({required this.text, required this.label, this.onTap, this.running = false, this.icon});
+  const _UtilityKey({required this.text, required this.label, this.onTap, this.running = false, this.icon, this.metal = false});
+  final bool metal;
   final String text;
   final String label;
   final IconData? icon;
@@ -3113,7 +3134,7 @@ class _UtilityKeyState extends State<_UtilityKey> with SingleTickerProviderState
   }
 
   void syncRunningLight() {
-    if (widget.running && widget.onTap != null && !reduceMotion) {
+    if (!widget.metal && widget.running && widget.onTap != null && !reduceMotion) {
       if (!runningLight.isAnimating) runningLight.repeat();
     } else {
       runningLight.stop();
@@ -3142,7 +3163,7 @@ class _UtilityKeyState extends State<_UtilityKey> with SingleTickerProviderState
   void didUpdateWidget(covariant _UtilityKey oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.onTap == null) pressed = false;
-    if (oldWidget.running != widget.running ||
+    if (oldWidget.running != widget.running || oldWidget.metal != widget.metal ||
         (oldWidget.onTap == null) != (widget.onTap == null)) syncRunningLight();
   }
 
@@ -3173,7 +3194,13 @@ class _UtilityKeyState extends State<_UtilityKey> with SingleTickerProviderState
                 tween: Tween<double>(end: pressed ? 1.0 : 0.0),
                 duration: Duration(milliseconds: pressed ? 35 : 90),
                 curve: Curves.easeOut,
-                builder: (context, travel, _) => Stack(
+                builder: (context, travel, _) => widget.metal
+                  ? MetalKeyFace(travel: travel, enabled: enabled, signal: widget.running ? const Color(0xffee655a) : const Color(0xff87a8b2),
+                      child: widget.icon != null ? Icon(widget.icon, size: 17, color: const Color(0xffd8dde0)) : Text(widget.text,
+                        maxLines: 1, textScaler: TextScaler.noScaling,
+                        style: TextStyle(fontFamily: 'monospace', fontSize: 11, fontWeight: FontWeight.w700,
+                          color: widget.text == 'STOP' ? const Color(0xffff9189) : const Color(0xffe0e3e5))))
+                  : Stack(
                   clipBehavior: Clip.hardEdge,
                   children: [
                     Positioned.fill(
@@ -3359,7 +3386,8 @@ class _RunningKeyBorder extends CustomPainter {
 
 class _PhysicalBankKey extends StatefulWidget {
   const _PhysicalBankKey({this.icon, this.content, required this.label,
-    this.onTap, this.onLongPress, this.wide = false, this.running = false});
+    this.onTap, this.onLongPress, this.wide = false, this.running = false, this.metal = false});
+  final bool metal;
   final IconData? icon;
   final Widget? content;
   final String label;
@@ -3387,7 +3415,7 @@ class _PhysicalBankKeyState extends State<_PhysicalBankKey>
   }
 
   void syncRunningLight() {
-    if (widget.running && !reduceMotion) {
+    if (!widget.metal && widget.running && !reduceMotion) {
       if (!runningLight.isAnimating) runningLight.repeat();
     } else {
       runningLight.stop();
@@ -3428,7 +3456,7 @@ class _PhysicalBankKeyState extends State<_PhysicalBankKey>
   void didUpdateWidget(covariant _PhysicalBankKey oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.onTap == null && widget.onLongPress == null) pressed = false;
-    if (oldWidget.running != widget.running) syncRunningLight();
+    if (oldWidget.running != widget.running || oldWidget.metal != widget.metal) syncRunningLight();
   }
 
   @override
@@ -3470,6 +3498,14 @@ class _PhysicalBankKeyState extends State<_PhysicalBankKey>
             duration: Duration(milliseconds: pressed ? 35 : 90),
             curve: Curves.easeOut,
             builder: (context, travel, _) {
+              if (widget.metal) {
+                final ink = enabled ? (widget.wide ? const Color(0xff9ad8e9) : const Color(0xffe0e3e5)) : const Color(0xff829097);
+                return MetalKeyFace(travel: travel, enabled: enabled, lcd: widget.wide,
+                  signal: widget.running ? const Color(0xff75e39b) : null,
+                  child: Padding(padding: EdgeInsets.symmetric(horizontal: widget.wide ? 6 : 0),
+                    child: DefaultTextStyle(style: TextStyle(color: ink), maxLines: 1, overflow: TextOverflow.ellipsis,
+                      child: widget.content ?? Icon(widget.icon, size: 23, color: ink))));
+              }
               final ink = enabled
                   ? Color.lerp(const Color(0xffd9c7ff), const Color(0xfff4dfff), travel)!
                   : const Color(0xffa6a0b2);

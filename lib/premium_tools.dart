@@ -104,15 +104,14 @@ class PremiumReward {
 }
 
 class PremiumAppearance {
-  const PremiumAppearance(this.skin, this.layout);
-  final int skin, layout;
+  const PremiumAppearance(this.skin);
+  final int skin;
+  static const int metalSkin = 2;
   static int readSkin(dynamic value) => value is int ? value.clamp(0, 4).toInt() : 0;
-  static int readLayout(dynamic value) => value is int ? value.clamp(0, 2).toInt() : 0;
-  static const names = ['Standard', 'RGB Neon', 'Metallic', 'Studio Console', 'Carbon Black'];
-  static const layouts = ['Standard grid', 'Large pads · 2 columns', 'Compact pads · 4 columns'];
+  static const names = ['Standard', 'RGB Neon', 'Metal Console', 'Studio Console', 'Carbon Black'];
   static List<Color> chassis(int skin, bool dark) => switch (skin) {
     1 => dark ? const [Color(0xff20203c), Color(0xff392153), Color(0xff153c48)] : const [Color(0xffeadbff), Color(0xffc8dfff), Color(0xffd4f1f1)],
-    2 => dark ? const [Color(0xff515863), Color(0xff22272d), Color(0xff424a54)] : const [Color(0xfff2f4f8), Color(0xff9da9b8), Color(0xffe9edf2)],
+    2 => const [Color(0xff555a60), Color(0xff292e33), Color(0xff43494f)],
     3 => dark ? const [Color(0xff263e41), Color(0xff16282d), Color(0xff344a4b)] : const [Color(0xffdcebe9), Color(0xffaabfc2), Color(0xffe7eeee)],
     _ => dark ? const [Color(0xff292929), Color(0xff101010), Color(0xff242424)] : const [Color(0xffb4b8be), Color(0xff818892), Color(0xffc6c9cf)],
   };
@@ -133,7 +132,7 @@ class PremiumAppearanceDialog extends StatefulWidget {
   @override State<PremiumAppearanceDialog> createState() => _PremiumAppearanceDialogState();
 }
 class _PremiumAppearanceDialogState extends State<PremiumAppearanceDialog> {
-  late int skin = widget.initial.skin, layout = widget.initial.layout;
+  late int skin = widget.initial.skin;
   @override Widget build(BuildContext context) => AlertDialog(
     title: const Text('Premium Tools'),
     content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min,
@@ -145,15 +144,10 @@ class _PremiumAppearanceDialogState extends State<PremiumAppearanceDialog> {
           items: List.generate(PremiumAppearance.names.length, (i) => DropdownMenuItem(value: i, child: Text(PremiumAppearance.names[i]))),
           onChanged: (v) => setState(() => skin = v ?? 0)),
         const SizedBox(height: 12),
-        const Text('Bank template'),
-        DropdownButton<int>(isExpanded: true, value: layout,
-          items: List.generate(PremiumAppearance.layouts.length, (i) => DropdownMenuItem(value: i, child: Text(PremiumAppearance.layouts[i], overflow: TextOverflow.ellipsis))),
-          onChanged: (v) => setState(() => layout = v ?? 0)),
-        const SizedBox(height: 12),
-        const Text('Hold an assigned pad to set independent pitch, speed and EQ. All 50 pads are kept in every layout.'),
+        const Text('All themes keep the standard pad size, spacing and all 50 pads per bank. Hold an assigned pad to set independent pitch, speed and EQ.'),
       ])),
     actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-      FilledButton(onPressed: () => Navigator.pop(context, PremiumAppearance(skin, layout)), child: const Text('Save'))]);
+      FilledButton(onPressed: () => Navigator.pop(context, PremiumAppearance(skin)), child: const Text('Save'))]);
 }
 
 class PadEffectsDialog extends StatefulWidget {
