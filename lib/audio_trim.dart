@@ -57,6 +57,9 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
   Timer? positionTimer;
   bool playRequested = false;
   int total = 0, start = 0, end = 0, position = 0;
+  // The marking cursor is independent of the moving native playback clock.
+  // Only an explicit user seek/drag or Reset changes this marker.
+  int markerPosition = 0;
   int clipOffset = 0, clipEnd = 0;
   bool get rangePending => clipped && (clipOffset != start || clipEnd != end);
   bool busy = true, playing = false, clipped = false, loop = false;
@@ -178,6 +181,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
         // Open at the midpoint so the seek cursor is immediately visible,
         // independent of any previously saved cutting points.
         position = total ~/ 2;
+        markerPosition = position;
       });
       await player.seek(Duration(milliseconds: position));
     } catch (_) {
@@ -251,6 +255,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
     setState(() {
       busy = true;
       position = target.clamp(keepSelection ? start : 0, keepSelection ? end - 1 : total).toInt();
+      markerPosition = position;
     });
     try {
       if (!keepSelection) await reopenFull();
@@ -400,7 +405,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
       final target = handleDragOriginMs + ((x - handleDragOriginX) / width * span).round();
       setPoint(dragTarget == 'start', target);
     } else if (draggingCursor) {
-      setState(() => position = value);
+      setState(() => markerPosition = value);
     }
   }
 
@@ -410,7 +415,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
     draggingCursor = false;
     dragTarget = null;
     if (seek) {
-      unawaited(seekTo(position));
+      unawaited(seekTo(markerPosition));
     } else if (editingRange && playRequested && rangePending) {
       unawaited(applyLiveRange());
     } else if (player.processingState == ProcessingState.completed) {
@@ -422,7 +427,9 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       SizedBox(height: 24, child: Row(children: [
-        const Expanded(child: Text('Waveform', style: TextStyle(fontSize: 12))),
+        Expanded(child: Text('Marker · ${trimTime(markerPosition)}',
+          maxLines: 1, overflow: TextOverflow.ellipsis,
+          style: TextStyle(fontSize: 12, color: dark ? const Color(0xfffff176) : const Color(0xff7139c6)))),
         if (waveformLoading) const Text('Loading…', style: TextStyle(fontSize: 10))
         else if (waveform.isEmpty) const Text('Unavailable', style: TextStyle(fontSize: 10))
         else if (total > 120000) const Text('Overview', style: TextStyle(fontSize: 10)),
@@ -444,7 +451,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
           onHorizontalDragEnd: (_) => finishDrag(),
           onHorizontalDragCancel: finishDrag,
           child: SizedBox(height: height, width: width, child: CustomPaint(
-            painter: _TrimWaveformPainter(waveform, total, start, end, position,
+            painter: _TrimWaveformPainter(waveform, total, start, end, markerPosition,
               0.0, span, dark, blue, green, red),
           )),
         );
@@ -493,7 +500,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
         side: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
       ),
-      onPressed: canEdit ? () => setPoint(first, position, reveal: true) : null,
+      onPressed: canEdit ? () => setPoint(first, markerPosition, reveal: true) : null,
       child: const Text('Set here', style: TextStyle(fontSize: 11,
         fontStyle: FontStyle.normal)),
     );
@@ -531,6 +538,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
       await player.seek(Duration.zero);
       if (mounted) setState(() {
         start = 0; end = total; position = 0;
+        markerPosition = total ~/ 2;
         loop = false; error = null;
       });
     } catch (_) {
