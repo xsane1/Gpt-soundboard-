@@ -239,7 +239,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   final loaded = <int, String?>{};
   final _prepared = <int, _PreparedPad>{};
   Timer? _warmTimer;
-  bool _warming = false;
+  bool _warming = false, _warmRequested = false;
   int _warmGeneration = 0;
   int? _warmAnchor;
   bool get _canWarm => mounted && ready && !mix && !editing && !stopping &&
@@ -289,6 +289,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     _warmTimer?.cancel();
     _warmTimer = null;
     _warmGeneration++;
+    _warmRequested = false;
     _warmAnchor = null;
     for (final entry in _prepared.values) {
       unawaited(entry.player.dispose().catchError((Object _) {}));
@@ -299,7 +300,9 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   void _scheduleWarm([int? anchor]) {
     _warmTimer?.cancel();
     if (anchor != null) _warmAnchor = anchor;
-    if (!_canWarm || _warming) return;
+    if (!_canWarm) return;
+    if (_warming) { _warmRequested = true; return; }
+    _warmRequested = false;
     _warmTimer = Timer(const Duration(milliseconds: 180), () {
       _warmTimer = null;
       if (_canWarm && !_warming) unawaited(_warmUpcoming());
@@ -323,7 +326,9 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         if (pads[index]?.file != null && !players.containsKey(index)) targets.add(index);
       }
       for (final index in _prepared.keys.toList()) {
-        final entry = _prepared[index]!;
+        if (!valid()) break;
+        final entry = _prepared[index];
+        if (entry == null) continue;
         final pad = pads[index];
         if (!targets.contains(index) || pad == null || !entry.matches(pad)) {
           _prepared.remove(index);
@@ -361,10 +366,15 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
           }
         }
       }
+    } catch (_) {
+      // Optional preloading must not surface as an unhandled playback error.
     } finally {
       _warming = false;
-      // A tap may have moved the desired window while a decoder was loading.
-      if (generation == _warmGeneration && _warmAnchor != anchor) _scheduleWarm();
+      // A tap or bank change may have requested a new window during decoding.
+      if (_warmRequested || (generation == _warmGeneration && _warmAnchor != anchor)) {
+        _warmRequested = false;
+        _scheduleWarm();
+      }
     }
   }
 
@@ -1987,7 +1997,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         if (warm != null && !useWarm) {
           unawaited(warm.player.dispose().catchError((Object _) {}));
         }
-        final player = playerFor(index, prepared: useWarm ? warm.player : null);
+        final player = playerFor(index, prepared: useWarm ? warm?.player : null);
         if (useWarm) loaded[index] = file;
         try {
         playTickets.remove(index);
