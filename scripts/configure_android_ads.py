@@ -231,6 +231,7 @@ import android.os.Bundle
 import android.os.Build
 import android.view.WindowManager
 import androidx.core.view.WindowCompat
+import android.media.AudioManager
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import io.flutter.embedding.android.FlutterActivity
@@ -251,6 +252,7 @@ class MainActivity : FlutterActivity() {
         // helper handles compatibility on older Android releases.
         if (Build.VERSION.SDK_INT < 35) WindowCompat.enableEdgeToEdge(window)
         else WindowCompat.setDecorFitsSystemWindows(window, false)
+        volumeControlStream = AudioManager.STREAM_MUSIC
         applyKeepScreenAwake(screenPreferences().getBoolean("keep_awake", false))
     }
 
@@ -300,6 +302,17 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "backupCreate", "backupRestore", "backupShare" -> backup.start(call.method, call.arguments as? Map<*, *>, result)
+                    "isMediaMuted" -> {
+                        try {
+                            val audio = getSystemService(AUDIO_SERVICE) as AudioManager
+                            val stream = AudioManager.STREAM_MUSIC
+                            val muted = audio.getStreamVolume(stream) == 0 ||
+                                (Build.VERSION.SDK_INT >= 23 && audio.isStreamMute(stream))
+                            result.success(muted)
+                        } catch (_: Exception) {
+                            result.success(null)
+                        }
+                    }
                     "getKeepScreenAwake" -> result.success(screenPreferences().getBoolean("keep_awake", false))
                     "setKeepScreenAwake" -> {
                         val enabled = call.argument<Boolean>("enabled")
