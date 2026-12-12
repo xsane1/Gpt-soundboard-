@@ -394,7 +394,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     } catch (_) { return false; }
   }
 
-  Future<DateTime?> extendPremium() async {
+  Future<DateTime?> extendPremium(int hours) async {
     if (!mounted || premiumRewardBusy || !premiumTimeValid || premiumExtended) return null;
     if (!audioIdle) { message('Stop all sounds before watching an extension ad.'); return null; }
     if (!rewardedEnabled || !adsAllowed || !PremiumReward.available) {
@@ -402,7 +402,6 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     }
     premiumRewardBusy = true;
     final previousUntil = premiumUntil;
-    final hours = premiumExtendHours;
     try {
       final earned = await PremiumReward.watch(() => mounted && editing && audioIdle &&
           rewardedEnabled && adsAllowed && !premiumExtended && premiumUntil == previousUntil);
@@ -2940,7 +2939,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                 ),
               );
             })),
-            if (premiumTimeValid)
+            if (premiumSession)
               PremiumAccessStatus(expires: DateTime.fromMillisecondsSinceEpoch(premiumUntil),
                 metal: metal),
             if (showBanner) const _BankBannerPlacement(),
