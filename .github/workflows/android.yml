@@ -1,7 +1,11 @@
 name: Android APK
 on:
+  # Ordinary code commits do not build APKs. Update the request file only
+  # for an explicitly requested build, or use Run workflow in GitHub Actions.
   push:
     branches: [premium-tools-test]
+    paths:
+      - '.github/build-request.txt'
   workflow_dispatch:
     inputs:
       build_type:
