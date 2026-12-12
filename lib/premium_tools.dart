@@ -108,7 +108,7 @@ class PremiumAppearance {
   final int skin;
   static const int metalSkin = 2;
   static int readSkin(dynamic value) => value is int ? value.clamp(0, 4).toInt() : 0;
-  static const names = ['Standard', 'RGB Neon', 'Titanium Console', 'Studio Console', 'Carbon Black'];
+  static const names = ['Standard', 'RGB Neon', 'Analog', 'Studio Console', 'Carbon Black'];
   static const exclusiveSkins = [1, 2, 3, 4];
   static List<Color> chassis(int skin, bool dark) => switch (skin) {
     1 => dark ? const [Color(0xff20203c), Color(0xff392153), Color(0xff153c48)] : const [Color(0xffeadbff), Color(0xffc8dfff), Color(0xffd4f1f1)],
