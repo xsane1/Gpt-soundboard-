@@ -291,6 +291,86 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   int premiumSkin = 0;
   Timer? premiumTimer;
   final premiumAudio = PremiumAudio();
+
+  // Keep the user's pad gain separate from Android's media mute state.
+  bool _mediaMuted = false;
+  Timer? _mediaMuteTimer;
+  bool _mediaMuteChecking = false;
+  final _mediaGuarded = <AudioPlayer>{};
+
+  Future<bool> _readMediaMuted() async {
+    if (!Platform.isAndroid) return false;
+    try {
+      final muted = await _supportChannel.invokeMethod<bool>('isMediaMuted')
+          .timeout(const Duration(milliseconds: 200));
+      if (muted != null) _mediaMuted = muted;
+    } catch (_) {
+      // Preserve the last known state if the platform query is unavailable.
+    }
+    return _mediaMuted;
+  }
+
+  Future<void> _applyMediaGain(AudioPlayer player, double gain, bool muted) async {
+    final target = muted ? 0.0 : gain.clamp(0.0, 1.0).toDouble();
+    if (muted || player.volume != target) {
+      await player.setVolume(target).timeout(const Duration(seconds: 4));
+    }
+    if (muted) {
+      _mediaGuarded.add(player);
+    } else {
+      _mediaGuarded.remove(player);
+    }
+  }
+
+  void _watchMediaMute() {
+    if (!Platform.isAndroid) return;
+    _mediaMuteTimer ??= Timer.periodic(const Duration(milliseconds: 150), (_) {
+      if (!mounted || stopping || (active.isEmpty && pending.isEmpty)) {
+        _mediaMuteTimer?.cancel();
+        _mediaMuteTimer = null;
+        return;
+      }
+      if (!_mediaMuteChecking && pending.isEmpty) {
+        unawaited(_syncMediaMute());
+      }
+    });
+  }
+
+  Future<void> _syncMediaMute() async {
+    if (_mediaMuteChecking || !mounted) return;
+    _mediaMuteChecking = true;
+    try {
+      final muted = await _readMediaMuted();
+      if (!mounted || stopping || pending.isNotEmpty) return;
+      final needsUpdate = active.any((index) {
+        final p = players[index];
+        return p != null && p.playing && (muted
+          ? !_mediaGuarded.contains(p) || p.volume != 0
+          : _mediaGuarded.contains(p));
+      });
+      if (!needsUpdate) return;
+      await enqueuePlayback(() async {
+        if (!mounted || stopping || pending.isNotEmpty) return;
+        final currentMute = await _readMediaMuted();
+        if (!mounted || stopping || pending.isNotEmpty) return;
+        for (final index in active.toList()) {
+          if (stopping || pending.isNotEmpty) break;
+          final p = players[index];
+          final pad = pads[index];
+          if (p == null || pad == null || !p.playing) continue;
+          if (currentMute ? !_mediaGuarded.contains(p) || p.volume != 0
+              : _mediaGuarded.contains(p)) {
+            await _applyMediaGain(p, pad.volume * premiumAudio.scaleFor(p), currentMute);
+          }
+        }
+      });
+    } catch (_) {
+      // Monitoring must not interrupt live playback.
+    } finally {
+      _mediaMuteChecking = false;
+    }
+  }
+
   bool get premiumTimeValid => DateTime.now().millisecondsSinceEpoch < premiumUntil;
   bool get audioIdle => active.isEmpty && pending.isEmpty && !stopping &&
       !players.values.any((p) => p.playing);
@@ -1868,6 +1948,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   Future<void> discardPlayer(int index, AudioPlayer player) async {
     if (!identical(players[index], player)) return;
     players.remove(index);
+    _mediaGuarded.remove(player);
     await premiumAudio.release(player);
     loaded.remove(index);
     playTickets.remove(index);
@@ -1981,9 +2062,17 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         var player = playerFor(index);
         try {
         playTickets.remove(index);
+        final mutedAtRestart = await _readMediaMuted();
+        if (!isCurrent()) {
+          await halt(index);
+          return;
+        }
+        // Mute before touching the old decoder or restarting at position zero.
+        if (mutedAtRestart) await _applyMediaGain(player, 0, true);
         if (player.processingState == ProcessingState.completed) {
           await halt(index);
           player = playerFor(index);
+          if (mutedAtRestart) await _applyMediaGain(player, 0, true);
         } else if (player.playing) {
           await player.pause().timeout(const Duration(seconds: 4));
         }
@@ -2015,8 +2104,17 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         await player.setLoopMode(pad.loop ? LoopMode.one : LoopMode.off).timeout(const Duration(seconds: 4));
         final applied = await premiumAudio.apply(player, usePremium ? pad.effects : const PadEffects());
         if (!applied.ok && mounted) message('Some audio effects are unavailable on this device; playing with safe settings.');
-        await player.setVolume(pad.volume * applied.volumeScale).timeout(const Duration(seconds: 4));
+        final gain = pad.volume * applied.volumeScale;
+        // Retain mute through source loading, effect setup and seek.
+        if (mutedAtRestart || _mediaMuted) await _applyMediaGain(player, gain, true);
         await player.seek(Duration.zero).timeout(const Duration(seconds: 4));
+        final mutedAtPlay = await _readMediaMuted();
+        if (!isCurrent()) {
+          await halt(index);
+          return;
+        }
+        // Restore the exact saved pad gain only before starting playback.
+        await _applyMediaGain(player, gain, mutedAtPlay);
         if (!isCurrent()) {
           await halt(index);
           return;
@@ -2025,6 +2123,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         playTickets[index] = ticket;
         setState(() => active.add(index));
         final startedPlayer = player;
+        _watchMediaMute();
         // play() completes when playback ends or is interrupted, not when
         // it starts. Never block the command queue on that Future.
         unawaited(startedPlayer.play().catchError((Object error) {
@@ -2209,7 +2308,11 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         final player = players[index];
         if (player != null && !trimChanged) {
           await player.setLoopMode(loop ? LoopMode.one : LoopMode.off);
-          await player.setVolume(volume * premiumAudio.scaleFor(player));
+          await enqueuePlayback(() async {
+            if (!identical(players[index], player) || stopping) return;
+            final muted = await _readMediaMuted();
+            await _applyMediaGain(player, volume * premiumAudio.scaleFor(player), muted);
+          });
         }
         await save();
       } catch (_) {
@@ -2528,6 +2631,8 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _padScroll.dispose();
+    _mediaMuteTimer?.cancel();
+    _mediaGuarded.clear();
     premiumTimer?.cancel();
     unawaited(premiumAudio.releaseAll());
     unawaited(_remoteAdsSubscription?.cancel() ?? Future<void>.value());
