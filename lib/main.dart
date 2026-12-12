@@ -286,7 +286,8 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   // Consent and the remote switch are independent gates.
   bool remoteAdsEnabled = false;
   bool rewardedEnabled = true;
-  int premiumHours = 6, premiumUntil = 0;
+  int premiumHours = 2, premiumExtendHours = 4, premiumUntil = 0;
+  bool premiumExtended = false, premiumRewardBusy = false;
   bool premiumSession = false;
   int premiumSkin = 0;
   Timer? premiumTimer;
@@ -380,6 +381,43 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     final next = premiumTimeValid || (premiumSession && !audioIdle);
     if (next != premiumSession && !editing) setState(() => premiumSession = next);
   }
+  Future<bool> storePremiumAccess(int until, bool extended) async {
+    try {
+      // Persist expiry and extension eligibility together, so a restart
+      // cannot grant another extension to the same access period.
+      if (!await prefs!.setString('premium_access_v2', jsonEncode({
+        'until': until, 'extended': extended,
+      }))) return false;
+      if (!mounted) return false;
+      setState(() { premiumUntil = until; premiumExtended = extended; premiumSession = true; });
+      return true;
+    } catch (_) { return false; }
+  }
+
+  Future<DateTime?> extendPremium() async {
+    if (!mounted || premiumRewardBusy || !premiumTimeValid || premiumExtended) return null;
+    if (!audioIdle) { message('Stop all sounds before watching an extension ad.'); return null; }
+    if (!rewardedEnabled || !adsAllowed || !PremiumReward.available) {
+      message('Rewarded ads are unavailable. Your existing access remains.'); return null;
+    }
+    premiumRewardBusy = true;
+    final previousUntil = premiumUntil;
+    final hours = premiumExtendHours;
+    try {
+      final earned = await PremiumReward.watch(() => mounted && editing && audioIdle &&
+          rewardedEnabled && adsAllowed && !premiumExtended && premiumUntil == previousUntil);
+      if (!mounted) return null;
+      if (!earned) { message('Extension not earned. Your existing access remains.'); return null; }
+      final until = math.max(previousUntil, DateTime.now().millisecondsSinceEpoch) +
+          Duration(hours: hours).inMilliseconds;
+      if (!await storePremiumAccess(until, true)) {
+        if (mounted) message('Could not save premium extension.');
+        return null;
+      }
+      return DateTime.fromMillisecondsSinceEpoch(until);
+    } finally { premiumRewardBusy = false; }
+  }
+
   Future<void> openPremium() async {
     if (!premiumTimeValid && !audioIdle) {
       message('Stop all sounds before watching an ad to unlock Premium Tools.');
@@ -407,14 +445,17 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       if (!mounted) return;
       if (!earned) { message('Reward not earned or ad unavailable. Free tools remain available.'); return; }
       final until = DateTime.now().add(Duration(hours: hours)).millisecondsSinceEpoch;
-      if (!await prefs!.setInt('premium_until', until)) { message('Could not save premium access.'); return; }
-      if (!mounted) return;
-      setState(() { premiumUntil = until; premiumSession = true; });
+      if (!await storePremiumAccess(until, false)) {
+        if (mounted) message('Could not save premium access.');
+        return;
+      }
     }
     if (!mounted || !premiumTimeValid || stopping) return;
     final result = await showDialog<PremiumAppearance>(context: context,
       builder: (_) => PremiumAppearanceDialog(initial: PremiumAppearance(premiumSkin),
-        expires: DateTime.fromMillisecondsSinceEpoch(premiumUntil)));
+        expires: DateTime.fromMillisecondsSinceEpoch(premiumUntil),
+        extensionHours: premiumExtendHours, extended: premiumExtended,
+        onExtend: extendPremium));
     if (!mounted || result == null || !premiumTimeValid || stopping) return;
     setState(() { premiumSkin = result.skin; });
     try { await save(); } catch (_) { _rollbackBoard(); message('Could not save premium appearance.'); }
@@ -521,7 +562,8 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
           setState(() {
             remoteAdsEnabled = value['banner'] == true;
             rewardedEnabled = value['rewarded'] == true;
-            premiumHours = (value['hours'] is int ? value['hours'] as int : 6).clamp(1, 24).toInt();
+            premiumHours = (value['initialHours'] is int ? value['initialHours'] as int : 2).clamp(1, 24).toInt();
+            premiumExtendHours = (value['extendHours'] is int ? value['extendHours'] as int : 4).clamp(1, 24).toInt();
           });
         }
       }, onError: (Object _) {
@@ -710,6 +752,10 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
               const SizedBox(height: 11),
               Text(status, textAlign: TextAlign.center,
                 style: const TextStyle(color: Color(0xffe8edff), fontSize: 12)),
+              if (unlocked && !premiumExtended)
+                Padding(padding: const EdgeInsets.only(top: 5),
+                  child: Text('Extend access by $premiumExtendHours hours · 1 optional ad',
+                    textAlign: TextAlign.center, style: const TextStyle(color: Color(0xffd5f5ff), fontSize: 11))),
               const SizedBox(height: 10),
               Container(
                 constraints: const BoxConstraints(minHeight: 44),
@@ -905,6 +951,17 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     try {
       prefs = await SharedPreferences.getInstance();
       premiumUntil = prefs!.getInt('premium_until') ?? 0;
+      premiumExtended = false;
+      final access = prefs!.getString('premium_access_v2');
+      if (access != null) {
+        try {
+          final data = jsonDecode(access);
+          if (data is Map && data['until'] is int) {
+            premiumUntil = data['until'] as int;
+            premiumExtended = data['extended'] == true;
+          }
+        } catch (_) {}
+      }
       premiumSession = premiumTimeValid;
       if (Platform.isAndroid) {
         try {
@@ -2883,6 +2940,9 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                 ),
               );
             })),
+            if (premiumTimeValid)
+              PremiumAccessStatus(expires: DateTime.fromMillisecondsSinceEpoch(premiumUntil),
+                metal: metal),
             if (showBanner) const _BankBannerPlacement(),
           ]),
           ),
