@@ -381,10 +381,17 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     if (next != premiumSession && !editing) setState(() => premiumSession = next);
   }
   Future<void> openPremium() async {
-    if (!audioIdle) { message('Stop all sounds before opening Premium Tools.'); return; }
+    if (!premiumTimeValid && !audioIdle) {
+      message('Stop all sounds before watching an ad to unlock Premium Tools.');
+      return;
+    }
     await playbackQueue.catchError((Object _) {});
-    if (!mounted || !audioIdle) return;
+    if (!mounted || stopping) return;
     if (!premiumTimeValid) {
+      if (!audioIdle) {
+        message('Stop all sounds before watching an ad to unlock Premium Tools.');
+        return;
+      }
       if (!rewardedEnabled || !adsAllowed || !PremiumReward.available) {
         message('Rewarded ads are unavailable. Free tools remain available.'); return;
       }
@@ -404,11 +411,11 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       if (!mounted) return;
       setState(() { premiumUntil = until; premiumSession = true; });
     }
-    if (!mounted || !premiumTimeValid || !audioIdle) return;
+    if (!mounted || !premiumTimeValid || stopping) return;
     final result = await showDialog<PremiumAppearance>(context: context,
       builder: (_) => PremiumAppearanceDialog(initial: PremiumAppearance(premiumSkin),
         expires: DateTime.fromMillisecondsSinceEpoch(premiumUntil)));
-    if (!mounted || result == null || !premiumTimeValid || !audioIdle) return;
+    if (!mounted || result == null || !premiumTimeValid || stopping) return;
     setState(() { premiumSkin = result.skin; });
     try { await save(); } catch (_) { _rollbackBoard(); message('Could not save premium appearance.'); }
   }
@@ -2237,7 +2244,6 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                        if (context.mounted) update(() {});
                        return;
                      }
-                     if (!audioIdle) { message('Stop all sounds before editing effects.'); return; }
                      final value = await showDialog<PadEffects>(context: context,
                        builder: (_) => PadEffectsDialog(initial: effects));
                      if (value != null && context.mounted && premiumTimeValid) update(() => effects = value);
@@ -2306,6 +2312,10 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       await assign(index);
     } else if (action == 'save') {
       final trimChanged = pad.trimStartMs != trim.startMs || pad.trimEndMs != trim.endMs;
+      final effectsChanged = premiumTimeValid &&
+          (pad.effects.pitch != effects.pitch || pad.effects.speed != effects.speed ||
+           pad.effects.bass != effects.bass || pad.effects.mid != effects.mid ||
+           pad.effects.treble != effects.treble);
       setState(() {
         pad.name = name;
         pad.colorIndex = selected;
@@ -2321,8 +2331,29 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         }
         final player = players[index];
         if (player != null && !trimChanged) {
-          await player.setLoopMode(loop ? LoopMode.one : LoopMode.off);
           await enqueuePlayback(() async {
+            if (!identical(players[index], player) || stopping) return;
+            final targetLoop = loop ? LoopMode.one : LoopMode.off;
+            if (player.loopMode != targetLoop) await player.setLoopMode(targetLoop);
+            if (effectsChanged && premiumTimeValid && player.playing &&
+                player.processingState != ProcessingState.completed &&
+                player.processingState != ProcessingState.idle) {
+              // Reduce gain before changing EQ boosts; preserve the system
+              // mute guard and never seek, pause or restart the active sound.
+              final boost = math.max(0.0, math.max(effects.bass, math.max(effects.mid, effects.treble)));
+              final nextScale = math.pow(10, -boost / 20).toDouble();
+              try {
+                await _applyMediaGain(player,
+                  volume * math.min(nextScale, premiumAudio.scaleFor(player)),
+                  await _readMediaMuted());
+                final applied = await premiumAudio.apply(player, effects);
+                if (!applied.ok && mounted) {
+                  message('Some effects are unavailable on this device. Saved settings will be used on the next play.');
+                }
+              } catch (_) {
+                if (mounted) message('Live effects could not be fully applied. Try again on the next play.');
+              }
+            }
             if (!identical(players[index], player) || stopping) return;
             final muted = await _readMediaMuted();
             await _applyMediaGain(player, volume * premiumAudio.scaleFor(player), muted);
