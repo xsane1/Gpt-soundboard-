@@ -12,9 +12,12 @@ Reference: https://firebase.google.com/docs/remote-config/android/get-started
 
 ## Premium Tools (test branch)
 
-Create two additional Remote Config parameters:
+Create three additional Remote Config parameters:
 - Boolean `rewarded_ads_enabled`, default `true`.
-- Number `premium_unlock_hours`, default `6`. App accepts 1–24 hours; changes apply to the next rewarded unlock, never shorten a reward already earned.
+- Number `premium_initial_hours`, default `2`.
+- Number `premium_extend_hours`, default `4`.
+
+The earlier `premium_unlock_hours` parameter is no longer read by this test branch, so any previously published six-hour value cannot override the new two-hour default. Both new values accept 1–24 hours. One optional extension is available per active unlock period; earned remaining time is retained. The local expiry and extension-used flag are saved together.
 
 The existing `ads_enabled` continues controlling only banners. Disabling rewarded ads does not revoke already-earned time or delete settings. Firebase and UMP are independent controls. Test APKs use Google's rewarded test ID; for production create a separate Rewarded ad unit under Soundboard X in AdMob and set the repository Actions variable `ADMOB_REWARDED_ID`. No production rewarded requests are made if it is empty. Do not use a banner ID or test ID for production.
 
@@ -24,7 +27,7 @@ Premium preferences are saved in the board snapshot and full backups; the local 
 
 - Run Android APK workflow on `premium-tools-test` (test-apk). Confirm analyze/build success.
 - Verify normal playback, immediate restart, trim, mix and all free tools before earning a reward.
-- Open Premium Tools only when all sounds stopped. Cancel/close an ad without earning: no unlock. Complete a test ad: one unlock, six-hour local expiration; no automatic ad on expiry.
+- Unlock or extend only when all sounds are stopped; already unlocked controls remain accessible during playback. Close an ad without earning: no unlock or extension. Complete the first test ad: two hours. Immediately extend: approximately six hours total; verify a second extension is unavailable, even after restart. No automatic ad on expiry. Check footer status above the banner and confirm expiration does not interrupt playback.
 - Test independently changing pitch at 1x speed and speed at zero semitones. Play calibrated tones and compare EQ frequency response on real Android hardware (speaker, wired/Bluetooth routing as applicable); exercise unsupported EQ and many simultaneous pads. Check release of audio sessions and playback latency.
 - Verify app restart retains settings and expiration, expiry while playing leaves sound and appearance unchanged until idle, unlock restores settings, ZIP export/restore retains settings without granting access, and original files remain unchanged.
 - Verify remote switches independently and offline defaults. Check disclosure, Play data safety and ad placement before release. Do not merge into main until test APK is verified.
