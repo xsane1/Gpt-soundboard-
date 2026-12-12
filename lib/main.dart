@@ -2562,7 +2562,8 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
           (!mix && soloPad != index)) continue;
       tracks.add((path: pathFor(file),
         positionMs: player.position.inMilliseconds + pad.trimStartMs,
-        volume: player.volume));
+        // Meter the intended pad gain before the phone's media-mute guard.
+        volume: (pad.volume * premiumAudio.scaleFor(player)).clamp(0.0, 1.0).toDouble()));
     }
     return tracks;
   }
