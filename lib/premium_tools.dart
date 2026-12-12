@@ -125,29 +125,110 @@ class PremiumAppearance {
   };
 }
 
+String premiumRemaining(DateTime expires) {
+  final seconds = expires.difference(DateTime.now()).inSeconds;
+  if (seconds <= 0) return 'Expired';
+  final minutes = (seconds + 59) ~/ 60;
+  return '${minutes ~/ 60}h ${(minutes % 60).toString().padLeft(2, '0')}m remaining';
+}
+
+class PremiumAccessStatus extends StatefulWidget {
+  const PremiumAccessStatus({super.key, required this.expires, required this.metal});
+  final DateTime expires;
+  final bool metal;
+  @override State<PremiumAccessStatus> createState() => _PremiumAccessStatusState();
+}
+class _PremiumAccessStatusState extends State<PremiumAccessStatus> {
+  Timer? timer;
+  @override void initState() {
+    super.initState();
+    timer = Timer.periodic(const Duration(seconds: 10), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+  @override void dispose() { timer?.cancel(); super.dispose(); }
+  @override Widget build(BuildContext context) {
+    final active = widget.expires.isAfter(DateTime.now());
+    return SizedBox(height: 22, child: Center(child: active ? Text(
+      'Premium Access · ${premiumRemaining(widget.expires)}',
+      maxLines: 1, overflow: TextOverflow.ellipsis,
+      style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600,
+        color: widget.metal || Theme.of(context).brightness == Brightness.dark
+          ? const Color(0xffe2e9ef) : const Color(0xff38475f)),
+    ) : const SizedBox.shrink()));
+  }
+}
+
 class PremiumAppearanceDialog extends StatefulWidget {
-  const PremiumAppearanceDialog({super.key, required this.initial, required this.expires});
+  const PremiumAppearanceDialog({super.key, required this.initial, required this.expires,
+    required this.extensionHours, required this.extended, required this.onExtend});
   final PremiumAppearance initial;
   final DateTime expires;
+  final int extensionHours;
+  final bool extended;
+  final Future<DateTime?> Function(int hours) onExtend;
   @override State<PremiumAppearanceDialog> createState() => _PremiumAppearanceDialogState();
 }
 class _PremiumAppearanceDialogState extends State<PremiumAppearanceDialog> {
   late int skin = widget.initial.skin;
-  @override Widget build(BuildContext context) => AlertDialog(
-    title: const Text('Premium Tools'),
-    content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('Unlocked until ${TimeOfDay.fromDateTime(widget.expires).format(context)}'),
-        const SizedBox(height: 16),
-        const Text('Premium theme'),
-        DropdownButton<int>(isExpanded: true, value: skin,
-          items: List.generate(PremiumAppearance.names.length, (i) => DropdownMenuItem(value: i, child: Text(PremiumAppearance.names[i]))),
-          onChanged: (v) => setState(() => skin = v ?? 0)),
-        const SizedBox(height: 12),
-        const Text('All themes keep the standard pad size, spacing and all 50 pads per bank. Hold an assigned pad to set independent pitch, speed and EQ.'),
-      ])),
-    actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-      FilledButton(onPressed: () => Navigator.pop(context, PremiumAppearance(skin)), child: const Text('Save'))]);
+  late DateTime expires = widget.expires;
+  late bool extended = widget.extended;
+  bool loading = false;
+  Timer? timer;
+  @override void initState() {
+    super.initState();
+    timer = Timer.periodic(const Duration(seconds: 10), (_) {
+      if (mounted && !loading) setState(() {});
+    });
+  }
+  @override void dispose() { timer?.cancel(); super.dispose(); }
+
+  Future<void> extend() async {
+    if (loading || extended || !expires.isAfter(DateTime.now())) return;
+    setState(() => loading = true);
+    try {
+      final until = await widget.onExtend(widget.extensionHours);
+      if (mounted && until != null) setState(() { expires = until; extended = true; });
+    } finally {
+      if (mounted) setState(() => loading = false);
+    }
+  }
+
+  @override Widget build(BuildContext context) {
+    final active = expires.isAfter(DateTime.now());
+    return PopScope(canPop: !loading, child: AlertDialog(
+      title: const Text('Premium Tools'),
+      content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Unlocked until ${TimeOfDay.fromDateTime(expires).format(context)}'),
+          const SizedBox(height: 16),
+          const Text('Premium theme'),
+          DropdownButton<int>(isExpanded: true, value: skin,
+            items: List.generate(PremiumAppearance.names.length, (i) => DropdownMenuItem(value: i, child: Text(PremiumAppearance.names[i]))),
+            onChanged: loading || !active ? null : (v) => setState(() => skin = v ?? 0)),
+          const SizedBox(height: 12),
+          const Text('All themes keep the standard pad size, spacing and all 50 pads per bank. Hold an assigned pad to set independent pitch, speed and EQ.'),
+          const Divider(height: 26),
+          Row(children: [
+            const Icon(Icons.workspace_premium_outlined, size: 19),
+            const SizedBox(width: 8),
+            Expanded(child: Text(active ? 'Premium Access · ${premiumRemaining(expires)}' : 'Premium access expired',
+              style: const TextStyle(fontWeight: FontWeight.w700))),
+          ]),
+          if (active && !extended) ...[
+            const SizedBox(height: 8),
+            Text('Watch one optional rewarded ad to add ${widget.extensionHours} hours to your remaining access. Banner ads remain.'),
+            const SizedBox(height: 8),
+            SizedBox(width: double.infinity, child: OutlinedButton.icon(
+              onPressed: loading ? null : extend,
+              icon: loading ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.play_circle_outline),
+              label: Text(loading ? 'Loading ad…' : 'Watch Ad · +${widget.extensionHours} Hours'))),
+          ] else if (active) const Padding(padding: EdgeInsets.only(top: 8),
+            child: Text('Extension used · Enjoy your remaining access.')),
+        ])),
+      actions: [TextButton(onPressed: loading ? null : () => Navigator.pop(context), child: const Text('Cancel')),
+        FilledButton(onPressed: loading || !active ? null : () => Navigator.pop(context, PremiumAppearance(skin)), child: const Text('Save'))]));
+  }
 }
 
 class PadEffectsDialog extends StatefulWidget {
