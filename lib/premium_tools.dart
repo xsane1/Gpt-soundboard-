@@ -108,7 +108,8 @@ class PremiumAppearance {
   final int skin;
   static const int metalSkin = 2;
   static int readSkin(dynamic value) => value is int ? value.clamp(0, 4).toInt() : 0;
-  static const names = ['Standard', 'RGB Neon', 'Metal Console', 'Studio Console', 'Carbon Black'];
+  static const names = ['Standard', 'RGB Neon', 'Titanium Console', 'Studio Console', 'Carbon Black'];
+  static const exclusiveSkins = [1, 2, 3, 4];
   static List<Color> chassis(int skin, bool dark) => switch (skin) {
     1 => dark ? const [Color(0xff20203c), Color(0xff392153), Color(0xff153c48)] : const [Color(0xffeadbff), Color(0xffc8dfff), Color(0xffd4f1f1)],
     2 => const [Color(0xffa2a6a9), Color(0xff62676c), Color(0xff42474b), Color(0xff565b60), Color(0xff888d91)],
@@ -159,12 +160,85 @@ class _PremiumAccessStatusState extends State<PremiumAccessStatus> {
   }
 }
 
+class _PremiumContourPainter extends CustomPainter {
+  const _PremiumContourPainter();
+  @override void paint(Canvas canvas, Size size) {
+    final p = Paint()..color = const Color(0x45eee5ff)
+      ..style = PaintingStyle.stroke..strokeWidth = .75;
+    for (var i = 0; i < 13; i++) {
+      final x = i * 9.0;
+      final path = Path()..moveTo(size.width * .67 + x, -20)
+        ..cubicTo(size.width * .12 + x, size.height * .22,
+          size.width * .79 + x, size.height * .55,
+          x - 30, size.height + 24);
+      canvas.drawPath(path, p);
+    }
+  }
+  @override bool shouldRepaint(covariant _PremiumContourPainter oldDelegate) => false;
+}
+
+class _PremiumThemeThumbnail extends StatelessWidget {
+  const _PremiumThemeThumbnail({required this.skin, required this.dark});
+  final int skin;
+  final bool dark;
+  @override Widget build(BuildContext context) {
+    final metal = skin == PremiumAppearance.metalSkin;
+    final chassis = PremiumAppearance.chassis(skin, dark);
+    final pad = metal ? const Color(0xff333639)
+      : PremiumAppearance.padTint(skin, dark ? const Color(0xff34323c) : const Color(0xffc4b5dc), dark);
+    final ink = metal || dark ? const Color(0xffedf0f4) : const Color(0xff333545);
+    final lcd = metal ? const Color(0xff244831)
+      : dark ? const Color(0xff232a34) : const Color(0xff55516a);
+    return Container(width: 83, height: 51, padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: chassis),
+        borderRadius: BorderRadius.circular(5),
+        border: Border.all(color: metal ? const Color(0xffb6babe) : const Color(0x807c8aa3))),
+      child: Column(children: [
+        Row(children: [
+          Expanded(child: Text('/// SOUNDBOARD X', maxLines: 1,
+            style: TextStyle(fontSize: 5, height: 1, color: ink, fontWeight: FontWeight.w700))),
+          for (var i = 0; i < 3; i++)
+            Container(width: 8, height: 5, margin: const EdgeInsets.only(left: 2),
+              decoration: BoxDecoration(color: pad, borderRadius: BorderRadius.circular(1),
+                border: Border.all(color: const Color(0xff525966), width: .5))),
+        ]),
+        const SizedBox(height: 2),
+        Container(height: 8, alignment: Alignment.center,
+          decoration: BoxDecoration(color: lcd, borderRadius: BorderRadius.circular(1)),
+          child: Text('DEFAULT SOUNDS', maxLines: 1, style: TextStyle(fontSize: 5,
+            height: 1, fontFamily: 'Roboto', color: metal ? const Color(0xffc8ffb0) : Colors.white))),
+        const SizedBox(height: 3),
+        Expanded(child: Column(children: [
+          for (var row = 0; row < 2; row++) ...[
+            Expanded(child: Row(children: [
+              for (var col = 0; col < 3; col++) ...[
+                Expanded(child: Container(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
+                      colors: [Color.lerp(pad, Colors.white, .12)!, pad]),
+                    borderRadius: BorderRadius.circular(2),
+                    border: Border.all(color: const Color(0x99636a75), width: .5)),
+                  child: row == 0 && col == 0 ? Align(alignment: Alignment.bottomCenter,
+                    child: Container(width: 10, height: 1, margin: const EdgeInsets.only(bottom: 1),
+                      color: const Color(0xff89f4af))) : null)),
+                if (col != 2) const SizedBox(width: 2),
+              ],
+            ])),
+            if (row == 0) const SizedBox(height: 2),
+          ],
+        ])),
+      ]));
+  }
+}
+
 class PremiumAppearanceDialog extends StatefulWidget {
   const PremiumAppearanceDialog({super.key, required this.initial, required this.expires,
-    required this.extensionHours, required this.extended, required this.onExtend});
+    required this.extensionHours, required this.extended, required this.onExtend,
+    required this.initialHours});
   final PremiumAppearance initial;
   final DateTime expires;
-  final int extensionHours;
+  final int initialHours, extensionHours;
   final bool extended;
   final Future<DateTime?> Function(int hours) onExtend;
   @override State<PremiumAppearanceDialog> createState() => _PremiumAppearanceDialogState();
@@ -175,6 +249,13 @@ class _PremiumAppearanceDialogState extends State<PremiumAppearanceDialog> {
   late bool extended = widget.extended;
   bool loading = false;
   Timer? timer;
+  static const _ink = Color(0xfff4f6ff);
+  static const _muted = Color(0xffa5b1c7);
+  static const _cyan = Color(0xff6de9f3);
+  static const _descriptions = [
+    '', 'Vibrant RGB lighting', 'Realistic satin metal',
+    'Classic professional hardware', 'Stealth charcoal finish',
+  ];
   @override void initState() {
     super.initState();
     timer = Timer.periodic(const Duration(seconds: 10), (_) {
@@ -194,40 +275,159 @@ class _PremiumAppearanceDialogState extends State<PremiumAppearanceDialog> {
     }
   }
 
+  Widget themeTile(int value, bool active, bool dark) {
+    final selected = skin == value;
+    return Padding(padding: const EdgeInsets.only(bottom: 6),
+      child: Semantics(selected: selected, button: true,
+        child: Material(
+          color: selected ? const Color(0xff1b3046) : const Color(0xff1a202d),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11),
+            side: BorderSide(color: selected ? const Color(0xff83ccf8) : const Color(0xff30394a))),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(onTap: loading || !active ? null : () => setState(() => skin = value),
+            child: Padding(padding: const EdgeInsets.all(8), child: Row(children: [
+              _PremiumThemeThumbnail(skin: value, dark: dark),
+              const SizedBox(width: 10),
+              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(PremiumAppearance.names[value], style: const TextStyle(color: _ink,
+                  fontSize: 13, fontWeight: FontWeight.w700, fontStyle: FontStyle.normal)),
+                const SizedBox(height: 3),
+                Text(_descriptions[value], style: const TextStyle(color: _muted, fontSize: 11)),
+              ])),
+              const SizedBox(width: 6),
+              Icon(selected ? Icons.check_circle : Icons.radio_button_unchecked,
+                size: 20, color: selected ? const Color(0xff8bd6ff) : const Color(0xff646f84)),
+            ]))),
+        )));
+  }
+
   @override Widget build(BuildContext context) {
     final active = expires.isAfter(DateTime.now());
-    return PopScope(canPop: !loading, child: AlertDialog(
-      title: const Text('Premium Tools'),
-      content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('Unlocked until ${TimeOfDay.fromDateTime(expires).format(context)}'),
-          const SizedBox(height: 16),
-          const Text('Premium theme'),
-          DropdownButton<int>(isExpanded: true, value: skin,
-            items: List.generate(PremiumAppearance.names.length, (i) => DropdownMenuItem(value: i, child: Text(PremiumAppearance.names[i]))),
-            onChanged: loading || !active ? null : (v) => setState(() => skin = v ?? 0)),
-          const SizedBox(height: 12),
-          const Text('All themes keep the standard pad size, spacing and all 50 pads per bank. Hold an assigned pad to set independent pitch, speed and EQ.'),
-          const Divider(height: 26),
-          Row(children: [
-            const Icon(Icons.workspace_premium_outlined, size: 19),
-            const SizedBox(width: 8),
-            Expanded(child: Text(active ? 'Premium Access · ${premiumRemaining(expires)}' : 'Premium access expired',
-              style: const TextStyle(fontWeight: FontWeight.w700))),
-          ]),
-          if (active && !extended) ...[
-            const SizedBox(height: 8),
-            Text('Watch one optional rewarded ad to add ${widget.extensionHours} hours to your remaining access. Banner ads remain.'),
-            const SizedBox(height: 8),
-            SizedBox(width: double.infinity, child: OutlinedButton.icon(
-              onPressed: loading ? null : extend,
-              icon: loading ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.play_circle_outline),
-              label: Text(loading ? 'Loading ad…' : 'Watch Ad · +${widget.extensionHours} Hours'))),
-          ] else if (active) const Padding(padding: EdgeInsets.only(top: 8),
-            child: Text('Extension used · Enjoy your remaining access.')),
-        ])),
-      actions: [TextButton(onPressed: loading ? null : () => Navigator.pop(context), child: const Text('Cancel')),
-        FilledButton(onPressed: loading || !active ? null : () => Navigator.pop(context, PremiumAppearance(skin)), child: const Text('Save'))]));
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final remaining = expires.difference(DateTime.now());
+    final fraction = (remaining.inSeconds / ((widget.initialHours + widget.extensionHours) * 3600))
+      .clamp(0.0, 1.0).toDouble();
+    final remainingLabel = active ? premiumRemaining(expires).replaceFirst(' remaining', '') : 'Expired';
+    final base = ThemeData.dark(useMaterial3: true);
+    return PopScope(canPop: !loading, child: Theme(
+      data: base.copyWith(textTheme: base.textTheme.apply(fontFamily: 'Roboto'),
+        colorScheme: base.colorScheme.copyWith(primary: _cyan, surface: const Color(0xff111620))),
+      child: Dialog(
+        insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+        backgroundColor: const Color(0xff111620),
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(23),
+          side: const BorderSide(color: Color(0xff353d51))),
+        child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 420),
+          child: Padding(padding: const EdgeInsets.all(15),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Row(children: [
+                const Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('SOUNDBOARD X', style: TextStyle(color: _muted, fontSize: 10,
+                    letterSpacing: 1.4, fontWeight: FontWeight.w700)),
+                  SizedBox(height: 4),
+                  Text('Premium Tools', style: TextStyle(color: _ink, fontSize: 23,
+                    fontWeight: FontWeight.w800, fontStyle: FontStyle.normal)),
+                ])),
+                IconButton(tooltip: 'Close', onPressed: loading ? null : () => Navigator.pop(context),
+                  icon: const Icon(Icons.close, color: _muted)),
+              ]),
+              const SizedBox(height: 10),
+              Flexible(child: SingleChildScrollView(child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                ClipRRect(borderRadius: BorderRadius.circular(14), child: DecoratedBox(
+                  decoration: const BoxDecoration(gradient: LinearGradient(
+                    begin: Alignment.topLeft, end: Alignment.bottomRight,
+                    colors: [Color(0xff075bb5), Color(0xff4936bc), Color(0xff8639b5)])),
+                  child: Stack(children: [
+                    const Positioned.fill(child: CustomPaint(painter: _PremiumContourPainter())),
+                    Padding(padding: const EdgeInsets.all(16), child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text(active ? '● PREMIUM ACTIVE' : 'PREMIUM EXPIRED',
+                          style: const TextStyle(color: Color(0xffaaf7e6), fontSize: 10,
+                            letterSpacing: 1.3, fontWeight: FontWeight.w800)),
+                        const SizedBox(height: 6),
+                        Text(remainingLabel, style: const TextStyle(color: Colors.white,
+                          fontSize: 30, fontWeight: FontWeight.w800, height: 1.15)),
+                        const Text('Premium access remaining', style: TextStyle(color: Color(0xffe2e7fa), fontSize: 11)),
+                        const SizedBox(height: 12),
+                        ClipRRect(borderRadius: BorderRadius.circular(4), child: LinearProgressIndicator(
+                          value: fraction, minHeight: 4, color: const Color(0xff98f2ed),
+                          backgroundColor: const Color(0x35ffffff))),
+                        const SizedBox(height: 9),
+                        Wrap(spacing: 12, runSpacing: 4, children: [
+                          for (final name in const ['Pitch', 'Speed', 'EQ', 'Themes'])
+                            Text('✓ $name', style: const TextStyle(color: Color(0xffe8ecff), fontSize: 11)),
+                        ]),
+                      ])),
+                  ]),
+                )),
+                const SizedBox(height: 15),
+                const Row(children: [
+                  Expanded(child: Text('Choose your theme', style: TextStyle(color: _ink,
+                    fontSize: 14, fontWeight: FontWeight.w700))),
+                  Text('4 styles', style: TextStyle(color: _muted, fontSize: 11)),
+                ]),
+                const SizedBox(height: 9),
+                for (final value in PremiumAppearance.exclusiveSkins) themeTile(value, active, dark),
+                const Padding(padding: EdgeInsets.symmetric(vertical: 5),
+                  child: Text('All 50 pads, sounds and banks stay unchanged.',
+                    style: TextStyle(color: _muted, fontSize: 11))),
+                if (active) Container(
+                  margin: const EdgeInsets.only(top: 8), padding: const EdgeInsets.all(13),
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(colors: [Color(0xff20283a), Color(0xff24213e)]),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: const Color(0xff43435e))),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    Row(children: [
+                      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        const Text('EXTEND ACCESS', style: TextStyle(color: Color(0xffb2a4f2),
+                          fontSize: 10, letterSpacing: 1, fontWeight: FontWeight.w700)),
+                        const SizedBox(height: 4),
+                        Text(extended ? 'Extension added' : '+${widget.extensionHours} Hours',
+                          style: const TextStyle(color: _ink, fontSize: 22, fontWeight: FontWeight.w800)),
+                      ])),
+                      Icon(extended ? Icons.check_circle_outline : Icons.schedule,
+                        size: 28, color: const Color(0xffb6b5ed)),
+                    ]),
+                    const SizedBox(height: 7),
+                    Text(extended ? 'Enjoy your remaining premium access.'
+                      : 'Watch one optional rewarded ad to add ${widget.extensionHours} hours to your remaining access. Banner ads remain.',
+                      style: const TextStyle(color: Color(0xffc3c9dc), fontSize: 12, height: 1.4)),
+                    const SizedBox(height: 10),
+                    FilledButton.icon(
+                      style: FilledButton.styleFrom(backgroundColor: const Color(0xff6153a8),
+                        foregroundColor: Colors.white, minimumSize: const Size(0, 44),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9))),
+                      onPressed: loading || extended ? null : extend,
+                      icon: loading ? const SizedBox(width: 16, height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2)) :
+                        Icon(extended ? Icons.check : Icons.play_circle_outline, size: 18),
+                      label: Text(loading ? 'Loading ad…' : extended ? 'Extension redeemed' :
+                        'Watch Ad · +${widget.extensionHours} Hours')),
+                  ]),
+                ),
+              ]))),
+              const SizedBox(height: 12),
+              Row(children: [
+                Expanded(child: OutlinedButton(onPressed: loading ? null : () => Navigator.pop(context),
+                  style: OutlinedButton.styleFrom(foregroundColor: _muted, minimumSize: const Size(0, 46),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))),
+                  child: const Text('Cancel'))),
+                const SizedBox(width: 9),
+                Expanded(flex: 2, child: FilledButton(
+                  onPressed: loading || !active || !PremiumAppearance.exclusiveSkins.contains(skin) ?
+                    null : () => Navigator.pop(context, PremiumAppearance(skin)),
+                  style: FilledButton.styleFrom(backgroundColor: _cyan,
+                    foregroundColor: const Color(0xff102a40), minimumSize: const Size(0, 46),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))),
+                  child: const Text('Apply Theme', style: TextStyle(fontWeight: FontWeight.w800)))),
+              ]),
+            ]),
+          )),
+      ),
+    ));
   }
 }
 
