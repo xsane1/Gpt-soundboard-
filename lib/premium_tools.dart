@@ -178,7 +178,7 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
         TextButton(onPressed: () => setState(() { bass = 0; mid = 3; treble = 1; }), child: const Text('Dialogue EQ')),
         TextButton(onPressed: () => setState(() { pitch = 0; speed = 1; bass = 0; mid = 0; treble = 0; }), child: const Text('Reset')),
       ]),
-      const Text('Pitch and speed are independent. EQ uses supported device bands; boosts reduce output headroom. Changes apply on the next play.', style: TextStyle(fontSize: 12)),
+      const Text('Pitch and speed are independent. EQ uses supported device bands; boosts reduce output headroom. Save the effects and pad settings to apply changes, including during playback.', style: TextStyle(fontSize: 12)),
     ])),
     actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
       FilledButton(onPressed: () => Navigator.pop(context, PadEffects(pitch: pitch, speed: speed, bass: bass, mid: mid, treble: treble)), child: const Text('Save'))]);
