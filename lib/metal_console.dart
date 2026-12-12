@@ -9,14 +9,8 @@ class MetalChassisPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    // Smooth satin metal with a restrained machined edge, no grain stripes.
+    // Keep the metal chassis smooth without an extra inner outline.
     if (size.width < 12 || size.height < 12) return;
-    final edge = (Offset.zero & size).deflate(.8);
-    final rim = Paint()..style = PaintingStyle.stroke..strokeWidth = .8
-      ..shader = const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
-        colors: [Color(0xbbe8ebed), Color(0x00777d81), Color(0xaa181c20)],
-        stops: [0, .45, 1]).createShader(edge);
-    canvas.drawRRect(RRect.fromRectAndRadius(edge, const Radius.circular(16)), rim);
     // Only the header/bank chassis has screws, never the advertisement footer.
     for (final y in <double>[5, 85, 132]) {
       if (y + 4 >= size.height || size.width < 100) continue;
