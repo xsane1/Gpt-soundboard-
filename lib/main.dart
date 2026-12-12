@@ -582,10 +582,11 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     }
     if (!mounted || !premiumTimeValid || stopping) return;
     final result = await showDialog<PremiumAppearance>(context: context,
+      barrierDismissible: false,
       builder: (_) => PremiumAppearanceDialog(initial: PremiumAppearance(premiumSkin),
         expires: DateTime.fromMillisecondsSinceEpoch(premiumUntil),
-        extensionHours: premiumExtendHours, extended: premiumExtended,
-        onExtend: extendPremium));
+        initialHours: premiumHours, extensionHours: premiumExtendHours,
+        extended: premiumExtended, onExtend: extendPremium));
     if (!mounted || result == null || !premiumTimeValid || stopping) return;
     setState(() { premiumSkin = result.skin; });
     try { await save(); } catch (_) { _rollbackBoard(); message('Could not save premium appearance.'); }
