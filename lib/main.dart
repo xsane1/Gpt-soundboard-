@@ -2221,8 +2221,22 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                  ListTile(contentPadding: EdgeInsets.zero,
                    leading: Icon(premiumTimeValid ? Icons.tune : Icons.lock_outline),
                    title: const Text('Pitch, Speed & EQ'),
-                   subtitle: Text(premiumTimeValid ? 'Premium audio settings' : 'Unlock in Setup · Premium Tools'),
-                   onTap: !premiumTimeValid ? null : () async {
+                   subtitle: Text(premiumTimeValid ? 'Premium audio settings' : 'Watch an ad in Settings to unlock'),
+                   trailing: const Icon(Icons.chevron_right),
+                   onTap: () async {
+                     if (!premiumTimeValid) {
+                       await showDialog<void>(context: context, builder: (dialogContext) => AlertDialog(
+                         icon: const Icon(Icons.lock_outline),
+                         title: const Text('Unlock Premium Tools'),
+                         content: Text('To use Pitch, Speed & EQ, open Settings (SET) → Premium Tools and watch one optional rewarded ad. You will unlock all premium tools for $premiumHours hours. You can continue using the free features without watching an ad.'),
+                         actions: [
+                           FilledButton(onPressed: () => Navigator.pop(dialogContext),
+                             child: const Text('OK')),
+                         ],
+                       ));
+                       if (context.mounted) update(() {});
+                       return;
+                     }
                      if (!audioIdle) { message('Stop all sounds before editing effects.'); return; }
                      final value = await showDialog<PadEffects>(context: context,
                        builder: (_) => PadEffectsDialog(initial: effects));
