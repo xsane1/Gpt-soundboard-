@@ -370,7 +370,7 @@ class MainActivity : FlutterActivity() {
                         result.success(null)
                     }
                     "readWaveform" -> SoundboardWaveform.read(this, call.argument<String>("path"), result)
-                    "readMeter" -> SoundboardWaveform.readMeter(this, call.argument<String>("path"), (call.argument<Number>("startMs") ?: 0).toLong(), result)
+                    "readMeter" -> SoundboardWaveform.readMeter(this, call.argument<String>("path"), (call.argument<Number>("startMs") ?: 0).toLong(), result, call.argument<Boolean>("fast") == true)
                     "validateAudio" -> {
                         val path = call.argument<String>("path")
                         if (path.isNullOrEmpty()) {
