@@ -2856,7 +2856,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     return Padding(
       padding: const EdgeInsets.fromLTRB(5, 0, 5, 8),
       child: Row(children: [
-        bankKey(Icons.chevron_left,
+        bankKey(flight ? Icons.arrow_left : Icons.chevron_left,
           playingBefore ? 'Previous bank. Audio playing in earlier banks' : 'Previous bank',
           enabled && banks.length > 1 ? () => stepBank(-1) : null,
           running: playingBefore, metal: metal, flight: flight),
@@ -2882,7 +2882,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
           ]),
         )),
         const SizedBox(width: 6),
-        bankKey(Icons.chevron_right,
+        bankKey(flight ? Icons.arrow_right : Icons.chevron_right,
           playingAfter ? 'Next bank. Audio playing in later banks' : 'Next bank',
           enabled && banks.length > 1 ? () => stepBank(1) : null,
           running: playingAfter, metal: metal, flight: flight),
@@ -2964,11 +2964,11 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                 const FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text.rich(TextSpan(text: 'SOUNDBOARD', style: TextStyle(color: Color(0xffeeeeee), fontSize: 17, fontWeight: FontWeight.w800, letterSpacing: .4), children: [TextSpan(text: ' X', style: TextStyle(color: Color(0xffff5145)))]), maxLines: 1, textScaler: TextScaler.noScaling)),
                 const SizedBox(height: 14),
                 Row(children: [
-                  Expanded(child: _UtilityKey(text: 'FIND', label: 'Search banks and sounds', icon: Icons.search, flight: true, onTap: ready && !editing && !stopping ? searchBoard : null)),
+                  Expanded(flex: 4, child: _UtilityKey(text: 'FIND', label: 'Search banks and sounds', icon: Icons.search, flight: true, onTap: ready && !editing && !stopping ? searchBoard : null)),
                   const SizedBox(width: 5),
-                  Expanded(flex: 2, child: _UtilityKey(text: 'STOP', label: 'Stop all sounds', flight: true, running: !stopping && active.any((index) => players[index]?.playing == true && players[index]?.processingState == ProcessingState.ready), onTap: ready && !stopping ? stopAll : null)),
+                  Expanded(flex: 5, child: _UtilityKey(text: 'STOP', label: 'Stop all sounds', flight: true, running: !stopping && active.any((index) => players[index]?.playing == true && players[index]?.processingState == ProcessingState.ready), onTap: ready && !stopping ? stopAll : null)),
                   const SizedBox(width: 5),
-                  Expanded(child: _UtilityKey(text: 'SET', label: 'Setup', icon: Icons.settings, flight: true, onTap: ready && !editing && !stopping ? openSetup : null)),
+                  Expanded(flex: 4, child: _UtilityKey(text: 'SET', label: 'Setup', icon: Icons.settings, flight: true, onTap: ready && !editing && !stopping ? openSetup : null)),
                 ]),
               ])),
             ])) else Padding(
