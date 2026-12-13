@@ -565,6 +565,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         message('Rewarded ads are unavailable. Free tools remain available.'); return;
       }
       final hours = premiumHours;
+      unawaited(PremiumReward.preload(_canPreloadPremium));
       final accepted = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
         title: const Text('Premium Tools'),
         content: Text('Watch one optional rewarded ad to unlock premium themes, pitch, speed and EQ for $hours hours. Saved settings return automatically. Free tools and banner ads stay unchanged.'),
@@ -582,6 +583,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       }
     }
     if (!mounted || !premiumTimeValid || stopping) return;
+    if (!premiumExtended) unawaited(PremiumReward.preload(_canPreloadPremium));
     final result = await showDialog<PremiumAppearance>(context: context,
       barrierDismissible: false,
       builder: (_) => PremiumAppearanceDialog(initial: PremiumAppearance(premiumSkin),
@@ -697,6 +699,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
             premiumHours = (value['initialHours'] is int ? value['initialHours'] as int : 2).clamp(1, 24).toInt();
             premiumExtendHours = (value['extendHours'] is int ? value['extendHours'] as int : 4).clamp(1, 24).toInt();
           });
+          if (!rewardedEnabled) PremiumReward.clear();
         }
       }, onError: (Object _) {
         // Keep the last known decision, including OFF, if the channel fails.
@@ -741,8 +744,10 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         adsAllowed = allowed;
         privacyRequired = required;
       });
+      if (!allowed) PremiumReward.clear();
     } catch (_) {
       if (mounted) setState(() => adsAllowed = false);
+      PremiumReward.clear();
     }
   }
 
@@ -917,11 +922,15 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     );
   }
 
+  bool _canPreloadPremium() => mounted && editing && audioIdle && rewardedEnabled && adsAllowed &&
+      (!premiumTimeValid || !premiumExtended) && WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+
   Future<void> openSetup() async {
     if (!ready || editing || stopping) return;
     final dark = _isCharcoal(context);
     _clearPrepared();
     setState(() => editing = true);
+    unawaited(PremiumReward.preload(_canPreloadPremium));
     try {
       final action = await showModalBottomSheet<String>(
         context: context,
@@ -1072,6 +1081,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       } else if (action == 'choices') {
         if (!Platform.isAndroid) return;
         setState(() => adsAllowed = false);
+        PremiumReward.clear();
         final dismissed = Completer<void>();
         await ConsentForm.showPrivacyOptionsForm((error) {
           if (!dismissed.isCompleted) dismissed.complete();
@@ -1083,6 +1093,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       message('Could not open settings.');
       await readAdConsent();
     } finally {
+      PremiumReward.clear();
       if (mounted) { setState(() => editing = false); _scheduleWarm(soloPad); }
     }
   }
@@ -2869,8 +2880,20 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
           onTap: enabled ? manageBanks : null,
           onLongPress: enabled ? manageBanks : null,
           wide: true,
-          content: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-            Text('BANK ${(bankIndex + 1).toString().padLeft(2, '0')} / ${banks.length.toString().padLeft(2, '0')}  ·  50 PADS${flight && playingHere ? "  ▶ PLAY" : ""}',
+          content: flight ? Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Row(children: [
+              Expanded(child: Text('BANK ${(bankIndex + 1).toString().padLeft(2, '0')}/${banks.length.toString().padLeft(2, '0')} · 50 PADS',
+                maxLines: 1, overflow: TextOverflow.ellipsis, textScaler: TextScaler.noScaling,
+                style: const TextStyle(fontFamily: 'monospace', fontSize: 8, height: 1.1, fontWeight: FontWeight.w400, color: Color(0xffb47a74)))),
+              if (playingHere) const Padding(padding: EdgeInsets.only(left: 3), child: Text('▶ PLAYING', maxLines: 1,
+                textScaler: TextScaler.noScaling, style: TextStyle(fontFamily: 'monospace', fontSize: 8, height: 1.1, color: Color(0xffffb6a6)))),
+            ]),
+            const SizedBox(height: 5),
+            Text(currentBank.name.toUpperCase(), maxLines: 1, overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.left, textScaler: TextScaler.noScaling,
+              style: const TextStyle(fontFamily: 'monospace', fontSize: 14, height: 1.1, fontWeight: FontWeight.w700, color: Colors.white)),
+          ]) : Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+            Text('BANK ${(bankIndex + 1).toString().padLeft(2, '0')} / ${banks.length.toString().padLeft(2, '0')}  ·  50 PADS',
               maxLines: 1, overflow: TextOverflow.ellipsis, textScaler: TextScaler.noScaling,
               style: const TextStyle(fontSize: 9, height: 1.1,
                 fontWeight: FontWeight.w600, letterSpacing: .7)),
@@ -2898,6 +2921,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     _mediaMuteTimer?.cancel();
     _mediaGuarded.clear();
     premiumTimer?.cancel();
+    PremiumReward.clear();
     unawaited(premiumAudio.releaseAll());
     unawaited(_remoteAdsSubscription?.cancel() ?? Future<void>.value());
     for (final sub in playerSubscriptions.values) { unawaited(sub.cancel()); }
@@ -2957,7 +2981,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
           child: CustomPaint(
             painter: flight ? const FlightChassisPainter() : metal ? const MetalChassisPainter() : null,
             child: Padding(padding: flight ? const EdgeInsets.fromLTRB(12, 15, 12, 15) : EdgeInsets.zero, child: Column(children: [
-            if (flight) Padding(padding: const EdgeInsets.fromLTRB(9, 0, 9, 12), child: Row(children: [
+            if (flight) Padding(padding: const EdgeInsets.fromLTRB(20, 6, 12, 12), child: Row(children: [
               FlightMeterMount(child: MetalLevelMeter(running: !stopping && active.isNotEmpty, tracks: metalMeterTracks, flight: true)),
               const SizedBox(width: 10),
               Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
