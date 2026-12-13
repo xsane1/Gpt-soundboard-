@@ -71,25 +71,81 @@ class PremiumAudio {
 class PremiumReward {
   static const id = String.fromEnvironment('ADMOB_REWARDED_ID');
   static bool get available => Platform.isAndroid && id.isNotEmpty;
-  static Future<bool> watch(bool Function() canShow) async {
-    if (!available || !canShow()) return false;
-    RewardedAd? ad;
+  static RewardedAd? _cached;
+  static DateTime? _cachedAt;
+  static Future<void>? _loading;
+  static int _generation = 0;
+  static bool _showing = false;
+  static DateTime? _lastFailure;
+  static bool _foreground() => WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+
+  static void clear() {
+    _generation++;
+    final ad = _cached;
+    _cached = null;
+    _cachedAt = null;
+    if (ad != null) unawaited(ad.dispose());
+  }
+
+  static bool get _fresh => _cached != null && _cachedAt != null &&
+      DateTime.now().difference(_cachedAt!) < const Duration(minutes: 45);
+
+  static Future<void> preload(bool Function() allowed, {bool explicit = false}) async {
+    if (!available || !allowed() || !_foreground() || _showing || _fresh) return;
+    final pending = _loading;
+    if (pending != null) { await pending; return; }
+    if (!explicit && _lastFailure != null &&
+        DateTime.now().difference(_lastFailure!) < const Duration(seconds: 30)) return;
+    if (_cached != null) clear();
+    final generation = _generation;
+    final task = _load(allowed, generation);
+    _loading = task;
+    try { await task; }
+    finally { if (identical(_loading, task)) _loading = null; }
+  }
+
+  static Future<void> _load(bool Function() allowed, int generation) async {
+    bool valid() => generation == _generation && allowed() && _foreground();
     try {
-      if (!await ConsentInformation.instance.canRequestAds()) return false;
+      if (!await ConsentInformation.instance.canRequestAds() || !valid()) return;
       await MobileAds.instance.initialize().timeout(const Duration(seconds: 15));
-      if (!canShow()) return false;
+      if (!valid()) return;
       final loaded = Completer<RewardedAd?>();
       await RewardedAd.load(adUnitId: id, request: const AdRequest(),
         rewardedAdLoadCallback: RewardedAdLoadCallback(
-          onAdLoaded: (value) { if (loaded.isCompleted) { unawaited(value.dispose()); } else { loaded.complete(value); } },
+          onAdLoaded: (value) {
+            if (loaded.isCompleted) { unawaited(value.dispose()); }
+            else { loaded.complete(value); }
+          },
           onAdFailedToLoad: (_) { if (!loaded.isCompleted) loaded.complete(null); },
         ));
-      ad = await loaded.future.timeout(const Duration(seconds: 20), onTimeout: () {
+      final ad = await loaded.future.timeout(const Duration(seconds: 20), onTimeout: () {
         if (!loaded.isCompleted) loaded.complete(null);
         return null;
       });
-      if (ad == null || !canShow() || !await ConsentInformation.instance.canRequestAds() || !canShow()) return false;
-      if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return false;
+      if (ad == null) { _lastFailure = DateTime.now(); return; }
+      if (!valid() || !await ConsentInformation.instance.canRequestAds() || !valid()) {
+        await ad.dispose(); return;
+      }
+      _cached = ad;
+      _cachedAt = DateTime.now();
+      _lastFailure = null;
+    } catch (_) { _lastFailure = DateTime.now(); }
+  }
+
+  static Future<bool> watch(bool Function() canShow) async {
+    if (!available || !canShow() || _showing || !_foreground()) return false;
+    RewardedAd? ad;
+    try {
+      if (!await ConsentInformation.instance.canRequestAds()) return false;
+      await preload(canShow, explicit: true);
+      if (!_fresh || _showing || !canShow() || !_foreground()) return false;
+      if (!await ConsentInformation.instance.canRequestAds() || !canShow() || !_fresh || _showing || !_foreground()) return false;
+      ad = _cached;
+      _cached = null;
+      _cachedAt = null;
+      if (ad == null) return false;
+      _showing = true;
       final dismissed = Completer<bool>();
       var earned = false;
       ad.fullScreenContentCallback = FullScreenContentCallback<RewardedAd>(
@@ -99,7 +155,12 @@ class PremiumReward {
       await ad.show(onUserEarnedReward: (_, reward) { earned = true; });
       return await dismissed.future;
     } catch (_) { return false; }
-    finally { if (ad != null) await ad.dispose(); }
+    finally {
+      if (ad != null) {
+        _showing = false;
+        await ad.dispose();
+      }
+    }
   }
 }
 
