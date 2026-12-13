@@ -3531,7 +3531,7 @@ class _FrostPadState extends State<FrostPad> with TickerProviderStateMixin {
     final pad = widget.pad;
     final lit = widget.lit || pressed;
     final dark = _isCharcoal(context);
-    final labelColor = flight ? (widget.playing ? const Color(0xffffd2bf) : const Color(0xffe1e2e1)) : metal ? const Color(0xffe0e3e5) : dark
+    final labelColor = flight ? const Color(0xfff3f6fa) : metal ? const Color(0xffe0e3e5) : dark
         ? const Color(0xffd9c7ff)
         : const Color(0xff29313e);
     final songLabel = _SlidingPadLabel(
@@ -3581,7 +3581,7 @@ class _FrostPadState extends State<FrostPad> with TickerProviderStateMixin {
                         if (metal || flight) ...[
                           Align(alignment: Alignment.topLeft, child: Text('P${widget.number.toString().padLeft(2, '0')}',
                             maxLines: 1, textScaler: TextScaler.noScaling,
-                            style: const TextStyle(fontFamily: 'monospace', fontSize: 10, height: 1.1, color: Color(0xffa2a7ab)))),
+                            style: TextStyle(fontFamily: 'monospace', fontSize: 10, height: 1.1, color: flight ? const Color(0xffb0bdd0) : const Color(0xffa2a7ab)))),
                           if (pad.file != null)
                             Center(child: Padding(padding: const EdgeInsets.only(top: 5, bottom: 10), child: songLabel)),
                         ] else Column(
