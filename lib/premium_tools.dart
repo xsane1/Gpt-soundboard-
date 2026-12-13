@@ -247,7 +247,7 @@ class _PremiumThemeThumbnail extends StatelessWidget {
     final metal = skin == PremiumAppearance.metalSkin;
     final flight = skin == PremiumAppearance.flightSkin;
     final chassis = PremiumAppearance.chassis(skin, dark);
-    final pad = flight ? const Color(0xff292b2c) : metal ? const Color(0xff333639)
+    final pad = flight ? const Color(0xff2e415a) : metal ? const Color(0xff333639)
       : PremiumAppearance.padTint(skin, dark ? const Color(0xff34323c) : const Color(0xffc4b5dc), dark);
     final ink = metal || flight || dark ? const Color(0xffedf0f4) : const Color(0xff333545);
     final lcd = flight ? const Color(0xff291313) : metal ? const Color(0xff244831)
@@ -263,7 +263,7 @@ class _PremiumThemeThumbnail extends StatelessWidget {
             style: TextStyle(fontSize: 5, height: 1, color: ink, fontWeight: FontWeight.w700))),
           for (var i = 0; i < 3; i++)
             Container(width: 8, height: 5, margin: const EdgeInsets.only(left: 2),
-              decoration: BoxDecoration(color: pad, borderRadius: BorderRadius.circular(1),
+              decoration: BoxDecoration(color: flight ? const Color(0xff292b2c) : pad, borderRadius: BorderRadius.circular(1),
                 border: Border.all(color: const Color(0xff525966), width: .5))),
         ]),
         const SizedBox(height: 2),
