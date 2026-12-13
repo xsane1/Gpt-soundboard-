@@ -30,7 +30,7 @@ void _corner(Canvas c, Offset o, double side, bool right, bool bottom, {bool min
   c.scale(side/64);
   final path = Path()..moveTo(25,2)..lineTo(53,2)..quadraticBezierTo(61,2,60,12)..lineTo(59,17)..quadraticBezierTo(58,22,49,22)..lineTo(33,22)..quadraticBezierTo(22,22,22,33)..lineTo(22,49)..quadraticBezierTo(22,59,13,60)..lineTo(8,59)..quadraticBezierTo(2,58,2,50)..lineTo(2,25)..quadraticBezierTo(2,5,25,2)..close();
   c.drawPath(path,Paint()..shader=const LinearGradient(colors:[Color(0xff505355),Color(0xff292b2d),Color(0xff171819)]).createShader(const Rect.fromLTWH(0,0,64,64)));
-  c.drawPath(path,Paint()..color=mini?const Color(0xff929698):const Color(0xff646769)..style=PaintingStyle.stroke..strokeWidth=mini?2:1);
+  c.drawPath(path,Paint()..color=(mini ? const Color(0xff929698) : const Color(0xff646769))..style=PaintingStyle.stroke..strokeWidth=(mini ? 2 : 1));
   final o2=const Offset(16.5,16.5);
   c.drawCircle(o2,15.5,Paint()..shader=const RadialGradient(center:Alignment(-.45,-.55), radius:1.05, colors:[Color(0xff909395),Color(0xff4c4f51),Color(0xff252729),Color(0xff050607)],stops:[0,.18,.45,1]).createShader(Rect.fromCircle(center:o2,radius:15.5)));
   for(final pos in mini ? const [Offset(46,12),Offset(12,46)] : const [Offset(36,12),Offset(50,12),Offset(12,36),Offset(12,50)]) {
@@ -129,7 +129,7 @@ class FlightFacePainter extends CustomPainter {
       if(!lcd)c.drawLine(face.topLeft.translate(2,1),face.topRight.translate(-2,1),Paint()..color=const Color(0x447c8081)..strokeWidth=1);
       if(pad){
         final slot=Rect.fromLTWH(size.width*.33,size.height-10,size.width*.34,4);
-        final a=playing?.5+.5*(pulse?.value??1):0.0;
+        final a = playing ? .5 + .5 * (pulse?.value ?? 1) : 0.0;
         _fill(c,slot,1,[Color.lerp(const Color(0xff1d1010),const Color(0xffffac93),a)!,Color.lerp(const Color(0xff1d1010),const Color(0xffb41c12),a)!],begin:Alignment.topCenter,end:Alignment.bottomCenter);
         _outline(c,slot,1,playing?const Color(0xfff75d47):const Color(0xff4b2927),.7);
       }
