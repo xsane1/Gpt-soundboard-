@@ -16,6 +16,7 @@ import 'audio_trim.dart';
 import 'audio_library.dart';
 import 'premium_tools.dart';
 import 'metal_console.dart';
+import 'flight_case.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -2829,11 +2830,11 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     return tracks;
   }
 
-  Widget bankKey(IconData icon, String label, VoidCallback? onTap, {required bool running, bool metal = false}) {
-    return _PhysicalBankKey(icon: icon, label: label, onTap: onTap, running: running, metal: metal);
+  Widget bankKey(IconData icon, String label, VoidCallback? onTap, {required bool running, bool metal = false, bool flight = false}) {
+    return _PhysicalBankKey(icon: icon, label: label, onTap: onTap, running: running, metal: metal, flight: flight);
   }
 
-  Widget bankPanel({bool metal = false}) {
+  Widget bankPanel({bool metal = false, bool flight = false}) {
     final enabled = ready && !editing && !stopping;
     // Use real playback state, not pending taps or the MIX toggle. Bank IDs
     // are persistent and do not necessarily follow the displayed bank order.
@@ -2858,18 +2859,18 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         bankKey(Icons.chevron_left,
           playingBefore ? 'Previous bank. Audio playing in earlier banks' : 'Previous bank',
           enabled && banks.length > 1 ? () => stepBank(-1) : null,
-          running: playingBefore, metal: metal),
+          running: playingBefore, metal: metal, flight: flight),
         const SizedBox(width: 6),
         Expanded(child: _PhysicalBankKey(
           label: 'Bank ${bankIndex + 1} of ${banks.length}, ${currentBank.name}. '
               '${playingHere ? "Audio playing. " : ""}Manage banks',
           running: playingHere,
-          metal: metal,
+          metal: metal, flight: flight,
           onTap: enabled ? manageBanks : null,
           onLongPress: enabled ? manageBanks : null,
           wide: true,
           content: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-            Text('BANK ${(bankIndex + 1).toString().padLeft(2, '0')} / ${banks.length.toString().padLeft(2, '0')}  ·  50 PADS',
+            Text('BANK ${(bankIndex + 1).toString().padLeft(2, '0')} / ${banks.length.toString().padLeft(2, '0')}  ·  50 PADS${flight && playingHere ? "  ▶ PLAY" : ""}',
               maxLines: 1, overflow: TextOverflow.ellipsis, textScaler: TextScaler.noScaling,
               style: const TextStyle(fontSize: 9, height: 1.1,
                 fontWeight: FontWeight.w600, letterSpacing: .7)),
@@ -2884,7 +2885,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         bankKey(Icons.chevron_right,
           playingAfter ? 'Next bank. Audio playing in later banks' : 'Next bank',
           enabled && banks.length > 1 ? () => stepBank(1) : null,
-          running: playingAfter, metal: metal),
+          running: playingAfter, metal: metal, flight: flight),
       ]),
     );
   }
@@ -2909,6 +2910,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     final dark = _isCharcoal(context);
     final skin = premiumSession ? premiumSkin : 0;
     final metal = skin == PremiumAppearance.metalSkin;
+    final flight = skin == PremiumAppearance.flightSkin;
     return Scaffold(
       body: SafeArea(
         top: true,
@@ -2918,31 +2920,32 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         child: LayoutBuilder(builder: (context, viewport) {
           // Keep the existing board proportions on normal phones. In very
           // short split-screen windows allow vertical scrolling of the frame.
-          final shortWindow = viewport.maxHeight < 300;
+          final minBoardHeight = flight ? 360.0 : 300.0;
+          final shortWindow = viewport.maxHeight < minBoardHeight;
           final boardWidth = viewport.maxWidth.clamp(0.0, 620.0).toDouble();
           // The fixed, non-interactive ad footer shares the outer hardware
           // chassis, but remains separated from the playable pad grid.
           // Allow for the chassis border and padding around the 320 dp ad.
           final reserveBanner = Platform.isAndroid &&
-              viewport.maxHeight >= 440 && boardWidth >= 340;
+              viewport.maxHeight >= 440 && boardWidth >= (flight ? 348 : 340);
           final enableBanner = adsAllowed && remoteAdsEnabled;
-          final boardHeight = shortWindow ? 300.0 : viewport.maxHeight;
+          final boardHeight = shortWindow ? minBoardHeight : viewport.maxHeight;
           final board = SizedBox(
             height: boardHeight,
             width: boardWidth,
             child: Padding(
           padding: const EdgeInsets.only(bottom: 4),
           child: Container(
-          padding: const EdgeInsets.fromLTRB(7, 4, 7, 8),
+          padding: flight ? EdgeInsets.zero : const EdgeInsets.fromLTRB(7, 4, 7, 8),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(metal ? 17 : 24),
+            borderRadius: BorderRadius.circular(flight ? 20 : metal ? 17 : 24),
             gradient: LinearGradient(
               begin: Alignment.topLeft, end: Alignment.bottomRight,
               stops: metal ? const [0.0, .15, .48, .85, 1.0] : null,
               colors: skin != 0 ? PremiumAppearance.chassis(skin, dark) : dark
                   ? const [Color(0xff34323c), Color(0xff1c1b22), Color(0xff25232c)]
                   : const [Color(0xfff7f8fc), Color(0xffdce1ec), Color(0xfff0f2f8)]),
-            border: Border.all(color: metal ? const Color(0xffb6babe) : dark ? const Color(0xff494653) : Colors.white, width: 1.8),
+            border: Border.all(color: flight ? const Color(0xffaa1922) : metal ? const Color(0xffb6babe) : dark ? const Color(0xff494653) : Colors.white, width: flight ? 0 : 1.8),
             boxShadow: dark ? const [
               BoxShadow(color: Color(0xff09090c), offset: Offset(0, 4), blurRadius: 12),
               BoxShadow(color: Color(0xff41404a), offset: Offset(0, -2), blurRadius: 5),
@@ -2952,9 +2955,23 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
             ],
           ),
           child: CustomPaint(
-            painter: metal ? const MetalChassisPainter() : null,
-            child: Column(children: [
-            Padding(
+            painter: flight ? const FlightChassisPainter() : metal ? const MetalChassisPainter() : null,
+            child: Padding(padding: flight ? const EdgeInsets.fromLTRB(12, 15, 12, 15) : EdgeInsets.zero, child: Column(children: [
+            if (flight) Padding(padding: const EdgeInsets.fromLTRB(9, 0, 9, 12), child: Row(children: [
+              FlightMeterMount(child: MetalLevelMeter(running: !stopping && active.isNotEmpty, tracks: metalMeterTracks, flight: true)),
+              const SizedBox(width: 10),
+              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                const FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text.rich(TextSpan(text: 'SOUNDBOARD', style: TextStyle(color: Color(0xffeeeeee), fontSize: 17, fontWeight: FontWeight.w800, letterSpacing: .4), children: [TextSpan(text: ' X', style: TextStyle(color: Color(0xffff5145)))]), maxLines: 1, textScaler: TextScaler.noScaling)),
+                const SizedBox(height: 14),
+                Row(children: [
+                  Expanded(child: _UtilityKey(text: 'FIND', label: 'Search banks and sounds', icon: Icons.search, flight: true, onTap: ready && !editing && !stopping ? searchBoard : null)),
+                  const SizedBox(width: 5),
+                  Expanded(flex: 2, child: _UtilityKey(text: 'STOP', label: 'Stop all sounds', flight: true, running: !stopping && active.any((index) => players[index]?.playing == true && players[index]?.processingState == ProcessingState.ready), onTap: ready && !stopping ? stopAll : null)),
+                  const SizedBox(width: 5),
+                  Expanded(child: _UtilityKey(text: 'SET', label: 'Setup', icon: Icons.settings, flight: true, onTap: ready && !editing && !stopping ? openSetup : null)),
+                ]),
+              ])),
+            ])) else Padding(
               padding: const EdgeInsets.fromLTRB(9, 7, 5, 9),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 if (metal)
@@ -3027,12 +3044,12 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                 ]),
               ]),
             ),
-            bankPanel(metal: metal),
+            bankPanel(metal: metal, flight: flight),
             Expanded(child: LayoutBuilder(builder: (context, size) {
-              const gap = 4.0;
-              const inset = 5.0;
-              const border = 1.4;
-              const frameSpace = 2 * (inset + border);
+              final gap = flight ? 7.0 : 4.0;
+              final inset = flight ? 15.0 : 5.0;
+              final border = flight ? 0.0 : 1.4;
+              final frameSpace = 2 * (inset + border);
               // Larger square pads without reducing the stored 50-pad bank.
               final columns = size.maxWidth >= 500 ? 4 :
                   (size.maxWidth >= 210 ? 3 : 2);
@@ -3041,15 +3058,19 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
               final gridWidth = columns * side + (columns - 1) * gap;
               final gridHeight = math.max(0.0, size.maxHeight - frameSpace);
               _gridColumns = columns;
-              _gridStride = side + gap;
+              final padRatio = flight ? 1.08 : 1.0;
+              _gridStride = side / padRatio + gap;
               // Keep every inter-pad gap identical, regardless of screen ratio.
               return Align(
                 alignment: Alignment.topCenter,
-                child: Container(
+                child: CustomPaint(
+                  painter: flight ? const FlightWellPainter() : null,
+                  foregroundPainter: flight ? const FlightWellPainter(foreground: true) : null,
+                  child: Container(
                   width: gridWidth + frameSpace,
                   height: gridHeight + frameSpace,
-                  padding: const EdgeInsets.all(inset),
-                  decoration: BoxDecoration(
+                  padding: EdgeInsets.all(inset),
+                  decoration: flight ? null : BoxDecoration(
                     borderRadius: BorderRadius.circular(metal ? 8 : 19),
                     gradient: LinearGradient(
                       begin: Alignment.topLeft, end: Alignment.bottomRight,
@@ -3081,7 +3102,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                       itemCount: padsPerBank,
                       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                         crossAxisCount: columns, crossAxisSpacing: gap,
-                        mainAxisSpacing: gap, childAspectRatio: 1,
+                        mainAxisSpacing: gap, childAspectRatio: padRatio,
                       ),
                       itemBuilder: (context, i) {
                         final index = currentBank.padKey(i);
@@ -3099,13 +3120,14 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                     ),
                     ),
                 ),
+                ),
               );
             })),
             if (premiumSession)
               PremiumAccessStatus(expires: DateTime.fromMillisecondsSinceEpoch(premiumUntil),
-                metal: metal),
+                metal: metal || flight),
             if (reserveBanner) _BankBannerPlacement(enabled: enableBanner, showAd: ready),
-          ]),
+          ])),
           ),
         ),
         ),
@@ -3432,6 +3454,7 @@ class _FrostPadState extends State<FrostPad> with TickerProviderStateMixin {
   }
 
   bool get metal => widget.skin == PremiumAppearance.metalSkin;
+  bool get flight => widget.skin == PremiumAppearance.flightSkin;
 
   void syncPulse() {
     final duration = Duration(milliseconds: metal ? 500 : 625);
@@ -3446,7 +3469,7 @@ class _FrostPadState extends State<FrostPad> with TickerProviderStateMixin {
       pulse.stop();
       pulse.value = 1;
     }
-    if (!metal && charcoal && widget.playing && !reduceMotion) {
+    if (!metal && !flight && charcoal && widget.playing && !reduceMotion) {
       if (!runningLight.isAnimating) runningLight.repeat();
     } else {
       runningLight.stop();
@@ -3484,7 +3507,7 @@ class _FrostPadState extends State<FrostPad> with TickerProviderStateMixin {
     final pad = widget.pad;
     final lit = widget.lit || pressed;
     final dark = _isCharcoal(context);
-    final labelColor = metal ? const Color(0xffe0e3e5) : dark
+    final labelColor = flight ? (widget.playing ? const Color(0xffffd2bf) : const Color(0xffe1e2e1)) : metal ? const Color(0xffe0e3e5) : dark
         ? const Color(0xffd9c7ff)
         : const Color(0xff29313e);
     final songLabel = _SlidingPadLabel(
@@ -3514,7 +3537,7 @@ class _FrostPadState extends State<FrostPad> with TickerProviderStateMixin {
             builder: (context, travel, _) {
               return ClipRect(
                 child: CustomPaint(
-                  painter: metal ? MetalPadPainter(travel: travel, playing: widget.playing,
+                  painter: flight ? FlightFacePainter(travel: travel, playing: widget.playing, pad: true, pulse: widget.playing && !reduceMotion ? pulse : null) : metal ? MetalPadPainter(travel: travel, playing: widget.playing,
                     pulse: widget.playing && !reduceMotion ? pulse : null) : _PhysicalPadPainter(
                     light: PremiumAppearance.padLight(widget.skin, colors[pad.colorIndex]),
                     tint: PremiumAppearance.padTint(widget.skin, idleColors[pad.colorIndex], dark),
@@ -3526,12 +3549,12 @@ class _FrostPadState extends State<FrostPad> with TickerProviderStateMixin {
                     pulse: widget.playing && !pressed && !reduceMotion ? pulse : null,
                   ),
                   child: Padding(
-                    padding: EdgeInsets.fromLTRB(7, 6 + 3 * travel, 7, 6),
+                    padding: flight ? EdgeInsets.fromLTRB(12, 10 + 1.5 * travel, 10, 9) : EdgeInsets.fromLTRB(7, 6 + 3 * travel, 7, 6),
                     child: MediaQuery.withNoTextScaling(
                     child: Stack(
                       fit: StackFit.expand,
                       children: [
-                        if (metal) ...[
+                        if (metal || flight) ...[
                           Align(alignment: Alignment.topLeft, child: Text('P${widget.number.toString().padLeft(2, '0')}',
                             maxLines: 1, textScaler: TextScaler.noScaling,
                             style: const TextStyle(fontFamily: 'monospace', fontSize: 10, height: 1.1, color: Color(0xffa2a7ab)))),
@@ -3548,7 +3571,7 @@ class _FrostPadState extends State<FrostPad> with TickerProviderStateMixin {
                                 shadows: <Shadow>[])),
                             if (pad.file != null) ...[
                               const SizedBox(height: 3),
-                              if (!metal && dark && widget.playing)
+                              if (!metal && !flight && dark && widget.playing)
                                 AnimatedBuilder(
                                   animation: pulse,
                                   child: songLabel,
@@ -3599,8 +3622,8 @@ class _FrostPadState extends State<FrostPad> with TickerProviderStateMixin {
 // Paint a solid, shallow translucent key cap. All illumination is clipped
 // to the cap silhouette; no glow, coloured shadow or blur outside the pad.
 class _UtilityKey extends StatefulWidget {
-  const _UtilityKey({required this.text, required this.label, this.onTap, this.running = false, this.icon, this.metal = false});
-  final bool metal;
+  const _UtilityKey({required this.text, required this.label, this.onTap, this.running = false, this.icon, this.metal = false, this.flight = false});
+  final bool metal, flight;
   final String text;
   final String label;
   final IconData? icon;
@@ -3675,17 +3698,18 @@ class _UtilityKeyState extends State<_UtilityKey> with SingleTickerProviderState
         onTap: widget.onTap,
         child: SizedBox(
           width: 54,
-          height: 50,
+          height: widget.flight ? 39 : 50,
           child: Center(
             child: SizedBox(
-              width: 49,
-              height: 31,
+              width: widget.flight ? double.infinity : 49,
+              height: widget.flight ? 39 : 31,
               child: TweenAnimationBuilder<double>(
                 tween: Tween<double>(end: pressed ? 1.0 : 0.0),
                 duration: Duration(milliseconds: pressed ? 35 : 90),
                 curve: Curves.easeOut,
-                builder: (context, travel, _) => widget.metal
-                  ? MetalKeyFace(travel: travel, enabled: enabled,
+                builder: (context, travel, _) => widget.flight
+                  ? FlightKeyFace(travel: travel, mount: true, child: widget.icon != null ? Icon(widget.icon, size: 16, color: enabled ? const Color(0xffeeeeee) : const Color(0xff888888)) : Text(widget.text, maxLines: 1, textScaler: TextScaler.noScaling, style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: widget.running ? const Color(0xffff5345) : enabled ? const Color(0xffeeeeee) : const Color(0xff888888))))
+                  : widget.metal ? MetalKeyFace(travel: travel, enabled: enabled,
                       signal: widget.text == 'STOP' ? null : const Color(0xff87a8b2),
                       child: widget.icon != null ? Icon(widget.icon, size: 17, color: const Color(0xffd8dde0)) :
                         widget.text == 'STOP' ? RepaintBoundary(child: AnimatedBuilder(
@@ -3889,8 +3913,8 @@ class _RunningKeyBorder extends CustomPainter {
 
 class _PhysicalBankKey extends StatefulWidget {
   const _PhysicalBankKey({this.icon, this.content, required this.label,
-    this.onTap, this.onLongPress, this.wide = false, this.running = false, this.metal = false});
-  final bool metal;
+    this.onTap, this.onLongPress, this.wide = false, this.running = false, this.metal = false, this.flight = false});
+  final bool metal, flight;
   final IconData? icon;
   final Widget? content;
   final String label;
@@ -3918,7 +3942,7 @@ class _PhysicalBankKeyState extends State<_PhysicalBankKey>
   }
 
   void syncRunningLight() {
-    if (!widget.metal && widget.running && !reduceMotion) {
+    if (!widget.metal && !widget.flight && widget.running && !reduceMotion) {
       if (!runningLight.isAnimating) runningLight.repeat();
     } else {
       runningLight.stop();
@@ -3994,13 +4018,17 @@ class _PhysicalBankKeyState extends State<_PhysicalBankKey>
           }
         },
         child: SizedBox(
-          width: widget.wide ? double.infinity : 44,
-          height: 44,
+          width: widget.wide ? double.infinity : widget.flight ? 38 : 44,
+          height: widget.flight ? 57 : 44,
           child: TweenAnimationBuilder<double>(
             tween: Tween<double>(end: pressed ? 1.0 : 0.0),
             duration: Duration(milliseconds: pressed ? 35 : 90),
             curve: Curves.easeOut,
             builder: (context, travel, _) {
+              if (widget.flight) {
+                final ink = widget.wide ? (widget.running ? const Color(0xffffb6a6) : const Color(0xffe68e82)) : enabled ? const Color(0xffeeeeee) : const Color(0xff888888);
+                return FlightKeyFace(travel: travel, lcd: widget.wide, playing: widget.running, child: DefaultTextStyle(style: TextStyle(color: ink), maxLines: 1, overflow: TextOverflow.ellipsis, child: widget.content ?? Icon(widget.icon, size: 19, color: ink)));
+              }
               if (widget.metal) {
                 final ink = enabled ? (widget.wide ? (widget.running ? const Color(0xffe0ffc6) : const Color(0xffc8ffb0)) : const Color(0xffe0e3e5)) : const Color(0xff829097);
                 return MetalKeyFace(travel: travel, enabled: enabled, lcd: widget.wide,
