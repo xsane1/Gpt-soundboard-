@@ -189,7 +189,9 @@ class MetalLevelMeter extends StatefulWidget {
 
 class _MetalLevelMeterState extends State<MetalLevelMeter> with WidgetsBindingObserver {
   static const _channel = MethodChannel('audioxpert/soundboard_support');
-  static const _windowMs = 8000;
+  int get _binMs => widget.flight ? 25 : 50;
+  int get _windowMs => _binMs * 160;
+  int get _retryMs => widget.flight ? 1500 : 5000;
   final _windows = <(String, int), List<double>>{};
   final _failed = <(String, int), DateTime>{};
   final _level = ValueNotifier<int>(0);
@@ -209,6 +211,10 @@ class _MetalLevelMeterState extends State<MetalLevelMeter> with WidgetsBindingOb
   @override
   void didUpdateWidget(covariant MetalLevelMeter oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.flight != widget.flight) {
+      _timer?.cancel(); _timer = null;
+      _windows.clear(); _failed.clear(); _envelope = 0; _source = null; _level.value = 0;
+    }
     _sync();
   }
   @override
@@ -223,7 +229,10 @@ class _MetalLevelMeterState extends State<MetalLevelMeter> with WidgetsBindingOb
   }
   void _sync() {
     if (widget.running && _foreground) {
-      _timer ??= Timer.periodic(const Duration(milliseconds: 50), (_) => _tick());
+      if (_timer == null) {
+        _timer = Timer.periodic(Duration(milliseconds: _binMs), (_) => _tick());
+        _tick();
+      }
     } else {
       _timer?.cancel();
       _timer = null;
@@ -235,12 +244,13 @@ class _MetalLevelMeterState extends State<MetalLevelMeter> with WidgetsBindingOb
   Future<void> _load((String, int) key) async {
     if (_busy || _windows.containsKey(key)) return;
     final failedAt = _failed[key];
-    if (failedAt != null && DateTime.now().difference(failedAt).inSeconds < 5) return;
+    if (failedAt != null && DateTime.now().difference(failedAt).inMilliseconds < _retryMs) return;
     _busy = true;
+    final flight = widget.flight;
     try {
       final raw = await _channel.invokeListMethod<num>('readMeter',
-        {'path': key.$1, 'startMs': key.$2}).timeout(const Duration(seconds: 5));
-      if (!mounted) return;
+        {'path': key.$1, 'startMs': key.$2, 'fast': flight}).timeout(const Duration(seconds: 5));
+      if (!mounted || widget.flight != flight) return;
       if (raw == null || raw.length != 160) {
         _failed[key] = DateTime.now();
       } else {
@@ -249,7 +259,7 @@ class _MetalLevelMeterState extends State<MetalLevelMeter> with WidgetsBindingOb
         while (_windows.length > 24) { _windows.remove(_windows.keys.first); }
       }
     } catch (_) {
-      if (mounted) _failed[key] = DateTime.now();
+      if (mounted && widget.flight == flight) _failed[key] = DateTime.now();
     } finally {
       _busy = false;
       if (mounted) {
@@ -281,23 +291,23 @@ class _MetalLevelMeterState extends State<MetalLevelMeter> with WidgetsBindingOb
       final samples = _windows[key];
       if (samples == null) {
         final retry = _failed[key];
-        if (retry == null || DateTime.now().difference(retry).inSeconds >= 5) missing ??= key;
+        if (retry == null || DateTime.now().difference(retry).inMilliseconds >= _retryMs) missing ??= key;
       } else {
-        final index = ((track.positionMs - start) ~/ 50).clamp(0, 159).toInt();
+        final index = ((track.positionMs - start) ~/ _binMs).clamp(0, 159).toInt();
         amplitude = math.max(amplitude, samples[index] * track.volume);
-        if (track.positionMs - start >= 5500 && !_windows.containsKey((track.path, start + _windowMs))) {
+        if (track.positionMs - start >= (widget.flight ? 1750 : 5500) && !_windows.containsKey((track.path, start + _windowMs))) {
           final next = (track.path, start + _windowMs);
           final retry = _failed[next];
-          if (retry == null || DateTime.now().difference(retry).inSeconds >= 5) ahead ??= next;
+          if (retry == null || DateTime.now().difference(retry).inMilliseconds >= _retryMs) ahead ??= next;
         }
       }
     }
     final request = missing ?? ahead;
     if (request != null && !_busy) unawaited(_load(request));
     // Immediate attack and short release emphasize beats without jitter.
-    _envelope = amplitude >= _envelope ? amplitude : math.max(amplitude, _envelope * .62);
+    _envelope = amplitude >= _envelope ? amplitude : math.max(amplitude, _envelope * (widget.flight ? .42 : .62));
     final db = _envelope > 0.0001 ? 20 * math.log(_envelope) / math.ln10 : -80.0;
-    const thresholds = [-36, -30, -24, -20, -16, -13, -10, -8, -6, -4, -2, -.5];
+    final thresholds = widget.flight ? const [-40, -32, -26, -21, -17, -14, -11, -8.5, -6, -4, -2, -.5] : const [-36, -30, -24, -20, -16, -13, -10, -8, -6, -4, -2, -.5];
     _level.value = thresholds.where((threshold) => db >= threshold).length;
   }
   @override
