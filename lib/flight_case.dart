@@ -92,7 +92,7 @@ class FlightWellPainter extends CustomPainter {
     final r=Offset.zero & size;
     if(size.width<20 || size.height<20)return;
     if(foreground){
-      final inner=r.deflate(8);
+      final inner=r.deflate(15);
       for(final top in [true,false]){
         final strip=Rect.fromLTWH(inner.left,top?inner.top:inner.bottom-6,inner.width,6);
         _fill(c,strip,0,top?const [Color(0x99000000),Color(0x00000000)]:const [Color(0x00000000),Color(0x99000000)],begin:Alignment.topCenter,end:Alignment.bottomCenter);
