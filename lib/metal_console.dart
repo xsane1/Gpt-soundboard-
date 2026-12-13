@@ -365,7 +365,7 @@ class _FlightDotPainter extends CustomPainter {
     c.drawRRect(RRect.fromRectAndRadius(Offset.zero & size,const Radius.circular(2)),p..color=const Color(0xff080a09));
     for(final x in [3.0,18.0]){
       for(int i=0;i<12;i++){
-        final r=Rect.fromLTWH(x,3+(11-i)*6,10,4);
+        final r=Rect.fromLTWH(x,3.0+(11-i)*6.0,10,4);
         final on=level.value==i+1;
         final colors=i>=10?const [Color(0xffffaf9a),Color(0xffef3022)]:i>=8?const [Color(0xfffff5a1),Color(0xfff6c525)]:const [Color(0xffc1ffac),Color(0xff5ae73b),Color(0xff22952c)];
         final base=i>=10?const Color(0xff351918):i>=8?const Color(0xff332a13):const Color(0xff17281b);
