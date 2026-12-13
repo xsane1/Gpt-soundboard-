@@ -46,7 +46,7 @@ object SoundboardWaveform {
 
     // A short, position-indexed PCM envelope, independent of playback.
     // Shares the one-decoder gate with the trim overview.
-    fun readMeter(activity: Activity, path: String?, startMs: Long, result: MethodChannel.Result) {
+    fun readMeter(activity: Activity, path: String?, startMs: Long, result: MethodChannel.Result, fast: Boolean = false) {
         if (!analyzing.compareAndSet(false, true)) {
             result.success(null)
             return
@@ -57,17 +57,17 @@ object SoundboardWaveform {
                 val root = File(activity.applicationInfo.dataDir).canonicalFile
                 require(file.path.startsWith(root.path + File.separator) && file.isFile)
                 require(startMs in 0L..86_400_000L)
-                val levels = decode(file.path, startMs * 1000L)
+                val levels = decode(file.path, startMs * 1000L, fast)
                 activity.runOnUiThread { result.success(levels.toList()) }
             } catch (_: Exception) {
                 activity.runOnUiThread { result.success(null) }
             } finally {
                 analyzing.set(false)
             }
-        }.apply { priority = Thread.MIN_PRIORITY }.start()
+        }.apply { priority = if (fast) Thread.NORM_PRIORITY - 1 else Thread.MIN_PRIORITY }.start()
     }
 
-    private fun decode(path: String, meterStart: Long? = null): DoubleArray {
+    private fun decode(path: String, meterStart: Long? = null, fast: Boolean = false): DoubleArray {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
         var started = false
@@ -92,7 +92,8 @@ object SoundboardWaveform {
             }
             val meter = meterStart != null
             val from = meterStart ?: 0L
-            val until = if (meter) minOf(duration, from + 8_000_000L) else duration
+            val binUs = if (fast) 25_000L else 50_000L
+            val until = if (meter) minOf(duration, from + binUs * 160L) else duration
             val peaks = DoubleArray(if (meter) 160 else 480)
             val energy = if (meter) DoubleArray(peaks.size) else null
             val counts = if (meter) IntArray(peaks.size) else null
@@ -161,7 +162,7 @@ object SoundboardWaveform {
                                 val time = max(0L, info.presentationTimeUs + frame * 1000000L / rate)
                                 frame++
                                 if (meter && (time < from || time >= until)) continue
-                                val bin = if (meter) ((time - from) / 50_000L).toInt().coerceIn(0, peaks.lastIndex)
+                                val bin = if (meter) ((time - from) / binUs).toInt().coerceIn(0, peaks.lastIndex)
                                     else (time.toDouble() / duration * peaks.size).toInt().coerceIn(0, peaks.lastIndex)
                                 val value = peak.coerceIn(0.0, 1.0)
                                 peaks[bin] = max(peaks[bin], value)
@@ -184,7 +185,7 @@ object SoundboardWaveform {
                     val rms = if (counts[i] > 0) kotlin.math.sqrt(energy[i] / counts[i]) else 0.0
                     // Fast peaks give kick/transient response; RMS prevents a
                     // constant full bar on heavily limited songs.
-                    peaks[i] = max(rms, peaks[i] * 0.45).coerceIn(0.0, 1.0)
+                    peaks[i] = max(rms, peaks[i] * (if (fast) 0.70 else 0.45)).coerceIn(0.0, 1.0)
                 }
             }
             return peaks
