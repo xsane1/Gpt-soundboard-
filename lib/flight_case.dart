@@ -119,17 +119,54 @@ class FlightFacePainter extends CustomPainter {
     }else{_frame(c,r);}
     final face=Rect.fromLTRB(inset+(mount?3:0),inset+travel*1.5,size.width-inset-(mount?3:0),size.height-inset);
     if(face.width>0 && face.height>0){
-      final colors=lcd?(playing?const [Color(0xff4c201e),Color(0xff291313),Color(0xff1c1010)]:const [Color(0xff221719),Color(0xff100d0e),Color(0xff190d10)]):playing&&pad?const [Color(0xff492521),Color(0xff302222),Color(0xff252626)]:const [Color(0xff383a3b),Color(0xff292b2c),Color(0xff212324)];
-      if(pad){
-        c.drawRRect(RRect.fromRectAndRadius(face,const Radius.circular(3)),Paint()..shader=RadialGradient(center:const Alignment(0,-.5),radius:1.1,colors:colors,stops:const [0,.6,1]).createShader(face));
-      }else{_fill(c,face,3,colors);}
-      _outline(c,face,3,const Color(0xff0b0c0c));
-      if(!lcd)c.drawLine(face.topLeft.translate(2,1),face.topRight.translate(-2,1),Paint()..color=const Color(0x447c8081)..strokeWidth=1);
-      if(pad){
-        final slot=Rect.fromLTWH(size.width*.33,size.height-10,size.width*.34,4);
-        final a = playing ? .5 + .5 * (pulse?.value ?? 1) : 0.0;
-        _fill(c,slot,1,[Color.lerp(const Color(0xff1d1010),const Color(0xffffac93),a)!,Color.lerp(const Color(0xff1d1010),const Color(0xffb41c12),a)!],begin:Alignment.topCenter,end:Alignment.bottomCenter);
-        _outline(c,slot,1,playing?const Color(0xfff75d47):const Color(0xff4b2927),.7);
+      final colors = lcd
+          ? (playing ? const [Color(0xff4c201e), Color(0xff291313), Color(0xff1c1010)] : const [Color(0xff221719), Color(0xff100d0e), Color(0xff190d10)])
+          : const [Color(0xff383a3b), Color(0xff292b2c), Color(0xff212324)];
+      if (pad) {
+        // Midnight Blue remains the same during playback. Only the fitted LED pulses.
+        _fill(c, face, 3, const [Color(0xff475e78), Color(0xff2e415a), Color(0xff1d2d41)],
+          stops: const [0, .55, 1]);
+        _outline(c, face, 3, const Color(0xff142334));
+        final cap = RRect.fromRectAndRadius(face, const Radius.circular(3));
+        c.save();
+        c.clipRRect(cap);
+        c.drawLine(face.topLeft.translate(2, 1), face.topRight.translate(-2, 1),
+          Paint()..color = const Color(0xff637b94)..strokeWidth = .75);
+        final bevel = Rect.fromLTRB(face.left, face.bottom - 4, face.right, face.bottom);
+        _fill(c, bevel, 0, const [Color(0x00080f1d), Color(0x66080f1d)],
+          begin: Alignment.topCenter, end: Alignment.bottomCenter);
+        // Centered half-width housing, flush with the cap's bottom edge.
+        // Round the upper corners only; leave the bottom flat and no side glow.
+        final slotHeight = math.min(7.0, face.height * .25);
+        final slot = Rect.fromLTWH(face.left + face.width * .25, face.bottom - slotHeight,
+          face.width * .50, slotHeight);
+        final housing = RRect.fromRectAndCorners(slot,
+          topLeft: const Radius.circular(5), topRight: const Radius.circular(5));
+        c.drawRRect(housing, Paint()..shader = const LinearGradient(
+          begin: Alignment.topCenter, end: Alignment.bottomCenter,
+          colors: [Color(0xff35404e), Color(0xff141b26)]).createShader(slot));
+        c.drawRRect(housing.deflate(.35), Paint()..color = const Color(0xff101822)
+          ..style = PaintingStyle.stroke..strokeWidth = .7);
+        final lens = Rect.fromLTRB(slot.left + 1, slot.top + 1, slot.right - 1, slot.bottom);
+        if (lens.width > 0 && lens.height > 0) {
+          final intensity = playing ? .48 + .52 * Curves.easeInOut.transform(pulse?.value ?? 1.0) : 0.0;
+          final lensColors = [
+            Color.lerp(const Color(0xff553138), const Color(0xffffb19c), intensity)!,
+            Color.lerp(const Color(0xff492b31), const Color(0xffff4b37), intensity)!,
+            Color.lerp(const Color(0xff36212a), const Color(0xffdc2619), intensity)!,
+            Color.lerp(const Color(0xff321d26), const Color(0xffb91c13), intensity)!,
+          ];
+          c.drawRRect(RRect.fromRectAndCorners(lens,
+            topLeft: const Radius.circular(3), topRight: const Radius.circular(3)),
+            Paint()..shader = LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
+              colors: lensColors, stops: const [0, .4, .85, 1]).createShader(lens));
+        }
+        c.restore();
+      } else {
+        _fill(c,face,3,colors);
+        _outline(c,face,3,const Color(0xff0b0c0c));
+        if(!lcd)c.drawLine(face.topLeft.translate(2,1),face.topRight.translate(-2,1),
+          Paint()..color=const Color(0x447c8081)..strokeWidth=1);
       }
     }
     if(mount){
