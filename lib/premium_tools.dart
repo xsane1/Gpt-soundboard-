@@ -107,11 +107,12 @@ class PremiumAppearance {
   const PremiumAppearance(this.skin);
   final int skin;
   static const int metalSkin = 2;
+  static const int flightSkin = 1;
   static int readSkin(dynamic value) => value is int ? value.clamp(0, 4).toInt() : 0;
-  static const names = ['Standard', 'RGB Neon', 'Analog Pro', 'Studio Console', 'Carbon Black'];
+  static const names = ['Standard', 'Flight Case Pro', 'Analog Pro', 'Studio Console', 'Carbon Black'];
   static const exclusiveSkins = [1, 2, 3, 4];
   static List<Color> chassis(int skin, bool dark) => switch (skin) {
-    1 => dark ? const [Color(0xff20203c), Color(0xff392153), Color(0xff153c48)] : const [Color(0xffeadbff), Color(0xffc8dfff), Color(0xffd4f1f1)],
+    1 => const [Color(0xffaa1922), Color(0xffd62d36), Color(0xff8e1218)],
     2 => const [Color(0xffa2a6a9), Color(0xff62676c), Color(0xff42474b), Color(0xff565b60), Color(0xff888d91)],
     3 => dark ? const [Color(0xff263e41), Color(0xff16282d), Color(0xff344a4b)] : const [Color(0xffdcebe9), Color(0xffaabfc2), Color(0xffe7eeee)],
     _ => dark ? const [Color(0xff292929), Color(0xff101010), Color(0xff242424)] : const [Color(0xffb4b8be), Color(0xff818892), Color(0xffc6c9cf)],
@@ -183,11 +184,12 @@ class _PremiumThemeThumbnail extends StatelessWidget {
   final bool dark;
   @override Widget build(BuildContext context) {
     final metal = skin == PremiumAppearance.metalSkin;
+    final flight = skin == PremiumAppearance.flightSkin;
     final chassis = PremiumAppearance.chassis(skin, dark);
-    final pad = metal ? const Color(0xff333639)
+    final pad = flight ? const Color(0xff292b2c) : metal ? const Color(0xff333639)
       : PremiumAppearance.padTint(skin, dark ? const Color(0xff34323c) : const Color(0xffc4b5dc), dark);
-    final ink = metal || dark ? const Color(0xffedf0f4) : const Color(0xff333545);
-    final lcd = metal ? const Color(0xff244831)
+    final ink = metal || flight || dark ? const Color(0xffedf0f4) : const Color(0xff333545);
+    final lcd = flight ? const Color(0xff291313) : metal ? const Color(0xff244831)
       : dark ? const Color(0xff232a34) : const Color(0xff55516a);
     return Container(width: 83, height: 51, padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
@@ -218,10 +220,10 @@ class _PremiumThemeThumbnail extends StatelessWidget {
                     gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
                       colors: [Color.lerp(pad, Colors.white, .12)!, pad]),
                     borderRadius: BorderRadius.circular(2),
-                    border: Border.all(color: const Color(0x99636a75), width: .5)),
+                    border: Border.all(color: flight ? const Color(0xffe34147) : const Color(0x99636a75), width: .5)),
                   child: row == 0 && col == 0 ? Align(alignment: Alignment.bottomCenter,
                     child: Container(width: 10, height: 1, margin: const EdgeInsets.only(bottom: 1),
-                      color: const Color(0xff89f4af))) : null)),
+                      color: flight ? const Color(0xffff4937) : const Color(0xff89f4af))) : null)),
                 if (col != 2) const SizedBox(width: 2),
               ],
             ])),
