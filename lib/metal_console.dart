@@ -179,7 +179,8 @@ typedef MeterTrack = ({String path, int positionMs, double volume});
 /// Local source-level indicator. No microphone, audio output capture or
 /// random animation; the playback clock indexes actual decoded PCM windows.
 class MetalLevelMeter extends StatefulWidget {
-  const MetalLevelMeter({super.key, required this.running, required this.tracks});
+  const MetalLevelMeter({super.key, required this.running, required this.tracks, this.flight = false});
+  final bool flight;
   final bool running;
   final List<MeterTrack> Function() tracks;
   @override
@@ -309,7 +310,11 @@ class _MetalLevelMeterState extends State<MetalLevelMeter> with WidgetsBindingOb
   }
   @override
   Widget build(BuildContext context) => RepaintBoundary(
-    child: Semantics(label: 'Source audio level meter', child: Column(
+    child: widget.flight ? Semantics(label: 'Two synchronized source audio level dots', child: Column(mainAxisSize: MainAxisSize.min, children: [
+      SizedBox(width: 31, height: 76, child: CustomPaint(painter: _FlightDotPainter(_level))),
+      const SizedBox(height: 3),
+      const SizedBox(width: 31, child: Row(mainAxisAlignment: MainAxisAlignment.spaceAround, children: [Text('L', style: TextStyle(fontSize: 8, height: 1, color: Color(0xffcccccc))), Text('R', style: TextStyle(fontSize: 8, height: 1, color: Color(0xffcccccc)))])),
+    ])) : Semantics(label: 'Source audio level meter', child: Column(
       mainAxisSize: MainAxisSize.min, children: [
         SizedBox(height: 13, width: double.infinity,
           child: CustomPaint(painter: _MetalMeterPainter(_level))),
@@ -350,4 +355,26 @@ class _MetalMeterPainter extends CustomPainter {
   }
   @override
   bool shouldRepaint(covariant _MetalMeterPainter oldDelegate) => oldDelegate.level != level;
+}
+
+class _FlightDotPainter extends CustomPainter {
+  _FlightDotPainter(this.level):super(repaint:level);
+  final ValueNotifier<int> level;
+  @override void paint(Canvas c, Size size){
+    final p=Paint();
+    c.drawRRect(RRect.fromRectAndRadius(Offset.zero & size,const Radius.circular(2)),p..color=const Color(0xff080a09));
+    for(final x in [3.0,18.0]){
+      for(int i=0;i<12;i++){
+        final r=Rect.fromLTWH(x,3+(11-i)*6,10,4);
+        final on=level.value==i+1;
+        final colors=i>=10?const [Color(0xffffaf9a),Color(0xffef3022)]:i>=8?const [Color(0xfffff5a1),Color(0xfff6c525)]:const [Color(0xffc1ffac),Color(0xff5ae73b),Color(0xff22952c)];
+        final base=i>=10?const Color(0xff351918):i>=8?const Color(0xff332a13):const Color(0xff17281b);
+        p.color=base;
+        p.shader=on?LinearGradient(begin:Alignment.topCenter,end:Alignment.bottomCenter,colors:colors).createShader(r):null;
+        c.drawRRect(RRect.fromRectAndRadius(r,const Radius.circular(1)),p);
+        p.shader=null;
+      }
+    }
+  }
+  @override bool shouldRepaint(covariant _FlightDotPainter oldDelegate)=>oldDelegate.level!=level;
 }
