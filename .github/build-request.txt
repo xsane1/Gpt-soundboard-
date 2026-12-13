@@ -1,2 +1,2 @@
-Test APK requested 2026-12-12 15:47 IST
-Includes premium unlock 2h and extension 4h.
+Test APK requested 2026-12-13 IST
+Flight Case Pro approved preview implementation: 87fba70d528f4bd754c20c8a7c53710e63c9d4f1
