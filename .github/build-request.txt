@@ -1,2 +1,3 @@
 Test APK requested 2026-12-13 IST
-Flight Case Pro approved preview implementation: 87fba70d528f4bd754c20c8a7c53710e63c9d4f1
+Final Midnight Blue pads and recessed LED; includes earlier meter, bank, rewarded preload and shadow fixes.
+Source: 0973614d26448db80f2ba773af85940d2c812254
