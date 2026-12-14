@@ -227,7 +227,7 @@ if firebase_json:
         raise RuntimeError("Cannot configure app Firebase Gradle plugin")
 else:
     print("Firebase config absent: existing consent-controlled ads remain enabled by default.")
-source += '\n\ndependencies {\n    implementation("androidx.core:core:1.17.0")\n    implementation(platform("com.google.firebase:firebase-bom:34.7.0"))\n    implementation("com.google.firebase:firebase-config")\n}\n'
+source += '\n\ndependencies {\n    implementation("androidx.core:core:1.17.0")\n    implementation(platform("com.google.firebase:firebase-bom:34.7.0"))\n    implementation("com.google.firebase:firebase-config")\n    implementation("com.google.android.play:integrity:1.6.0")\n}\n'
 gradle.write_text(source)
 print("Android API 36, audio-only permissions, advertising and R8 configured.")
 
@@ -260,6 +260,7 @@ import io.flutter.plugin.common.EventChannel
 class MainActivity : FlutterActivity() {
     private val backup by lazy { SoundboardBackup(this) }
     private val premiumSecurity by lazy { SoundboardPremiumSecurity(applicationContext) }
+    private val playIntegrity by lazy { SoundboardPlayIntegrity(applicationContext) }
     private val audioLibrary by lazy { SoundboardAudioLibrary(this) }
     private val premiumEqs = mutableMapOf<Int, android.media.audiofx.AudioEffect>()
     private var remoteAdsChannel: EventChannel? = null
@@ -351,6 +352,8 @@ class MainActivity : FlutterActivity() {
                     }
                     "listAudio" -> audioLibrary.list(call.argument<Boolean>("requestPermission") == true, result)
                     "copyLibraryAudio" -> audioLibrary.copy(call.argument<String>("uri"), call.argument<String>("destination"), result)
+                    "premiumServerInstallation" -> playIntegrity.installation(result)
+                    "requestPremiumIntegrity" -> playIntegrity.request(call.argument<String>("action"), result)
                     "premiumSecurityReady" -> {
                         Thread {
                             val ready = premiumSecurity.ready()
@@ -546,3 +549,5 @@ activity.with_name("SoundboardRemoteAds.kt").write_text(remote_ads_source, encod
 
 security_source = Path("scripts/SoundboardPremiumSecurity.kt").read_text(encoding="utf-8")
 activity.with_name("SoundboardPremiumSecurity.kt").write_text(security_source, encoding="utf-8")
+play_integrity_source = Path("scripts/SoundboardPlayIntegrity.kt").read_text(encoding="utf-8")
+activity.with_name("SoundboardPlayIntegrity.kt").write_text(play_integrity_source, encoding="utf-8")

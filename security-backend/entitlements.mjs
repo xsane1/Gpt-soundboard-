@@ -87,8 +87,10 @@ export async function entitlementApi(request,env,path) {
   if (!LIVE_ENTITLEMENTS) return json({error:"staging"},503);
   if (request.method!=="POST") return json({error:"method"},405);
   const p=await body(request);
-  if (!p || typeof p.installationSecret!=="string" || !SECRET.test(p.installationSecret) || typeof p.sessionId!=="string" || !ID.test(p.sessionId)) return json({error:"request"},400);
+  if (!p || typeof p.installationSecret!=="string" || !SECRET.test(p.installationSecret)) return json({error:"request"},400);
   const install=await hash("soundboardx-install-v1:"+p.installationSecret);
+  if (path==="/v1/access") return json(view(await access(env,install),Date.now()));
+  if (typeof p.sessionId!=="string" || !ID.test(p.sessionId)) return json({error:"request"},400);
   if (path==="/v1/status") {
     const s=await env.DB.prepare("SELECT transaction_id,expires_at FROM reward_sessions WHERE session_id=? AND installation_id=?").bind(p.sessionId,install).first();
     if (!s) return json({error:"session"},404);

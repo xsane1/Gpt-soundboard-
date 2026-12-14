@@ -39,7 +39,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     try {
-      if (url.pathname === '/v1/session' || url.pathname === '/v1/status') return await entitlementApi(request,env,url.pathname);
+      if (url.pathname === '/v1/session' || url.pathname === '/v1/status' || url.pathname === '/v1/access') return await entitlementApi(request,env,url.pathname);
       if (request.method !== 'GET') return reply('Method not allowed',405);
       if (url.pathname === "/") {
         await env.DB.prepare("SELECT 1").first();
