@@ -145,15 +145,39 @@ class _MetalKeyPainter extends CustomPainter {
     final face = Rect.fromLTRB(1.5, 1.5 + 2 * travel, size.width - 1.5, size.height - 3);
     final rr = RRect.fromRectAndRadius(face, const Radius.circular(3));
     p.shader = lcd
-      ? RadialGradient(radius: 1.4, colors: signal != null
-          ? const [Color(0xff3b7045), Color(0xff2b5636), Color(0xff173823)]
-          : const [Color(0xff315a38), Color(0xff244831), Color(0xff132e20)],
-          stops: const [0, .55, 1]).createShader(face)
+      ? (signal != null
+          ? const LinearGradient(begin: Alignment.centerLeft, end: Alignment.centerRight,
+              colors: [Color(0xff183e21), Color(0xff193522), Color(0xff193522), Color(0xff183e21)],
+              stops: [0, .24, .76, 1]).createShader(face)
+          : const RadialGradient(radius: 1.4,
+              colors: [Color(0xff315a38), Color(0xff244831), Color(0xff132e20)],
+              stops: [0, .55, 1]).createShader(face))
       : LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
           colors: enabled ? const [Color(0xff3e4246), Color(0xff24272a), Color(0xff292c2f), Color(0xff1b1e21)] :
             const [Color(0xff3d4144), Color(0xff292d30)]).createShader(face);
     canvas.drawRRect(rr, p);
     p.shader = null;
+    // Active bank: edge-lit LCD glass. Keep the central text area dark.
+    if (lcd && signal != null) {
+      canvas.save();
+      canvas.clipRRect(rr);
+      final edgeWidth = face.width * .29;
+      final left = Rect.fromLTWH(face.left, face.top, edgeWidth, face.height);
+      final right = Rect.fromLTWH(face.right - edgeWidth, face.top, edgeWidth, face.height);
+      const edgeColors = [
+        Color(0xffbaff9a), Color(0xff6dfc49), Color(0xff2acb35),
+        Color(0xff1f8f2c), Color(0x001a4827),
+      ];
+      const edgeStops = [0.0, .08, .25, .43, 1.0];
+      p.shader = const LinearGradient(begin: Alignment.centerLeft, end: Alignment.centerRight,
+        colors: edgeColors, stops: edgeStops).createShader(left);
+      canvas.drawRect(left, p);
+      p.shader = const LinearGradient(begin: Alignment.centerRight, end: Alignment.centerLeft,
+        colors: edgeColors, stops: edgeStops).createShader(right);
+      canvas.drawRect(right, p);
+      p.shader = null;
+      canvas.restore();
+    }
     p.style = PaintingStyle.stroke;
     p.strokeWidth = .65;
     p.shader = const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
