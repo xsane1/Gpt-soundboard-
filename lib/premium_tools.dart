@@ -26,10 +26,12 @@ class PremiumAudio {
   static const channel = MethodChannel('audioxpert/soundboard_support');
   final sessions = <AudioPlayer, int>{};
   final scales = <AudioPlayer, double>{};
+  final _eqValues = <AudioPlayer, (double, double, double)>{};
   double scaleFor(AudioPlayer player) => scales[player] ?? 1;
   Future<void> release(AudioPlayer player) async {
     final id = sessions.remove(player);
     scales.remove(player);
+    _eqValues.remove(player);
     if (id != null) {
       try { await channel.invokeMethod<void>('releasePremiumEq', {'session': id}).timeout(const Duration(seconds: 2)); } catch (_) {}
     }
@@ -37,31 +39,35 @@ class PremiumAudio {
   Future<void> releaseAll() async {
     for (final player in sessions.keys.toList()) { await release(player); }
   }
-  Future<({bool ok, double volumeScale})> apply(AudioPlayer player, PadEffects effects) async {
+  Future<({bool ok, double volumeScale})> apply(AudioPlayer player, PadEffects effects, {bool live = false}) async {
     var ok = true;
-    await release(player);
+    final session = player.androidAudioSessionId;
+    if (!live || (sessions.containsKey(player) && sessions[player] != session)) await release(player);
     try {
       if (player.speed != effects.speed) await player.setSpeed(effects.speed).timeout(const Duration(seconds: 3));
       final factor = math.pow(2, effects.pitch / 12).toDouble();
       if (player.pitch != factor) await player.setPitch(factor).timeout(const Duration(seconds: 3));
     } catch (_) {
       ok = false;
-      try { await player.setSpeed(1); await player.setPitch(1); } catch (_) {}
+      if (!live) { try { await player.setSpeed(1); await player.setPitch(1); } catch (_) {} }
     }
-    if (effects.hasEq && Platform.isAndroid) {
+    if ((effects.hasEq || (live && sessions.containsKey(player))) && Platform.isAndroid) {
       final id = player.androidAudioSessionId;
       if (id == null || id <= 0) { ok = false; }
       else {
         try {
-          final result = await channel.invokeMethod<bool>('setPremiumEq', {
-            'session': id, 'bass': effects.bass, 'mid': effects.mid, 'treble': effects.treble,
-          }).timeout(const Duration(seconds: 3));
+          final values = (effects.bass, effects.mid, effects.treble);
+          final result = live && sessions[player] == id && _eqValues[player] == values
+            ? true : await channel.invokeMethod<bool>('setPremiumEq', {
+              'session': id, 'bass': effects.bass, 'mid': effects.mid, 'treble': effects.treble,
+            }).timeout(const Duration(seconds: 3));
           if (result == true) {
             sessions[player] = id;
+            _eqValues[player] = values;
             final boost = math.max(0.0, math.max(effects.bass, math.max(effects.mid, effects.treble)));
             scales[player] = math.pow(10, -boost / 20).toDouble();
-          } else { ok = false; }
-        } catch (_) { ok = false; }
+          } else { ok = false; await release(player); }
+        } catch (_) { ok = false; await release(player); }
       }
     }
     return (ok: ok, volumeScale: scaleFor(player));
@@ -495,13 +501,20 @@ class _PremiumAppearanceDialogState extends State<PremiumAppearanceDialog> {
 }
 
 class PadEffectsDialog extends StatefulWidget {
-  const PadEffectsDialog({super.key, required this.initial});
+  const PadEffectsDialog({super.key, required this.initial, this.onChanged, this.live = false});
   final PadEffects initial;
+  final ValueChanged<PadEffects>? onChanged;
+  final bool live;
   @override State<PadEffectsDialog> createState() => _PadEffectsDialogState();
 }
 class _PadEffectsDialogState extends State<PadEffectsDialog> {
   late double pitch = widget.initial.pitch, speed = widget.initial.speed,
     bass = widget.initial.bass, mid = widget.initial.mid, treble = widget.initial.treble;
+  PadEffects get current => PadEffects(pitch: pitch, speed: speed, bass: bass, mid: mid, treble: treble);
+  void changeEffects(VoidCallback change) {
+    setState(change);
+    widget.onChanged?.call(current);
+  }
   Widget control(String name, double value, double min, double max, int divisions, String unit, ValueChanged<double> change) =>
     Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Text('$name  ${value.toStringAsFixed(unit == '×' ? 2 : 1)} $unit'),
@@ -510,20 +523,20 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
   @override Widget build(BuildContext context) => AlertDialog(
     title: const Text('Pitch, Speed & EQ'),
     content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
-      control('Pitch', pitch, -12, 12, 48, 'ST', (v) => setState(() => pitch = v)),
-      control('Speed', speed, .5, 2, 30, '×', (v) => setState(() => speed = v)),
+      control('Pitch', pitch, -12, 12, 48, 'ST', (v) => changeEffects(() => pitch = v)),
+      control('Speed', speed, .5, 2, 30, '×', (v) => changeEffects(() => speed = v)),
       const Divider(),
       const Text('3-band EQ · ±6 dB'),
-      control('Bass', bass, -6, 6, 24, 'dB', (v) => setState(() => bass = v)),
-      control('Mid', mid, -6, 6, 24, 'dB', (v) => setState(() => mid = v)),
-      control('Treble', treble, -6, 6, 24, 'dB', (v) => setState(() => treble = v)),
+      control('Bass', bass, -6, 6, 24, 'dB', (v) => changeEffects(() => bass = v)),
+      control('Mid', mid, -6, 6, 24, 'dB', (v) => changeEffects(() => mid = v)),
+      control('Treble', treble, -6, 6, 24, 'dB', (v) => changeEffects(() => treble = v)),
       Wrap(spacing: 5, children: [
-        TextButton(onPressed: () => setState(() { pitch = -4; }), child: const Text('Deep voice')),
-        TextButton(onPressed: () => setState(() { bass = 0; mid = 3; treble = 1; }), child: const Text('Dialogue EQ')),
-        TextButton(onPressed: () => setState(() { pitch = 0; speed = 1; bass = 0; mid = 0; treble = 0; }), child: const Text('Reset')),
+        TextButton(onPressed: () => changeEffects(() { pitch = -4; }), child: const Text('Deep voice')),
+        TextButton(onPressed: () => changeEffects(() { bass = 0; mid = 3; treble = 1; }), child: const Text('Dialogue EQ')),
+        TextButton(onPressed: () => changeEffects(() { pitch = 0; speed = 1; bass = 0; mid = 0; treble = 0; }), child: const Text('Reset')),
       ]),
-      const Text('Pitch and speed are independent. EQ uses supported device bands; boosts reduce output headroom. Save the effects and pad settings to apply changes, including during playback.', style: TextStyle(fontSize: 12)),
+      Text(widget.live ? 'LIVE PREVIEW · Adjust the sliders to hear changes while this pad plays. Save the effects and pad settings to keep them. Cancel restores previous settings.' : 'Pitch and speed are independent. EQ uses supported device bands; boosts reduce output headroom. Save the effects and pad settings to keep changes.', style: const TextStyle(fontSize: 12)),
     ])),
     actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-      FilledButton(onPressed: () => Navigator.pop(context, PadEffects(pitch: pitch, speed: speed, bass: bass, mid: mid, treble: treble)), child: const Text('Save'))]);
+      FilledButton(onPressed: () => Navigator.pop(context, current), child: const Text('Save'))]);
 }
