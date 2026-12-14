@@ -1,4 +1,5 @@
-// Staging verifier: never grants access or writes reward records.
+import { LIVE_ENTITLEMENTS, entitlementApi, verifiedReward } from './entitlements.mjs';
+// Google-signed callback verifier.
 const KEY_URL = "https://www.gstatic.com/admob/reward/verifier-keys.json";
 const encoder = new TextEncoder();
 
@@ -37,11 +38,12 @@ function reply(message, status = 200) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (request.method !== "GET") return reply("Method not allowed", 405);
     try {
+      if (url.pathname === '/v1/session' || url.pathname === '/v1/status') return await entitlementApi(request,env,url.pathname);
+      if (request.method !== 'GET') return reply('Method not allowed',405);
       if (url.pathname === "/") {
         await env.DB.prepare("SELECT 1").first();
-        return Response.json({status: "online", database: "connected", mode: "signature-test"}, {headers: {"Cache-Control": "no-store"}});
+        return Response.json({status: "online", database: "connected", mode: LIVE_ENTITLEMENTS ? "entitlement-live" : "signature-test", entitlementBackend: "staged"}, {headers: {"Cache-Control": "no-store"}});
       }
       if (url.pathname !== "/admob/ssv") return reply("Not found", 404);
       if (url.search.length > 8192) return reply("Invalid callback", 400);
@@ -63,7 +65,7 @@ export default {
       if (!selected) return reply("Unknown key", 503);
       const key = await crypto.subtle.importKey("spki", decode64(selected.base64), {name: "ECDSA", namedCurve: "P-256"}, false, ["verify"]);
       const valid = await crypto.subtle.verify({name: "ECDSA", hash: "SHA-256"}, key, signature, encoder.encode(m[1]));
-      return valid ? reply("Signature verified - test only") : reply("Invalid signature", 403);
+      return valid ? await verifiedReward(data,env) : reply("Invalid signature",403);
     } catch {
       return reply("Verification unavailable", 503);
     }

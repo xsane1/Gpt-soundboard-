@@ -9,3 +9,7 @@ After an explicitly authorized deployment, check GET / for status=online, databa
 ## Initial deployment
 
 Trigger the configured production-branch build for the signature-test Worker. Verify the health response before proceeding with AdMob setup.
+
+## Staged entitlement API
+
+The new module is deployed with LIVE_ENTITLEMENTS=false. Public session/status routes return 503 and the SSV verifier still never grants rewards. No extra console setting is required for this stage. Before enabling, test with Play-distributed client, verify credentials and matching signing pins, verify both D1 tables and transactional replay behavior, add rate limiting, update privacy disclosures and validate AdMob reward delivery. Do not save live SSV URL yet. Client must use random 32-byte base64url install secret stored privately, UUIDv4 session ID, and SHA-256 base64url request hash of soundboardx:v1:session:<secret>:<sessionId>:<action>. Use the session ID as AdMob custom_data, never the secret. Session/status require POST JSON. Server durations are fixed at current app defaults (2h / +4h once); synchronize the UI with server durations before release, rather than trusting client Remote Config durations. Offline cached grant must not be refreshed using client wall clock; no verification on playback. Local-only features remain patchable. Retention and pending callback recovery must be validated before release.
