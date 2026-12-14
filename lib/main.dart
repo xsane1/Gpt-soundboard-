@@ -3048,6 +3048,9 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     final metal = skin == PremiumAppearance.metalSkin;
     final flight = skin == PremiumAppearance.flightSkin;
     return Scaffold(
+      // Keep the physical Flight Case chassis at its full viewport size.
+      // Search and other modal editors handle their own keyboard insets.
+      resizeToAvoidBottomInset: !flight,
       body: SafeArea(
         top: true,
         bottom: true,
