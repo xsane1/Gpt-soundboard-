@@ -2410,6 +2410,94 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     var volume = pad.volume;
     var trim = TrimRange(pad.trimStartMs, pad.trimEndMs);
     var effects = pad.effects;
+    final originalEffects = pad.effects;
+    final previewPlayer = players[index];
+    final previewTicket = playTickets[index];
+    final previewEpoch = stopEpoch;
+    PadEffects? pendingEffects;
+    PadEffects? lastPreview;
+    Future<void>? previewWork;
+    bool previewFailed = false;
+    bool previewWarned = false;
+    bool previewTouched = false;
+    Timer? previewTimer;
+
+    bool sameEffects(PadEffects a, PadEffects b) =>
+        a.pitch == b.pitch && a.speed == b.speed && a.bass == b.bass &&
+        a.mid == b.mid && a.treble == b.treble;
+    bool canPreview() => mounted && editing && !stopping &&
+        stopEpoch == previewEpoch && previewPlayer != null &&
+        identical(players[index], previewPlayer) &&
+        previewTicket != null && playTickets[index] == previewTicket &&
+        active.contains(index) && (mix || soloPad == index) &&
+        previewPlayer.playing &&
+        previewPlayer.processingState == ProcessingState.ready;
+
+    Future<void> applyPreview(PadEffects target, {bool restoring = false}) async {
+      if (!canPreview() || (!restoring && !premiumTimeValid)) return;
+      final player = previewPlayer!;
+      if (!previewFailed && lastPreview != null && sameEffects(lastPreview!, target)) return;
+      try {
+        final boost = math.max(0.0, math.max(target.bass, math.max(target.mid, target.treble)));
+        final nextScale = math.pow(10, -boost / 20).toDouble();
+        final muted = await _readMediaMuted();
+        if (!canPreview() || (!restoring && !premiumTimeValid)) return;
+        previewTouched = true;
+        await _applyMediaGain(player, pad.volume * math.min(nextScale, premiumAudio.scaleFor(player)), muted);
+        if (!canPreview()) return;
+        final applied = await premiumAudio.apply(player, target, live: true);
+        if (!canPreview()) return;
+        await _applyMediaGain(player, pad.volume * applied.volumeScale, await _readMediaMuted());
+        previewFailed = !applied.ok;
+        lastPreview = applied.ok ? target : null;
+      } catch (_) {
+        previewFailed = true;
+        lastPreview = null;
+        if (canPreview()) {
+          try { await _applyMediaGain(player, pad.volume * premiumAudio.scaleFor(player), await _readMediaMuted()); } catch (_) {}
+        }
+      }
+      if (previewFailed && !previewWarned && mounted) {
+        previewWarned = true;
+        message('Some live effects are unavailable on this device.');
+      }
+    }
+
+    // Coalesce slider changes: at most one queued native operation and one
+    // latest target. Do not build a backlog while the user drags a slider.
+    void flushPreview() {
+      if (previewWork != null || pendingEffects == null) return;
+      if (!canPreview() || !premiumTimeValid) { pendingEffects = null; return; }
+      final target = pendingEffects!;
+      pendingEffects = null;
+      final work = enqueuePlayback(() => applyPreview(target)).catchError((Object _) {});
+      previewWork = work;
+      unawaited(work.whenComplete(() {
+        previewWork = null;
+        if (pendingEffects != null && canPreview() && premiumTimeValid) {
+          previewTimer?.cancel();
+          previewTimer = Timer(const Duration(milliseconds: 35), flushPreview);
+        }
+      }));
+    }
+    void schedulePreview(PadEffects target) {
+      if (!canPreview() || !premiumTimeValid) return;
+      pendingEffects = target;
+      if (previewWork == null && !(previewTimer?.isActive ?? false)) {
+        previewTimer = Timer(const Duration(milliseconds: 35), flushPreview);
+      }
+    }
+    Future<void> settlePreview(PadEffects target, {bool restoring = false}) async {
+      previewTimer?.cancel();
+      pendingEffects = null;
+      final work = previewWork;
+      if (work != null) await work;
+      previewTimer?.cancel();
+      pendingEffects = null;
+      if (canPreview() && (restoring || premiumTimeValid)) {
+        await enqueuePlayback(() => applyPreview(target, restoring: restoring));
+      }
+    }
     var openingTrim = false;
     final action = await showModalBottomSheet<String>(
       context: context,
@@ -2451,7 +2539,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                  ListTile(contentPadding: EdgeInsets.zero,
                    leading: Icon(premiumTimeValid ? Icons.tune : Icons.lock_outline),
                    title: const Text('Pitch, Speed & EQ'),
-                   subtitle: Text(premiumTimeValid ? 'Premium audio settings' : 'Watch an ad in Settings to unlock'),
+                   subtitle: Text(premiumTimeValid ? (canPreview() ? 'Live adjustments · hear changes now' : 'Premium audio settings') : 'Watch an ad in Settings to unlock'),
                    trailing: const Icon(Icons.chevron_right),
                    onTap: () async {
                      if (!premiumTimeValid) {
@@ -2467,9 +2555,21 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                        if (context.mounted) update(() {});
                        return;
                      }
+                     final beforeDialog = effects;
+                     final live = canPreview();
                      final value = await showDialog<PadEffects>(context: context,
-                       builder: (_) => PadEffectsDialog(initial: effects));
-                     if (value != null && context.mounted && premiumTimeValid) update(() => effects = value);
+                       builder: (_) => PadEffectsDialog(initial: beforeDialog, live: live,
+                         onChanged: live ? schedulePreview : null));
+                     if (value != null && premiumTimeValid) {
+                       if (live) await settlePreview(value);
+                       if (context.mounted && premiumTimeValid) update(() => effects = value);
+                       else if (live && previewTouched) await settlePreview(beforeDialog, restoring: true);
+                     } else if (live && previewTouched) {
+                       await settlePreview(beforeDialog, restoring: true);
+                     } else {
+                       previewTimer?.cancel();
+                       pendingEffects = null;
+                     }
                    }),
                if (pad.file != null)
                  ListTile(
@@ -2523,7 +2623,16 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     );
     final name = controller.text.trim();
     controller.dispose();
+    previewTimer?.cancel();
+    pendingEffects = null;
     if (!mounted) return;
+    if (previewTouched || previewWork != null) {
+      // The outer editor is transactional too: dismissing or replacing the
+      // pad must not silently keep temporary effect changes.
+      final keep = action == 'save' && premiumTimeValid;
+      await settlePreview(keep ? effects : originalEffects, restoring: !keep);
+      if (!mounted) return;
+    }
     // Show the editor immediately; wait for playback commands only before
     // applying changes to the underlying player.
     if (action == 'replace' || action == 'save' || action == 'remove') {
@@ -2558,7 +2667,8 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
             if (!identical(players[index], player) || stopping) return;
             final targetLoop = loop ? LoopMode.one : LoopMode.off;
             if (player.loopMode != targetLoop) await player.setLoopMode(targetLoop);
-            if (effectsChanged && premiumTimeValid && player.playing &&
+            if (effectsChanged && premiumTimeValid &&
+                (previewFailed || lastPreview == null || !sameEffects(lastPreview!, effects) || !identical(player, previewPlayer)) && player.playing &&
                 player.processingState != ProcessingState.completed &&
                 player.processingState != ProcessingState.idle) {
               // Reduce gain before changing EQ boosts; preserve the system
@@ -2569,7 +2679,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                 await _applyMediaGain(player,
                   volume * math.min(nextScale, premiumAudio.scaleFor(player)),
                   await _readMediaMuted());
-                final applied = await premiumAudio.apply(player, effects);
+                final applied = await premiumAudio.apply(player, effects, live: true);
                 if (!applied.ok && mounted) {
                   message('Some effects are unavailable on this device. Saved settings will be used on the next play.');
                 }
