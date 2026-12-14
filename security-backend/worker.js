@@ -45,7 +45,7 @@ export default {
       if (request.method !== 'GET') return reply('Method not allowed',405);
       if (url.pathname === "/") {
         await env.DB.prepare("SELECT 1").first();
-        return Response.json({status: "online", database: "connected", mode: LIVE_ENTITLEMENTS ? "entitlement-live" : "signature-test", entitlementBackend: "staged"}, {headers: {"Cache-Control": "no-store"}});
+        return Response.json({status: "online", database: "connected", mode: LIVE_ENTITLEMENTS ? "entitlement-live" : "internal-test", entitlementBackend: "staged"}, {headers: {"Cache-Control": "no-store"}});
       }
       if (url.pathname !== "/admob/ssv") return reply("Not found", 404);
       if (url.search.length > 8192) return reply("Invalid callback", 400);

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {allowedVerdict,entitlementApi,LIVE_ENTITLEMENTS} from "./entitlements.mjs";
+import {allowedVerdict,entitlementApi,LIVE_ENTITLEMENTS,INTERNAL_REWARDS} from "./entitlements.mjs";
 const now=1700000000000;
 const c={packageName:"com.soundboardx",pins:["ab".repeat(32)]};
 const cert=Buffer.alloc(32,0xab).toString("base64url");
@@ -15,4 +15,5 @@ for(const [name,mutate,expected] of [
  ["modified app",x=>x.appIntegrity.appRecognitionVerdict="UNRECOGNIZED_VERSION",false],
  ["untrusted device",x=>x.deviceIntegrity.deviceRecognitionVerdict=[],false]
 ]) test(name,()=>{const v=structuredClone(original);mutate(v);assert.equal(allowedVerdict(v,c,"bound",now),expected);});
-test("staging never grants premium",async()=>{assert.equal(LIVE_ENTITLEMENTS,false);const r=await entitlementApi(new Request("https://example.invalid/v1/session",{method:"POST"}),{},"/v1/session");assert.equal(r.status,503);});
+test("public activation remains off; empty session fails closed",async()=>{assert.equal(LIVE_ENTITLEMENTS,false);assert.equal(INTERNAL_REWARDS,true);const r=await entitlementApi(new Request("https://example.invalid/v1/session",{method:"POST"}),{},"/v1/session");assert.equal(r.status,400);});
+test("only requested Play version eligible",()=>{const v=structuredClone(original);v.appIntegrity.versionCode="10";assert.equal(allowedVerdict(v,{...c,versionCode:"10"},"bound",now),true);assert.equal(allowedVerdict(v,{...c,versionCode:"9"},"bound",now),false);});

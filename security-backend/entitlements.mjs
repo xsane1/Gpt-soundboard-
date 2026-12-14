@@ -1,5 +1,7 @@
 // Staged entitlement API. Keep disabled until the Play-distributed client is tested.
 export const LIVE_ENTITLEMENTS = false;
+export const INTERNAL_REWARDS = true;
+const rewardEnabled = () => LIVE_ENTITLEMENTS || INTERNAL_REWARDS;
 const te = new TextEncoder();
 const HOUR = 3600000;
 const SESSION_TTL = 20 * 60000;
@@ -48,6 +50,7 @@ export function allowedVerdict(v,c,requestHash,now) {
     const d=v.requestDetails, a=v.appIntegrity;
     const ts=Number(d.timestampMillis);
     return d.requestPackageName===c.packageName && d.requestHash===requestHash &&
+      (!c.versionCode || String(a.versionCode)===c.versionCode) &&
       Number.isSafeInteger(ts) && ts>=now-120000 && ts<=now+30000 &&
       a.packageName===c.packageName && a.appRecognitionVerdict==="PLAY_RECOGNIZED" &&
       Array.isArray(a.certificateSha256Digest) && a.certificateSha256Digest.length>0 &&
@@ -84,11 +87,11 @@ function view(a,now) {
   return {serverNow:now,remainingMs:active?Number(a.premium_until)-now:0,extended:active && a.extended===1,initialHours:2,extensionHours:4};
 }
 export async function entitlementApi(request,env,path) {
-  if (!LIVE_ENTITLEMENTS) return json({error:"staging"},503);
+  if (!rewardEnabled()) return json({error:"staging"},503);
   if (request.method!=="POST") return json({error:"method"},405);
   const p=await body(request);
   if (!p || typeof p.installationSecret!=="string" || !SECRET.test(p.installationSecret)) return json({error:"request"},400);
-  const install=await hash("soundboardx-install-v1:"+p.installationSecret);
+  const install=await hash((LIVE_ENTITLEMENTS?"soundboardx-install-v1:":"soundboardx-internal-v10:")+p.installationSecret);
   if (path==="/v1/access") return json(view(await access(env,install),Date.now()));
   if (typeof p.sessionId!=="string" || !ID.test(p.sessionId)) return json({error:"request"},400);
   if (path==="/v1/status") {
@@ -100,6 +103,13 @@ export async function entitlementApi(request,env,path) {
   if (path!=="/v1/session") return json({error:"path"},404);
   if (!["unlock","extend"].includes(p.action) || typeof p.integrityToken!=="string" || !p.integrityToken || p.integrityToken.length>28000) return json({error:"request"},400);
   const c=config(env);
+  if (!LIVE_ENTITLEMENTS) {
+    c.versionCode="10";
+    await env.DB.prepare("CREATE TABLE IF NOT EXISTS integrity_test_budget (revision TEXT PRIMARY KEY, used INTEGER NOT NULL)").run();
+    await env.DB.prepare("INSERT INTO integrity_test_budget(revision,used) VALUES('reward-v10',0) ON CONFLICT(revision) DO NOTHING").run();
+    const take=await env.DB.prepare("UPDATE integrity_test_budget SET used=used+1 WHERE revision='reward-v10' AND used<80").run();
+    if (take.meta.changes!==1) return json({error:"test_limit"},429);
+  }
   const requestHash=await hash("soundboardx:v1:session:"+p.installationSecret+":"+p.sessionId+":"+p.action);
   if (!await verify(env,c,p.integrityToken,requestHash)) return json({error:"integrity"},403);
   const a=await access(env,install), now=Date.now();
@@ -130,7 +140,7 @@ ON CONFLICT(installation_id) DO UPDATE SET premium_until=excluded.premium_until,
 WHERE excluded.premium_until>premium_access.premium_until`;
 export async function verifiedReward(data,env) {
   // Only called after successful Google ECDSA verification.
-  if (!LIVE_ENTITLEMENTS) return new Response("Signature verified - test only");
+  if (!rewardEnabled()) return new Response("Signature verified - test only");
   const required=["ad_unit","reward_amount","reward_item","timestamp","transaction_id","custom_data"];
   if (required.some(k=>data.getAll(k).length!==1)) return new Response("Verified; no eligible session");
   const c=config(env), id=data.get("custom_data"), tx=data.get("transaction_id"), raw=data.get("timestamp");
@@ -139,7 +149,7 @@ export async function verifiedReward(data,env) {
       !ID.test(id) || !/^[a-fA-F0-9]{1,128}$/.test(tx) || !/^\d{13}(?:\d{3})?$/.test(raw)) return new Response("Verified; no eligible session");
   const eventTime=Math.floor(Number(raw)/(raw.length===16?1000:1)), now=Date.now();
   if (!Number.isSafeInteger(eventTime) || eventTime>now+30000 || eventTime<now-SESSION_TTL-300000) return new Response("Verified; expired callback");
-  // Both writes succeed or roll back together; retries cannot extend access twice.
+  // Only a matching, previously authenticated session can be credited. Both writes are atomic.
   await env.DB.batch([env.DB.prepare(CLAIM_SQL).bind(tx,now,id,eventTime),env.DB.prepare(APPLY_SQL).bind(id,tx)]);
   return new Response("OK");
 }

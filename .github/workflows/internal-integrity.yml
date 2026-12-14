@@ -1,4 +1,4 @@
-name: Internal Integrity AAB
+name: Internal Reward AAB
 on:
   push:
     branches: [premium-tools-test]
@@ -92,7 +92,7 @@ jobs:
           PLAY_KEY_PASSWORD: ${{ secrets.PLAY_KEY_PASSWORD }}
           ADMOB_APP_ID: ${{ vars.ADMOB_APP_ID || 'ca-app-pub-2773244009790944~6205847392' }}
           ADMOB_BANNER_ID: ${{ vars.ADMOB_BANNER_ID || 'ca-app-pub-2773244009790944/4701194033' }}
-          VERSION_CODE: '9'
+          VERSION_CODE: '10'
         run: |
           set -euo pipefail
           for key in KEYSTORE_BASE64 PLAY_KEYSTORE_PASSWORD PLAY_KEY_ALIAS PLAY_KEY_PASSWORD ADMOB_APP_ID ADMOB_BANNER_ID VERSION_CODE; do
@@ -171,21 +171,22 @@ jobs:
           PLAY_KEY_ALIAS: ${{ secrets.PLAY_KEY_ALIAS }}
           PLAY_KEY_PASSWORD: ${{ secrets.PLAY_KEY_PASSWORD }}
           ADMOB_BANNER_ID: ${{ vars.ADMOB_BANNER_ID || 'ca-app-pub-2773244009790944/4701194033' }}
-          ADMOB_REWARDED_ID: 'ca-app-pub-3940256099942544/5224354917'
-          VERSION_CODE: '9'
+          ADMOB_REWARDED_ID: ${{ vars.ADMOB_REWARDED_ID }}
+          VERSION_CODE: '10'
         run: |
-          flutter build appbundle --release --no-pub --obfuscate --split-debug-info="$RUNNER_TEMP/soundboard-dart-symbols" --dart-define=USE_NEXT_GEN_SDK=true --build-number="$VERSION_CODE" --build-name=1.0.3 --dart-define=PREMIUM_INTEGRITY_TEST=true --dart-define=ADMOB_BANNER_ID=ca-app-pub-3940256099942544/6300978111 --dart-define="ADMOB_REWARDED_ID=$ADMOB_REWARDED_ID"
+          [[ "$ADMOB_REWARDED_ID" == "ca-app-pub-2773244009790944/2346167439" ]] || { echo "::error::Unexpected rewarded ad unit"; exit 1; }
+          flutter build appbundle --release --no-pub --obfuscate --split-debug-info="$RUNNER_TEMP/soundboard-dart-symbols" --dart-define=USE_NEXT_GEN_SDK=true --build-number="$VERSION_CODE" --build-name=1.0.4 --dart-define=PREMIUM_SERVER_ENABLED=true --dart-define=ADMOB_BANNER_ID=ca-app-pub-3940256099942544/6300978111 --dart-define="ADMOB_REWARDED_ID=$ADMOB_REWARDED_ID"
           aab=build/app/outputs/bundle/release/app-release.aab
           python3 scripts/check_native_alignment.py "$aab"
           jarsigner -verify "$aab"
-          cp "$aab" SoundboardX-Internal-Integrity.aab
+          cp "$aab" SoundboardX-Internal-Reward.aab
           # Compare the AAB signer's certificate with the exported upload key.
           python3 - <<'PY'
           import hashlib, ssl, subprocess
           from pathlib import Path
           expected = ssl.PEM_cert_to_DER_cert(Path("upload_certificate.pem").read_text())
           output = subprocess.check_output(
-              ["keytool", "-printcert", "-rfc", "-jarfile", "SoundboardX-Internal-Integrity.aab"],
+              ["keytool", "-printcert", "-rfc", "-jarfile", "SoundboardX-Internal-Reward.aab"],
               text=True,
           )
           begin = "-----BEGIN CERTIFICATE-----"
@@ -198,7 +199,7 @@ jobs:
           print("Verified AAB signer matches upload certificate.")
           PY
           printf 'Package: com.soundboardx\nVersion code: %s\nCommit: %s\n' "$VERSION_CODE" "$GITHUB_SHA" > release-info.txt
-          sha256sum SoundboardX-Internal-Integrity.aab >> release-info.txt
+          sha256sum SoundboardX-Internal-Reward.aab >> release-info.txt
       - name: Verify Dart obfuscation symbols
         run: |
           set -euo pipefail
@@ -221,7 +222,7 @@ jobs:
             python3 - <<'PY'
           import zipfile
           from pathlib import Path
-          with zipfile.ZipFile("SoundboardX-Internal-Integrity.aab") as bundle:
+          with zipfile.ZipFile("SoundboardX-Internal-Reward.aab") as bundle:
               entry = "BUNDLE-METADATA/com.android.tools.build.obfuscation/proguard.map"
               if entry not in bundle.namelist():
                   raise SystemExit("AAB is missing embedded R8 mapping")
@@ -233,9 +234,9 @@ jobs:
       - name: Upload signed Play release package
         uses: actions/upload-artifact@v4
         with:
-          name: SoundboardX-Internal-Integrity
+          name: SoundboardX-Internal-Reward
           path: |
-            SoundboardX-Internal-Integrity.aab
+            SoundboardX-Internal-Reward.aab
             mapping.txt
             upload_certificate.pem
             upload_certificate_fingerprints.txt
