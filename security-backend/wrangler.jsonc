@@ -1,0 +1,18 @@
+{
+  "name": "dawn-bird-cc6b",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-14",
+  "workers_dev": true,
+  "preview_urls": false,
+  "keep_vars": true,
+  "observability": {
+    "enabled": false
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "soundboard-x-security-db",
+      "database_id": "658b2039-2a87-4fe5-b90e-9f0110f0f941"
+    }
+  ]
+}
