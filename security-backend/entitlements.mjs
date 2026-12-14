@@ -143,3 +143,39 @@ export async function verifiedReward(data,env) {
   await env.DB.batch([env.DB.prepare(CLAIM_SQL).bind(tx,now,id,eventTime),env.DB.prepare(APPLY_SQL).bind(id,tx)]);
   return new Response("OK");
 }
+
+// One bounded, read-only credential probe per diagnostic revision. No real token,
+// credentials or upstream error details are returned. Never grants premium.
+export async function integrityReadiness(request,env) {
+  if (request.method !== "GET") return json({error:"method"},405);
+  if (LIVE_ENTITLEMENTS) return json({error:"not_found"},404);
+  const revision="oauth-probe-v1";
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS security_diagnostics (revision TEXT PRIMARY KEY, state TEXT NOT NULL)").run();
+  const previous=await env.DB.prepare("SELECT state FROM security_diagnostics WHERE revision=?").bind(revision).first();
+  if (previous) return json({check:revision,state:previous.state,premiumGrants:false});
+  const claim=await env.DB.prepare("INSERT INTO security_diagnostics(revision,state) VALUES(?,?) ON CONFLICT(revision) DO NOTHING").bind(revision,"running").run();
+  if (claim.meta.changes!==1) return json({check:revision,state:"running",premiumGrants:false});
+  let state="configuration_failed";
+  try {
+    const c=config(env);
+    // Validate schema using SELECT statements without touching entitlement data.
+    await env.DB.batch([
+      env.DB.prepare("SELECT session_id,installation_id,action,created_at,expires_at,transaction_id,rewarded_at,granted_until FROM reward_sessions LIMIT 0"),
+      env.DB.prepare("SELECT installation_id,premium_until,extended,updated_at FROM premium_access LIMIT 0")
+    ]);
+    state="oauth_failed";
+    const accessToken=await oauth(env);
+    state="api_unavailable";
+    const r=await fetch("https://playintegrity.googleapis.com/v1/"+encodeURIComponent(c.packageName)+":decodeIntegrityToken",{
+      method:"POST",headers:{"Authorization":"Bearer "+accessToken,"Content-Type":"application/json"},
+      body:JSON.stringify({integrityToken:"invalid-diagnostic-token"}),signal:AbortSignal.timeout(12000)
+    });
+    // A rejection of a deliberately invalid token is not a real app verdict.
+    if (r.status===400) state="oauth_ok_invalid_token_rejected";
+    else if (r.status===401 || r.status===403) state="api_permission_denied";
+    else if (r.status===429) state="api_quota_limited";
+    else if (r.ok) state="unexpected_invalid_token_response";
+  } catch (_) {}
+  await env.DB.prepare("UPDATE security_diagnostics SET state=? WHERE revision=?").bind(state,revision).run();
+  return json({check:revision,state,premiumGrants:false});
+}

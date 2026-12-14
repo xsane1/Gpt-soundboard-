@@ -1,4 +1,4 @@
-import { LIVE_ENTITLEMENTS, entitlementApi, verifiedReward } from './entitlements.mjs';
+import { LIVE_ENTITLEMENTS, entitlementApi, verifiedReward, integrityReadiness } from './entitlements.mjs';
 // Google-signed callback verifier.
 const KEY_URL = "https://www.gstatic.com/admob/reward/verifier-keys.json";
 const encoder = new TextEncoder();
@@ -39,6 +39,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     try {
+      if (url.pathname === '/health/integrity') return await integrityReadiness(request,env);
       if (url.pathname === '/v1/session' || url.pathname === '/v1/status' || url.pathname === '/v1/access') return await entitlementApi(request,env,url.pathname);
       if (request.method !== 'GET') return reply('Method not allowed',405);
       if (url.pathname === "/") {
