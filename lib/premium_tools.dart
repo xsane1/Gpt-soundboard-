@@ -45,6 +45,32 @@ class PremiumClock {
   }
 }
 
+class PremiumSecurity {
+  static const _channel = MethodChannel('audioxpert/soundboard_support');
+
+  static Future<bool> ready() async {
+    try {
+      return await _channel.invokeMethod<bool>('premiumSecurityReady')
+          .timeout(const Duration(seconds: 8)) == true;
+    } catch (_) { return false; }
+  }
+
+  static Future<Map<String, dynamic>?> read() async {
+    try {
+      return await _channel.invokeMapMethod<String, dynamic>('readPremiumAccess')
+          .timeout(const Duration(seconds: 8));
+    } catch (_) { return null; }
+  }
+
+  static Future<bool> save(int until, bool extended, int boot) async {
+    try {
+      return await _channel.invokeMethod<bool>('savePremiumAccess', {
+        'until': until, 'extended': extended, 'boot': boot,
+      }).timeout(const Duration(seconds: 8)) == true;
+    } catch (_) { return false; }
+  }
+}
+
 class PadEffects {
   const PadEffects({this.pitch = 0, this.speed = 1, this.bass = 0, this.mid = 0, this.treble = 0});
   final double pitch, speed, bass, mid, treble;

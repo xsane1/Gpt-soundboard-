@@ -518,9 +518,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       // Persist expiry and extension eligibility together, so a restart
       // cannot grant another extension to the same access period.
       if (!PremiumClock.available || until <= PremiumClock.nowMs) return false;
-      if (!await prefs!.setString('premium_access_v3', jsonEncode({
-        'until': until, 'extended': extended, 'boot': PremiumClock.boot,
-      }))) return false;
+      if (!await PremiumSecurity.save(until, extended, PremiumClock.boot)) return false;
       if (!mounted) return false;
       setState(() { premiumUntil = until; premiumExtended = extended; premiumSession = true; });
       return true;
@@ -536,6 +534,10 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     premiumRewardBusy = true;
     final previousUntil = premiumUntil;
     try {
+      if (!await PremiumSecurity.ready() || !mounted) {
+        if (mounted) message('Could not verify premium access. Your existing access remains.');
+        return null;
+      }
       final earned = await PremiumReward.watch(() => mounted && editing && audioIdle &&
           rewardedEnabled && adsAllowed && !premiumExtended && premiumUntil == previousUntil);
       if (!mounted) return null;
@@ -579,6 +581,10 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
           FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Watch Ad & Unlock All'))],
       ));
       if (accepted != true || !mounted || !audioIdle || !rewardedEnabled) return;
+      if (!await PremiumSecurity.ready() || !mounted) {
+        if (mounted) message('Could not verify premium access. Free tools remain available.');
+        return;
+      }
       final earned = await PremiumReward.watch(() => mounted && editing && audioIdle && rewardedEnabled && adsAllowed);
       if (!mounted) return;
       if (!earned) { message('Reward not earned or ad unavailable. Free tools remain available.'); return; }
@@ -1120,20 +1126,15 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       premiumUntil = 0;
       premiumExtended = false;
       final trustedClock = await PremiumClock.sync();
-      final access = prefs!.getString('premium_access_v3');
-      // Legacy wall-clock grants cannot be safely converted; retain saved
-      // board effects and appearance but require a fresh reward.
-      if (trustedClock && access != null) {
-        try {
-          final data = jsonDecode(access);
-          if (data is Map && data['until'] is int &&
-              data['boot'] == PremiumClock.boot &&
-              (data['until'] as int) > PremiumClock.nowMs &&
-              (data['until'] as int) - PremiumClock.nowMs <= const Duration(hours: 48).inMilliseconds) {
-            premiumUntil = data['until'] as int;
-            premiumExtended = data['extended'] == true;
-          }
-        } catch (_) {}
+      // Legacy unsigned grants cannot be trusted. Keep all saved board settings;
+      // existing test installations need one new rewarded unlock.
+      final data = trustedClock ? await PremiumSecurity.read() : null;
+      if (data != null && data['until'] is int &&
+          data['boot'] == PremiumClock.boot &&
+          (data['until'] as int) > PremiumClock.nowMs &&
+          (data['until'] as int) - PremiumClock.nowMs <= const Duration(hours: 48).inMilliseconds) {
+        premiumUntil = data['until'] as int;
+        premiumExtended = data['extended'] == true;
       }
       premiumSession = premiumTimeValid;
       if (Platform.isAndroid) {
