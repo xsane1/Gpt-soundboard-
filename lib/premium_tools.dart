@@ -404,6 +404,41 @@ class _PremiumAppearanceDialogState extends State<PremiumAppearanceDialog> {
               const SizedBox(height: 10),
               Flexible(child: SingleChildScrollView(child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                if (active) Container(
+                  margin: const EdgeInsets.only(bottom: 12), padding: const EdgeInsets.all(13),
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(colors: [Color(0xff20283a), Color(0xff24213e)]),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: const Color(0xff43435e))),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    Row(children: [
+                      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        const Text('EXTEND ACCESS', style: TextStyle(color: Color(0xffb2a4f2),
+                          fontSize: 10, letterSpacing: 1, fontWeight: FontWeight.w700)),
+                        const SizedBox(height: 4),
+                        Text(extended ? 'Extension added' : '+${widget.extensionHours} Hours',
+                          style: const TextStyle(color: _ink, fontSize: 22, fontWeight: FontWeight.w800)),
+                      ])),
+                      Icon(extended ? Icons.check_circle_outline : Icons.schedule,
+                        size: 28, color: const Color(0xffb6b5ed)),
+                    ]),
+                    const SizedBox(height: 7),
+                    Text(extended ? 'Enjoy your remaining premium access.'
+                      : 'Watch one optional rewarded ad to add ${widget.extensionHours} hours to your remaining access. Banner ads remain.',
+                      style: const TextStyle(color: Color(0xffc3c9dc), fontSize: 12, height: 1.4)),
+                    const SizedBox(height: 10),
+                    FilledButton.icon(
+                      style: FilledButton.styleFrom(backgroundColor: const Color(0xff6153a8),
+                        foregroundColor: Colors.white, minimumSize: const Size(0, 44),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9))),
+                      onPressed: loading || extended ? null : extend,
+                      icon: loading ? const SizedBox(width: 16, height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2)) :
+                        Icon(extended ? Icons.check : Icons.play_circle_outline, size: 18),
+                      label: Text(loading ? 'Loading ad…' : extended ? 'Extension redeemed' :
+                        'Watch Ad · +${widget.extensionHours} Hours')),
+                  ]),
+                ),
                 ClipRRect(borderRadius: BorderRadius.circular(14), child: DecoratedBox(
                   decoration: const BoxDecoration(gradient: LinearGradient(
                     begin: Alignment.topLeft, end: Alignment.bottomRight,
@@ -442,41 +477,7 @@ class _PremiumAppearanceDialogState extends State<PremiumAppearanceDialog> {
                 const Padding(padding: EdgeInsets.symmetric(vertical: 5),
                   child: Text('All 50 pads, sounds and banks stay unchanged.',
                     style: TextStyle(color: _muted, fontSize: 11))),
-                if (active) Container(
-                  margin: const EdgeInsets.only(top: 8), padding: const EdgeInsets.all(13),
-                  decoration: BoxDecoration(
-                    gradient: const LinearGradient(colors: [Color(0xff20283a), Color(0xff24213e)]),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: const Color(0xff43435e))),
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                    Row(children: [
-                      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        const Text('EXTEND ACCESS', style: TextStyle(color: Color(0xffb2a4f2),
-                          fontSize: 10, letterSpacing: 1, fontWeight: FontWeight.w700)),
-                        const SizedBox(height: 4),
-                        Text(extended ? 'Extension added' : '+${widget.extensionHours} Hours',
-                          style: const TextStyle(color: _ink, fontSize: 22, fontWeight: FontWeight.w800)),
-                      ])),
-                      Icon(extended ? Icons.check_circle_outline : Icons.schedule,
-                        size: 28, color: const Color(0xffb6b5ed)),
-                    ]),
-                    const SizedBox(height: 7),
-                    Text(extended ? 'Enjoy your remaining premium access.'
-                      : 'Watch one optional rewarded ad to add ${widget.extensionHours} hours to your remaining access. Banner ads remain.',
-                      style: const TextStyle(color: Color(0xffc3c9dc), fontSize: 12, height: 1.4)),
-                    const SizedBox(height: 10),
-                    FilledButton.icon(
-                      style: FilledButton.styleFrom(backgroundColor: const Color(0xff6153a8),
-                        foregroundColor: Colors.white, minimumSize: const Size(0, 44),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9))),
-                      onPressed: loading || extended ? null : extend,
-                      icon: loading ? const SizedBox(width: 16, height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2)) :
-                        Icon(extended ? Icons.check : Icons.play_circle_outline, size: 18),
-                      label: Text(loading ? 'Loading ad…' : extended ? 'Extension redeemed' :
-                        'Watch Ad · +${widget.extensionHours} Hours')),
-                  ]),
-                ),
+
               ]))),
               const SizedBox(height: 12),
               Row(children: [
