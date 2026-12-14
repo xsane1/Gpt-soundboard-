@@ -340,8 +340,7 @@ class MainActivity : FlutterActivity() {
                         var effect: android.media.audiofx.Equalizer? = null
                         try {
                             require(session > 0)
-                            premiumEqs.remove(session)?.release()
-                            val eq = android.media.audiofx.Equalizer(0, session)
+                            val eq = premiumEqs[session] ?: android.media.audiofx.Equalizer(0, session)
                             effect = eq
                             val range = eq.bandLevelRange
                             require(eq.numberOfBands > 0 && eq.hasControl())
@@ -356,10 +355,11 @@ class MainActivity : FlutterActivity() {
                                 val level = (db * 100).toInt().coerceIn(range[0].toInt(), range[1].toInt()).toShort()
                                 eq.setBandLevel(i.toShort(), level)
                             }
-                            check(eq.setEnabled(true) == android.media.audiofx.AudioEffect.SUCCESS)
+                            if (!eq.enabled) check(eq.setEnabled(true) == android.media.audiofx.AudioEffect.SUCCESS)
                             premiumEqs[session] = eq
                             result.success(true)
                         } catch (_: Exception) {
+                            premiumEqs.remove(session)
                             try { effect?.release() } catch (_: Exception) {}
                             result.success(false)
                         }
