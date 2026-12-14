@@ -2951,12 +2951,14 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     return tracks;
   }
 
-  Widget bankKey(IconData icon, String label, VoidCallback? onTap, {required bool running, bool metal = false, bool flight = false}) {
-    return _PhysicalBankKey(icon: icon, label: label, onTap: onTap, running: running, metal: metal, flight: flight);
+  Widget bankKey(IconData icon, String label, VoidCallback? onTap, {required bool running, bool metal = false, bool flight = false, bool retainEnabledAppearance = false}) {
+    return _PhysicalBankKey(icon: icon, label: label, onTap: onTap, running: running, metal: metal, flight: flight, retainEnabledAppearance: retainEnabledAppearance);
   }
 
   Widget bankPanel({bool metal = false, bool flight = false}) {
     final enabled = ready && !editing && !stopping;
+    // STOP temporarily blocks navigation, but must not dim the arrow caps.
+    final retainArrowAppearance = stopping && ready && !editing && banks.length > 1;
     // Use real playback state, not pending taps or the MIX toggle. Bank IDs
     // are persistent and do not necessarily follow the displayed bank order.
     final playingBanks = <int>{};
@@ -2980,7 +2982,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         bankKey(flight ? Icons.arrow_left : Icons.chevron_left,
           playingBefore ? 'Previous bank. Audio playing in earlier banks' : 'Previous bank',
           enabled && banks.length > 1 ? () => stepBank(-1) : null,
-          running: playingBefore, metal: metal, flight: flight),
+          running: playingBefore, metal: metal, flight: flight, retainEnabledAppearance: retainArrowAppearance),
         const SizedBox(width: 6),
         Expanded(child: _PhysicalBankKey(
           label: 'Bank ${bankIndex + 1} of ${banks.length}, ${currentBank.name}. '
@@ -3018,7 +3020,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         bankKey(flight ? Icons.arrow_right : Icons.chevron_right,
           playingAfter ? 'Next bank. Audio playing in later banks' : 'Next bank',
           enabled && banks.length > 1 ? () => stepBank(1) : null,
-          running: playingAfter, metal: metal, flight: flight),
+          running: playingAfter, metal: metal, flight: flight, retainEnabledAppearance: retainArrowAppearance),
       ]),
     );
   }
@@ -4047,8 +4049,9 @@ class _RunningKeyBorder extends CustomPainter {
 
 class _PhysicalBankKey extends StatefulWidget {
   const _PhysicalBankKey({this.icon, this.content, required this.label,
-    this.onTap, this.onLongPress, this.wide = false, this.running = false, this.metal = false, this.flight = false});
+    this.onTap, this.onLongPress, this.wide = false, this.running = false, this.metal = false, this.flight = false, this.retainEnabledAppearance = false});
   final bool metal, flight;
+  final bool retainEnabledAppearance;
   final IconData? icon;
   final Widget? content;
   final String label;
@@ -4123,6 +4126,7 @@ class _PhysicalBankKeyState extends State<_PhysicalBankKey>
   @override
   Widget build(BuildContext context) {
     final enabled = widget.onTap != null || widget.onLongPress != null;
+    final visualEnabled = enabled || widget.retainEnabledAppearance;
     final dark = _isCharcoal(context);
     return Semantics(
       button: true,
@@ -4160,18 +4164,18 @@ class _PhysicalBankKeyState extends State<_PhysicalBankKey>
             curve: Curves.easeOut,
             builder: (context, travel, _) {
               if (widget.flight) {
-                final ink = widget.wide ? (widget.running ? const Color(0xffffb6a6) : const Color(0xffe68e82)) : enabled ? const Color(0xffeeeeee) : const Color(0xff888888);
+                final ink = widget.wide ? (widget.running ? const Color(0xffffb6a6) : const Color(0xffe68e82)) : visualEnabled ? const Color(0xffeeeeee) : const Color(0xff888888);
                 return FlightKeyFace(travel: travel, lcd: widget.wide, playing: widget.running, child: DefaultTextStyle(style: TextStyle(color: ink), maxLines: 1, overflow: TextOverflow.ellipsis, child: widget.content ?? Icon(widget.icon, size: 19, color: ink)));
               }
               if (widget.metal) {
-                final ink = enabled ? (widget.wide ? (widget.running ? const Color(0xffe0ffc6) : const Color(0xffc8ffb0)) : const Color(0xffe0e3e5)) : const Color(0xff829097);
-                return MetalKeyFace(travel: travel, enabled: enabled, lcd: widget.wide,
+                final ink = visualEnabled ? (widget.wide ? (widget.running ? const Color(0xffe0ffc6) : const Color(0xffc8ffb0)) : const Color(0xffe0e3e5)) : const Color(0xff829097);
+                return MetalKeyFace(travel: travel, enabled: visualEnabled, lcd: widget.wide,
                   signal: widget.running ? const Color(0xff75e39b) : null,
                   child: Padding(padding: EdgeInsets.symmetric(horizontal: widget.wide ? 6 : 0),
                     child: DefaultTextStyle(style: TextStyle(color: ink), maxLines: 1, overflow: TextOverflow.ellipsis,
                       child: widget.content ?? Icon(widget.icon, size: 23, color: ink))));
               }
-              final ink = enabled
+              final ink = visualEnabled
                   ? Color.lerp(const Color(0xffd9c7ff), const Color(0xfff4dfff), travel)!
                   : const Color(0xffa6a0b2);
               return Stack(
@@ -4196,7 +4200,7 @@ class _PhysicalBankKeyState extends State<_PhysicalBankKey>
                         borderRadius: BorderRadius.circular(2.5),
                         color: widget.running
                             ? Color.lerp(const Color(0xff62bf89), const Color(0xff419d68), travel)
-                            : enabled
+                            : visualEnabled
                                 ? Color.lerp(const Color(0xffb29be7), const Color(0xffad65ff), travel)
                                 : const Color(0xffaaa2bb),
                       ),
