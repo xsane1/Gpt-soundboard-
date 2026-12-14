@@ -504,7 +504,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     }
   }
 
-  bool get premiumTimeValid => DateTime.now().millisecondsSinceEpoch < premiumUntil;
+  bool get premiumTimeValid => PremiumClock.available && PremiumClock.nowMs < premiumUntil;
   bool get audioIdle => active.isEmpty && pending.isEmpty && !stopping &&
       !players.values.any((p) => p.playing);
   bool get premiumActive => premiumTimeValid || (premiumSession && !audioIdle);
@@ -517,8 +517,9 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     try {
       // Persist expiry and extension eligibility together, so a restart
       // cannot grant another extension to the same access period.
-      if (!await prefs!.setString('premium_access_v2', jsonEncode({
-        'until': until, 'extended': extended,
+      if (!PremiumClock.available || until <= PremiumClock.nowMs) return false;
+      if (!await prefs!.setString('premium_access_v3', jsonEncode({
+        'until': until, 'extended': extended, 'boot': PremiumClock.boot,
       }))) return false;
       if (!mounted) return false;
       setState(() { premiumUntil = until; premiumExtended = extended; premiumSession = true; });
@@ -527,7 +528,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   }
 
   Future<DateTime?> extendPremium(int hours) async {
-    if (!mounted || premiumRewardBusy || !premiumTimeValid || premiumExtended) return null;
+    if (!await PremiumClock.sync() || !mounted || premiumRewardBusy || !premiumTimeValid || premiumExtended) return null;
     if (!audioIdle) { message('Stop all sounds before watching an extension ad.'); return null; }
     if (!rewardedEnabled || !adsAllowed || !PremiumReward.available) {
       message('Rewarded ads are unavailable. Your existing access remains.'); return null;
@@ -539,7 +540,8 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
           rewardedEnabled && adsAllowed && !premiumExtended && premiumUntil == previousUntil);
       if (!mounted) return null;
       if (!earned) { message('Extension not earned. Your existing access remains.'); return null; }
-      final until = math.max(previousUntil, DateTime.now().millisecondsSinceEpoch) +
+      if (!await PremiumClock.sync() || !mounted) return null;
+      final until = math.max(previousUntil, PremiumClock.nowMs) +
           Duration(hours: hours).inMilliseconds;
       if (!await storePremiumAccess(until, true)) {
         if (mounted) message('Could not save premium extension.');
@@ -550,6 +552,10 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   }
 
   Future<void> openPremium() async {
+    if (!await PremiumClock.sync() || !mounted) {
+      if (mounted) message('Could not verify the device timer. Try again.');
+      return;
+    }
     if (!premiumTimeValid && !audioIdle) {
       message('Stop all sounds before watching an ad to unlock Premium Tools.');
       return;
@@ -576,7 +582,11 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       final earned = await PremiumReward.watch(() => mounted && editing && audioIdle && rewardedEnabled && adsAllowed);
       if (!mounted) return;
       if (!earned) { message('Reward not earned or ad unavailable. Free tools remain available.'); return; }
-      final until = DateTime.now().add(Duration(hours: hours)).millisecondsSinceEpoch;
+      if (!await PremiumClock.sync() || !mounted) {
+        if (mounted) message('Could not verify premium timer.');
+        return;
+      }
+      final until = PremiumClock.nowMs + Duration(hours: hours).inMilliseconds;
       if (!await storePremiumAccess(until, false)) {
         if (mounted) message('Could not save premium access.');
         return;
@@ -685,7 +695,12 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     initialize();
-    premiumTimer = Timer.periodic(const Duration(seconds: 1), (_) => refreshPremium());
+    premiumTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      refreshPremium();
+      if (premiumUntil > 0 && WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+        unawaited(PremiumClock.sync().then((_) { if (mounted) refreshPremium(); }));
+      }
+    });
     if (Platform.isAndroid) {
       _remoteAdsSubscription = const EventChannel('soundboard/remote_ads')
           .receiveBroadcastStream().listen((value) {
@@ -718,6 +733,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       PaintingBinding.instance.imageCache.clear();
       _clearPrepared();
     } else if (state == AppLifecycleState.resumed) {
+      unawaited(PremiumClock.sync().then((_) { if (mounted) refreshPremium(); }));
       _scheduleWarm(soloPad);
     }
   }
@@ -834,7 +850,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   Widget premiumSetupCard(BuildContext sheetContext) {
     final unlocked = premiumTimeValid;
     final status = unlocked
-        ? 'Access active until ${TimeOfDay.fromDateTime(DateTime.fromMillisecondsSinceEpoch(premiumUntil)).format(sheetContext)}'
+        ? 'Access active · ${premiumRemaining(DateTime.fromMillisecondsSinceEpoch(premiumUntil))}'
         : 'One optional ad · $premiumHours hours access';
     const white = Colors.white;
     return Material(
@@ -1101,13 +1117,19 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   Future<void> initialize() async {
     try {
       prefs = await SharedPreferences.getInstance();
-      premiumUntil = prefs!.getInt('premium_until') ?? 0;
+      premiumUntil = 0;
       premiumExtended = false;
-      final access = prefs!.getString('premium_access_v2');
-      if (access != null) {
+      final trustedClock = await PremiumClock.sync();
+      final access = prefs!.getString('premium_access_v3');
+      // Legacy wall-clock grants cannot be safely converted; retain saved
+      // board effects and appearance but require a fresh reward.
+      if (trustedClock && access != null) {
         try {
           final data = jsonDecode(access);
-          if (data is Map && data['until'] is int) {
+          if (data is Map && data['until'] is int &&
+              data['boot'] == PremiumClock.boot &&
+              (data['until'] as int) > PremiumClock.nowMs &&
+              (data['until'] as int) - PremiumClock.nowMs <= const Duration(hours: 48).inMilliseconds) {
             premiumUntil = data['until'] as int;
             premiumExtended = data['extended'] == true;
           }
@@ -2438,12 +2460,10 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       final player = previewPlayer!;
       if (!previewFailed && lastPreview != null && sameEffects(lastPreview!, target)) return;
       try {
-        final boost = math.max(0.0, math.max(target.bass, math.max(target.mid, target.treble)));
-        final nextScale = math.pow(10, -boost / 20).toDouble();
         final muted = await _readMediaMuted();
         if (!canPreview() || (!restoring && !premiumTimeValid)) return;
         previewTouched = true;
-        await _applyMediaGain(player, pad.volume * math.min(nextScale, premiumAudio.scaleFor(player)), muted);
+        await _applyMediaGain(player, pad.volume * premiumAudio.scaleFor(player), muted);
         if (!canPreview()) return;
         final applied = await premiumAudio.apply(player, target, live: true);
         if (!canPreview()) return;
@@ -2657,7 +2677,12 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         pad.trimEndMs = trim.endMs;
         if (premiumTimeValid) pad.effects = effects;
       });
+      var settingsSaved = false;
       try {
+        // Publish the atomic board snapshot before waiting on native audio
+        // updates so confirmed edits survive an immediate app restart.
+        await save();
+        settingsSaved = true;
         if (trimChanged) {
           await enqueuePlayback(() => halt(index));
         }
@@ -2671,13 +2696,10 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                 (previewFailed || lastPreview == null || !sameEffects(lastPreview!, effects) || !identical(player, previewPlayer)) && player.playing &&
                 player.processingState != ProcessingState.completed &&
                 player.processingState != ProcessingState.idle) {
-              // Reduce gain before changing EQ boosts; preserve the system
-              // mute guard and never seek, pause or restart the active sound.
-              final boost = math.max(0.0, math.max(effects.bass, math.max(effects.mid, effects.treble)));
-              final nextScale = math.pow(10, -boost / 20).toDouble();
+              // Keep saved pad gain and system mute; the native DSP handles peaks.
               try {
                 await _applyMediaGain(player,
-                  volume * math.min(nextScale, premiumAudio.scaleFor(player)),
+                  volume * premiumAudio.scaleFor(player),
                   await _readMediaMuted());
                 final applied = await premiumAudio.apply(player, effects, live: true);
                 if (!applied.ok && mounted) {
@@ -2692,11 +2714,14 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
             await _applyMediaGain(player, volume * premiumAudio.scaleFor(player), muted);
           });
         }
-        await save();
       } catch (_) {
-        _rollbackBoard();
-        await enqueuePlayback(() => halt(index));
-        message('Could not save pad settings. Previous settings kept.');
+        if (!settingsSaved) {
+          _rollbackBoard();
+          await enqueuePlayback(() => halt(index));
+          message('Could not save pad settings. Previous settings kept.');
+        } else {
+          message('Settings saved. Audio changes will apply on the next play.');
+        }
       }
       finally { if (mounted) { setState(() => editing = false); _scheduleWarm(soloPad); } }
     } else if (action == 'remove') {
