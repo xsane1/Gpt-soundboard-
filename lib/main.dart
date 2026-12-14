@@ -2563,8 +2563,8 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                      if (value != null && premiumTimeValid) {
                        if (live) await settlePreview(value);
                        if (context.mounted && premiumTimeValid) update(() => effects = value);
-                       else if (live && previewTouched) await settlePreview(beforeDialog, restoring: true);
-                     } else if (live && previewTouched) {
+                       else if (live && (previewTouched || previewWork != null)) await settlePreview(beforeDialog, restoring: true);
+                     } else if (live && (previewTouched || previewWork != null)) {
                        await settlePreview(beforeDialog, restoring: true);
                      } else {
                        previewTimer?.cancel();
