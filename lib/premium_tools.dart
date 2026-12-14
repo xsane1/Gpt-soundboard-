@@ -6,6 +6,45 @@ import 'package:flutter/services.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 import 'package:just_audio/just_audio.dart';
 
+// Premium expiry is expressed in Android elapsed-realtime milliseconds,
+ // never in the adjustable wall-clock epoch. Same-boot force-close/reopen
+ // preserves expiry; a reboot or untrusted boot identifier invalidates it.
+class PremiumClock {
+  static const _channel = MethodChannel('audioxpert/soundboard_support');
+  static final _watch = Stopwatch();
+  static int _anchor = 0;
+  static int boot = -1;
+  static bool available = false;
+  static Future<bool>? _pending;
+  static int get nowMs => _anchor + _watch.elapsedMilliseconds;
+  static DateTime now() => DateTime.fromMillisecondsSinceEpoch(nowMs, isUtc: true);
+  static Future<bool> sync() async {
+    final pending = _pending;
+    if (pending != null) return pending;
+    final task = _read();
+    _pending = task;
+    try { return await task; }
+    finally { if (identical(_pending, task)) _pending = null; }
+  }
+  static Future<bool> _read() async {
+    try {
+      final value = await _channel.invokeMapMethod<String, dynamic>('getPremiumClock')
+          .timeout(const Duration(seconds: 2));
+      final elapsed = value?['elapsed'];
+      final id = value?['boot'];
+      if (elapsed is! int || elapsed < 0 || id is! int || id < 0) {
+        available = false;
+        return false;
+      }
+      _anchor = boot == id ? math.max(nowMs, elapsed) : elapsed;
+      boot = id;
+      _watch..reset()..start();
+      available = true;
+      return true;
+    } catch (_) { available = false; return false; }
+  }
+}
+
 class PadEffects {
   const PadEffects({this.pitch = 0, this.speed = 1, this.bass = 0, this.mid = 0, this.treble = 0});
   final double pitch, speed, bass, mid, treble;
@@ -58,14 +97,15 @@ class PremiumAudio {
         try {
           final values = (effects.bass, effects.mid, effects.treble);
           final result = live && sessions[player] == id && _eqValues[player] == values
-            ? true : await channel.invokeMethod<bool>('setPremiumEq', {
+            ? scaleFor(player) : await channel.invokeMethod<double>('setPremiumEq', {
               'session': id, 'bass': effects.bass, 'mid': effects.mid, 'treble': effects.treble,
             }).timeout(const Duration(seconds: 3));
-          if (result == true) {
+          if (result != null && result.isFinite && result > 0 && result <= 1) {
             sessions[player] = id;
             _eqValues[player] = values;
-            final boost = math.max(0.0, math.max(effects.bass, math.max(effects.mid, effects.treble)));
-            scales[player] = math.pow(10, -boost / 20).toDouble();
+            // Native DSP returns unity; the legacy compatibility path can
+            // request conservative headroom when no limiter is available.
+            scales[player] = result;
           } else { ok = false; await release(player); }
         } catch (_) { ok = false; await release(player); }
       }
@@ -195,7 +235,7 @@ class PremiumAppearance {
 }
 
 String premiumRemaining(DateTime expires) {
-  final seconds = expires.difference(DateTime.now()).inSeconds;
+  final seconds = expires.difference(PremiumClock.now()).inSeconds;
   if (seconds <= 0) return 'Expired';
   final minutes = (seconds + 59) ~/ 60;
   return '${minutes ~/ 60}h ${(minutes % 60).toString().padLeft(2, '0')}m remaining';
@@ -217,7 +257,7 @@ class _PremiumAccessStatusState extends State<PremiumAccessStatus> {
   }
   @override void dispose() { timer?.cancel(); super.dispose(); }
   @override Widget build(BuildContext context) {
-    final active = widget.expires.isAfter(DateTime.now());
+    final active = widget.expires.isAfter(PremiumClock.now());
     return SizedBox(height: 22, child: Center(child: active ? Text(
       'Premium Access · ${premiumRemaining(widget.expires)}',
       maxLines: 1, overflow: TextOverflow.ellipsis,
@@ -334,7 +374,7 @@ class _PremiumAppearanceDialogState extends State<PremiumAppearanceDialog> {
   @override void dispose() { timer?.cancel(); super.dispose(); }
 
   Future<void> extend() async {
-    if (loading || extended || !expires.isAfter(DateTime.now())) return;
+    if (loading || extended || !expires.isAfter(PremiumClock.now())) return;
     setState(() => loading = true);
     try {
       final until = await widget.onExtend(widget.extensionHours);
@@ -371,9 +411,9 @@ class _PremiumAppearanceDialogState extends State<PremiumAppearanceDialog> {
   }
 
   @override Widget build(BuildContext context) {
-    final active = expires.isAfter(DateTime.now());
+    final active = expires.isAfter(PremiumClock.now());
     final dark = Theme.of(context).brightness == Brightness.dark;
-    final remaining = expires.difference(DateTime.now());
+    final remaining = expires.difference(PremiumClock.now());
     final fraction = (remaining.inSeconds / ((widget.initialHours + widget.extensionHours) * 3600))
       .clamp(0.0, 1.0).toDouble();
     final remainingLabel = active ? premiumRemaining(expires).replaceFirst(' remaining', '') : 'Expired';
@@ -536,7 +576,7 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
         TextButton(onPressed: () => changeEffects(() { bass = 0; mid = 3; treble = 1; }), child: const Text('Dialogue EQ')),
         TextButton(onPressed: () => changeEffects(() { pitch = 0; speed = 1; bass = 0; mid = 0; treble = 0; }), child: const Text('Reset')),
       ]),
-      Text(widget.live ? 'LIVE PREVIEW · Adjust the sliders to hear changes while this pad plays. Save the effects and pad settings to keep them. Cancel restores previous settings.' : 'Pitch and speed are independent. EQ uses supported device bands; boosts reduce output headroom. Save the effects and pad settings to keep changes.', style: const TextStyle(fontSize: 12)),
+      Text(widget.live ? 'LIVE PREVIEW · Adjust the sliders to hear changes while this pad plays. Save the effects and pad settings to keep them. Cancel restores previous settings.' : 'Pitch and speed are independent. EQ uses native DSP where supported, with peak protection. Older devices may reduce gain to prevent clipping. Save the effects and pad settings to keep changes.', style: const TextStyle(fontSize: 12)),
     ])),
     actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
       FilledButton(onPressed: () => Navigator.pop(context, current), child: const Text('Save'))]);
