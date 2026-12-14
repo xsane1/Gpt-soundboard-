@@ -1,3 +1,3 @@
-Test APK requested 2026-12-13 IST
-Final Midnight Blue pads and recessed LED; includes earlier meter, bank, rewarded preload and shadow fixes.
-Source: 0973614d26448db80f2ba773af85940d2c812254
+Test APK requested 2026-12-14 IST
+Includes latest live pad effects, premium extension placement, Analog Pro lower screws and edge-lit LCD.
+Source: e23645f0a58f78fd032e106c9154a53fb347295d
