@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
 // All hardware details are vector-painted; no bitmap textures or asset decoding.
@@ -214,7 +215,7 @@ class MetalLevelMeter extends StatefulWidget {
   State<MetalLevelMeter> createState() => _MetalLevelMeterState();
 }
 
-class _MetalLevelMeterState extends State<MetalLevelMeter> with WidgetsBindingObserver {
+class _MetalLevelMeterState extends State<MetalLevelMeter> with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   static const _channel = MethodChannel('audioxpert/soundboard_support');
   int get _binMs => widget.flight ? 25 : 50;
   int get _windowMs => _binMs * 160;
@@ -222,6 +223,12 @@ class _MetalLevelMeterState extends State<MetalLevelMeter> with WidgetsBindingOb
   final _windows = <(String, int), List<double>>{};
   final _failed = <(String, int), DateTime>{};
   final _level = ValueNotifier<int>(0);
+  final _flightLevel = ValueNotifier<double>(0);
+  late final Ticker _flightTicker;
+  Duration _lastFrame = Duration.zero;
+  double _flightTarget = 0;
+  double _flightEnvelope = 0;
+  static const _flightThresholds = [-40.0, -32.0, -26.0, -21.0, -17.0, -14.0, -11.0, -8.5, -6.0, -4.0, -2.0, -.5];
   Timer? _timer;
   bool _busy = false;
   bool _foreground = true;
@@ -231,6 +238,7 @@ class _MetalLevelMeterState extends State<MetalLevelMeter> with WidgetsBindingOb
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _flightTicker = createTicker(_animateFlight);
     final state = WidgetsBinding.instance.lifecycleState;
     _foreground = state == null || state == AppLifecycleState.resumed;
     _sync();
@@ -241,6 +249,7 @@ class _MetalLevelMeterState extends State<MetalLevelMeter> with WidgetsBindingOb
     if (oldWidget.flight != widget.flight) {
       _timer?.cancel(); _timer = null;
       _windows.clear(); _failed.clear(); _envelope = 0; _source = null; _level.value = 0;
+      _resetFlight();
     }
     _sync();
   }
@@ -254,8 +263,48 @@ class _MetalLevelMeterState extends State<MetalLevelMeter> with WidgetsBindingOb
     _windows.clear();
     _failed.clear();
   }
+  void _resetFlight() {
+    _flightTicker.stop();
+    _lastFrame = Duration.zero;
+    _flightTarget = 0;
+    _flightEnvelope = 0;
+    _flightLevel.value = 0;
+  }
+
+  // Follow decoded source PCM, interpolating LED brightness at display refresh
+  // rate. Fast attack preserves transients; slower release avoids flicker.
+  void _animateFlight(Duration elapsed) {
+    if (!widget.flight || !_foreground || !widget.running) return;
+    final dt = ((elapsed - _lastFrame).inMicroseconds / 1000000).clamp(0.0, .05).toDouble();
+    _lastFrame = elapsed;
+    if (dt <= 0) return;
+    final tau = _flightTarget > _flightEnvelope ? .022 : .095;
+    _flightEnvelope += (_flightTarget - _flightEnvelope) * (1 - math.exp(-dt / tau));
+    final db = _flightEnvelope > .0001 ? 20 * math.log(_flightEnvelope) / math.ln10 : -80.0;
+    double level = 0;
+    if (db >= _flightThresholds.last) {
+      level = 12;
+    } else if (db > -48) {
+      if (db < _flightThresholds.first) {
+        level = (db + 48) / 8;
+      } else {
+        for (var i = 0; i < _flightThresholds.length - 1; i++) {
+          if (db < _flightThresholds[i + 1]) {
+            level = i + 1 + (db - _flightThresholds[i]) / (_flightThresholds[i + 1] - _flightThresholds[i]);
+            break;
+          }
+        }
+      }
+    }
+    if (level == 0 || (level - _flightLevel.value).abs() >= .005) _flightLevel.value = level;
+  }
+
   void _sync() {
     if (widget.running && _foreground) {
+      if (widget.flight && !_flightTicker.isActive) {
+        _lastFrame = Duration.zero;
+        _flightTicker.start();
+      }
       if (_timer == null) {
         _timer = Timer.periodic(Duration(milliseconds: _binMs), (_) => _tick());
         _tick();
@@ -266,6 +315,7 @@ class _MetalLevelMeterState extends State<MetalLevelMeter> with WidgetsBindingOb
       _envelope = 0;
       _source = null;
       _level.value = 0;
+      _resetFlight();
     }
   }
   Future<void> _load((String, int) key) async {
@@ -301,6 +351,9 @@ class _MetalLevelMeterState extends State<MetalLevelMeter> with WidgetsBindingOb
       _envelope = 0;
       _level.value = 0;
       _source = null;
+      _flightTarget = 0;
+      _flightEnvelope = 0;
+      _flightLevel.value = 0;
       return;
     }
     // Use the strongest available source in mix mode, not a fabricated
@@ -331,16 +384,22 @@ class _MetalLevelMeterState extends State<MetalLevelMeter> with WidgetsBindingOb
     }
     final request = missing ?? ahead;
     if (request != null && !_busy) unawaited(_load(request));
-    // Immediate attack and short release emphasize beats without jitter.
-    _envelope = amplitude >= _envelope ? amplitude : math.max(amplitude, _envelope * (widget.flight ? .42 : .62));
+    if (widget.flight) {
+      _flightTarget = amplitude.clamp(0.0, 1.0).toDouble();
+      return;
+    }
+    // Keep the original Analog Pro response unchanged.
+    _envelope = amplitude >= _envelope ? amplitude : math.max(amplitude, _envelope * .62);
     final db = _envelope > 0.0001 ? 20 * math.log(_envelope) / math.ln10 : -80.0;
-    final thresholds = widget.flight ? const [-40, -32, -26, -21, -17, -14, -11, -8.5, -6, -4, -2, -.5] : const [-36, -30, -24, -20, -16, -13, -10, -8, -6, -4, -2, -.5];
+    const thresholds = [-36, -30, -24, -20, -16, -13, -10, -8, -6, -4, -2, -.5];
     _level.value = thresholds.where((threshold) => db >= threshold).length;
   }
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
+    _flightTicker.dispose();
+    _flightLevel.dispose();
     _level.dispose();
     _windows.clear();
     super.dispose();
@@ -348,7 +407,7 @@ class _MetalLevelMeterState extends State<MetalLevelMeter> with WidgetsBindingOb
   @override
   Widget build(BuildContext context) => RepaintBoundary(
     child: widget.flight ? Semantics(label: 'Two synchronized source audio level dots', child: Column(mainAxisSize: MainAxisSize.min, children: [
-      SizedBox(width: 31, height: 76, child: CustomPaint(painter: _FlightDotPainter(_level))),
+      SizedBox(width: 31, height: 76, child: CustomPaint(painter: _FlightDotPainter(_flightLevel))),
       const SizedBox(height: 3),
       const SizedBox(width: 31, child: Row(mainAxisAlignment: MainAxisAlignment.spaceAround, children: [Text('L', style: TextStyle(fontSize: 8, height: 1, color: Color(0xffcccccc))), Text('R', style: TextStyle(fontSize: 8, height: 1, color: Color(0xffcccccc)))])),
     ])) : Semantics(label: 'Source audio level meter', child: Column(
@@ -396,18 +455,22 @@ class _MetalMeterPainter extends CustomPainter {
 
 class _FlightDotPainter extends CustomPainter {
   _FlightDotPainter(this.level):super(repaint:level);
-  final ValueNotifier<int> level;
+  final ValueNotifier<double> level;
   @override void paint(Canvas c, Size size){
     final p=Paint();
     c.drawRRect(RRect.fromRectAndRadius(Offset.zero & size,const Radius.circular(2)),p..color=const Color(0xff080a09));
     for(final x in [3.0,18.0]){
       for(int i=0;i<12;i++){
         final r=Rect.fromLTWH(x,3.0+(11-i)*6.0,10,4);
-        final on=level.value==i+1;
+        final distance = level.value - (i + 1);
+        final main = math.max(0.0, 1.0 - distance.abs());
+        final trail = distance > 0 ? .32 * math.exp(-distance * .42) : 0.0;
+        final intensity = level.value > 0 ? math.max(main, trail).clamp(0.0, 1.0).toDouble() : 0.0;
         final colors=i>=10?const [Color(0xffffaf9a),Color(0xffef3022)]:i>=8?const [Color(0xfffff5a1),Color(0xfff6c525)]:const [Color(0xffc1ffac),Color(0xff5ae73b),Color(0xff22952c)];
         final base=i>=10?const Color(0xff351918):i>=8?const Color(0xff332a13):const Color(0xff17281b);
         p.color=base;
-        p.shader=on?LinearGradient(begin:Alignment.topCenter,end:Alignment.bottomCenter,colors:colors).createShader(r):null;
+        p.shader = intensity > .005 ? LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
+          colors: colors.map((color) => Color.lerp(base, color, intensity)!).toList(growable: false)).createShader(r) : null;
         c.drawRRect(RRect.fromRectAndRadius(r,const Radius.circular(1)),p);
         p.shader=null;
       }
