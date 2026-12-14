@@ -2977,7 +2977,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     final playingBefore = banks.take(position).any((bank) => playingBanks.contains(bank.id));
     final playingAfter = banks.skip(position + 1).any((bank) => playingBanks.contains(bank.id));
     return Padding(
-      padding: const EdgeInsets.fromLTRB(5, 0, 5, 8),
+      padding: EdgeInsets.fromLTRB(metal ? 12 : 5, 0, metal ? 12 : 5, 8),
       child: Row(children: [
         bankKey(flight ? Icons.arrow_left : Icons.chevron_left,
           playingBefore ? 'Previous bank. Audio playing in earlier banks' : 'Previous bank',
