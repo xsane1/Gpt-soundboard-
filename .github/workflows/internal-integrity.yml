@@ -1,0 +1,247 @@
+name: Internal Integrity AAB
+on:
+  push:
+    branches: [premium-tools-test]
+    paths: ['.github/internal-integrity-request.txt']
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.ref_name == 'premium-tools-test'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.2'
+      - name: Configure and report Flutter toolchain
+        run: |
+          flutter config --jdk-dir="$JAVA_HOME"
+          java -version
+          flutter --version
+          dart --version
+          flutter doctor -v || true
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Configure Gradle Maven Central mirror
+        run: |
+          set -euo pipefail
+          # Google hosts a public mirror of Maven Central. Use it before the
+          # plugin portal, whose redirects can also hit Central rate limits.
+          init_dir="${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+          mkdir -p "$init_dir"
+          cat > "$init_dir/soundboard-flutter-repositories.gradle" <<'GRADLE'
+          import org.gradle.api.artifacts.repositories.MavenArtifactRepository
+
+          def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
+          def redirectCentral = { repositories ->
+              repositories.all { repo ->
+                  if (repo instanceof MavenArtifactRepository &&
+                          repo.url != null &&
+                          repo.url.host in ['repo.maven.apache.org', 'repo1.maven.org']) {
+                      repo.setUrl(mirror)
+                  }
+              }
+          }
+          gradle.beforeSettings { settings ->
+              def plugins = settings.pluginManagement.repositories
+              redirectCentral(plugins)
+              // These entries are added before repositories declared in
+              // settings scripts, including Flutter's independent build.
+              plugins.maven { url = uri(mirror) }
+              plugins.google()
+              plugins.gradlePluginPortal()
+              redirectCentral(settings.dependencyResolutionManagement.repositories)
+          }
+          gradle.beforeProject { project ->
+              redirectCentral(project.buildscript.repositories)
+              redirectCentral(project.repositories)
+          }
+          GRADLE
+          echo "Using Google-hosted Maven Central mirror for Gradle dependencies."
+      - name: Install pinned Android SDK components
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          manager="$sdk_root/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$manager" ]; then
+            manager="$(find "$sdk_root/cmdline-tools" -type f -name sdkmanager -executable 2>/dev/null | sort -V | tail -n 1 || true)"
+          fi
+          if [ -z "$manager" ] || [ ! -x "$manager" ]; then
+            manager="$(command -v sdkmanager || true)"
+          fi
+          if [ -z "$manager" ] || [ ! -x "$manager" ]; then
+            echo "::error::Android SDK command-line tools not found under $sdk_root"
+            exit 1
+          fi
+          echo "ANDROID_HOME=$sdk_root" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk_root" >> "$GITHUB_ENV"
+          dirname "$manager" >> "$GITHUB_PATH"
+          echo "Using SDK manager: $manager"
+          "$manager" --sdk_root="$sdk_root" --version
+          "$manager" --sdk_root="$sdk_root" 'platforms;android-36' 'build-tools;35.0.0' 'build-tools;36.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
+      - name: Prepare Play upload signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.PLAY_KEYSTORE_BASE64 }}
+          PLAY_KEYSTORE_PASSWORD: ${{ secrets.PLAY_KEYSTORE_PASSWORD }}
+          PLAY_KEY_ALIAS: ${{ secrets.PLAY_KEY_ALIAS }}
+          PLAY_KEY_PASSWORD: ${{ secrets.PLAY_KEY_PASSWORD }}
+          ADMOB_APP_ID: ${{ vars.ADMOB_APP_ID || 'ca-app-pub-2773244009790944~6205847392' }}
+          ADMOB_BANNER_ID: ${{ vars.ADMOB_BANNER_ID || 'ca-app-pub-2773244009790944/4701194033' }}
+          VERSION_CODE: '9'
+        run: |
+          set -euo pipefail
+          for key in KEYSTORE_BASE64 PLAY_KEYSTORE_PASSWORD PLAY_KEY_ALIAS PLAY_KEY_PASSWORD ADMOB_APP_ID ADMOB_BANNER_ID VERSION_CODE; do
+            if [ -z "${!key:-}" ]; then
+              echo "::error::Missing $key for signed Play build"
+              exit 1
+            fi
+          done
+          [[ "$VERSION_CODE" =~ ^[1-9][0-9]{0,9}$ ]] && (( VERSION_CODE > 2 && VERSION_CODE <= 2100000000 )) || { echo "::error::Supply a new valid version code greater than 2"; exit 1; }
+          [[ "$ADMOB_APP_ID" =~ ^ca-app-pub-[0-9]{16}~[0-9]{10}$ ]] && [[ "$ADMOB_APP_ID" != ca-app-pub-3940256099942544~* ]] || { echo "::error::Set a production AdMob app ID"; exit 1; }
+          [[ "$ADMOB_BANNER_ID" =~ ^ca-app-pub-[0-9]{16}/[0-9]{10}$ ]] && [[ "$ADMOB_BANNER_ID" != ca-app-pub-3940256099942544/* ]] || { echo "::error::Set a production banner ad unit ID"; exit 1; }
+          umask 077
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/soundboard-upload.jks"
+          echo "PLAY_KEYSTORE_PATH=$RUNNER_TEMP/soundboard-upload.jks" >> "$GITHUB_ENV"
+          echo "SOUNDBOARD_PLAY_BUILD=1" >> "$GITHUB_ENV"
+          # Export only the public certificate of the persistent upload key.
+          keytool -exportcert -rfc -keystore "$RUNNER_TEMP/soundboard-upload.jks" \
+            -storepass:env PLAY_KEYSTORE_PASSWORD -alias "$PLAY_KEY_ALIAS" \
+            -file upload_certificate.pem
+          keytool -printcert -file upload_certificate.pem > upload_certificate_fingerprints.txt
+      - name: Generate Android platform
+        env:
+          PLAY_KEYSTORE_PASSWORD: ${{ secrets.PLAY_KEYSTORE_PASSWORD }}
+          PLAY_KEY_ALIAS: ${{ secrets.PLAY_KEY_ALIAS }}
+          PLAY_KEY_PASSWORD: ${{ secrets.PLAY_KEY_PASSWORD }}
+          ADMOB_APP_ID: ${{ vars.ADMOB_APP_ID || 'ca-app-pub-2773244009790944~6205847392' }}
+          FIREBASE_GOOGLE_SERVICES_JSON: ${{ secrets.FIREBASE_GOOGLE_SERVICES_JSON }}
+          PLAY_APP_SIGNING_SHA256: ${{ vars.PLAY_APP_SIGNING_SHA256 }}
+        run: |
+          cp lib/main.dart /tmp/soundpad-main.dart
+          cp pubspec.yaml /tmp/soundpad-pubspec.yaml
+          flutter create --no-pub --platforms=android --org com.audioxpert --project-name soundpad .
+          cp /tmp/soundpad-main.dart lib/main.dart
+          cp /tmp/soundpad-pubspec.yaml pubspec.yaml
+          rm -f test/widget_test.dart
+          python3 scripts/configure_android_ads.py
+          grep -F 'id("com.android.application") version "9.3.1"' android/settings.gradle.kts
+          grep -F 'android.builtInKotlin=false' android/gradle.properties
+          grep -F 'android.newDsl=false' android/gradle.properties
+          printf '\norg.gradle.java.home=%s\n' "$JAVA_HOME" >> android/gradle.properties
+          (cd android && ./gradlew --version)
+      - name: Resolve and record dependencies
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # flutter create can generate a lockfile for the template, not our app.
+          # Only trust a checked-in lock or an artifact matching our pinned pubspec.
+          if git ls-files --error-unmatch pubspec.lock >/dev/null 2>&1; then
+            git show HEAD:pubspec.lock > pubspec.lock
+            flutter pub get --enforce-lockfile
+          else
+            rm -f pubspec.lock
+            deps_dir="$(mktemp -d)"
+            if gh release download --repo "$GITHUB_REPOSITORY" --pattern pubspec.lock --pattern pubspec.sha256 --dir "$deps_dir" &&
+               sha256sum --check "$deps_dir/pubspec.sha256"; then
+              cp "$deps_dir/pubspec.lock" pubspec.lock
+            fi
+            rm -rf "$deps_dir"
+            # Resolve against the existing exact direct dependency pins.
+            # If a matching cached lock exists, pub get retains compatible entries.
+            flutter pub get
+            flutter pub get --enforce-lockfile
+          fi
+          sha256sum pubspec.yaml > pubspec.sha256
+          flutter pub deps --style=compact
+          grep -nE 'com.android.application|org.jetbrains.kotlin.android' android/settings.gradle.kts
+          cat android/gradle/wrapper/gradle-wrapper.properties
+      - name: Backend verdict regression tests
+        run: node --test security-backend/entitlements.test.mjs
+      - name: Analyze
+        run: flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings
+      - name: Build signed Google Play App Bundle
+        env:
+          PLAY_KEYSTORE_PASSWORD: ${{ secrets.PLAY_KEYSTORE_PASSWORD }}
+          PLAY_KEY_ALIAS: ${{ secrets.PLAY_KEY_ALIAS }}
+          PLAY_KEY_PASSWORD: ${{ secrets.PLAY_KEY_PASSWORD }}
+          ADMOB_BANNER_ID: ${{ vars.ADMOB_BANNER_ID || 'ca-app-pub-2773244009790944/4701194033' }}
+          ADMOB_REWARDED_ID: 'ca-app-pub-3940256099942544/5224354917'
+          VERSION_CODE: '9'
+        run: |
+          flutter build appbundle --release --no-pub --obfuscate --split-debug-info="$RUNNER_TEMP/soundboard-dart-symbols" --dart-define=USE_NEXT_GEN_SDK=true --build-number="$VERSION_CODE" --build-name=1.0.3 --dart-define=PREMIUM_INTEGRITY_TEST=true --dart-define=ADMOB_BANNER_ID=ca-app-pub-3940256099942544/6300978111 --dart-define="ADMOB_REWARDED_ID=$ADMOB_REWARDED_ID"
+          aab=build/app/outputs/bundle/release/app-release.aab
+          python3 scripts/check_native_alignment.py "$aab"
+          jarsigner -verify "$aab"
+          cp "$aab" SoundboardX-Internal-Integrity.aab
+          # Compare the AAB signer's certificate with the exported upload key.
+          python3 - <<'PY'
+          import hashlib, ssl, subprocess
+          from pathlib import Path
+          expected = ssl.PEM_cert_to_DER_cert(Path("upload_certificate.pem").read_text())
+          output = subprocess.check_output(
+              ["keytool", "-printcert", "-rfc", "-jarfile", "SoundboardX-Internal-Integrity.aab"],
+              text=True,
+          )
+          begin = "-----BEGIN CERTIFICATE-----"
+          end = "-----END CERTIFICATE-----"
+          start = output.index(begin)
+          stop = output.index(end, start) + len(end)
+          signer = ssl.PEM_cert_to_DER_cert(output[start:stop])
+          if hashlib.sha256(signer).digest() != hashlib.sha256(expected).digest():
+              raise SystemExit("AAB signer does not match the upload certificate")
+          print("Verified AAB signer matches upload certificate.")
+          PY
+          printf 'Package: com.soundboardx\nVersion code: %s\nCommit: %s\n' "$VERSION_CODE" "$GITHUB_SHA" > release-info.txt
+          sha256sum SoundboardX-Internal-Integrity.aab >> release-info.txt
+      - name: Verify Dart obfuscation symbols
+        run: |
+          set -euo pipefail
+          test -n "$(find "$RUNNER_TEMP/soundboard-dart-symbols" -type f -name '*.symbols' -print -quit)"
+      - name: Preserve Dart symbols in private repository
+        if: github.event.repository.private == true
+        uses: actions/upload-artifact@v4
+        with:
+          name: SoundboardX-Dart-Symbols
+          path: ${{ runner.temp }}/soundboard-dart-symbols/
+          retention-days: 30
+          if-no-files-found: error
+      - name: Verify and preserve R8 mapping
+        run: |
+          set -euo pipefail
+          mapping=build/app/outputs/mapping/release/mapping.txt
+          test -s "$mapping" || { echo "::error::Release R8 mapping.txt is missing"; exit 1; }
+          cp "$mapping" mapping.txt
+          if [ "play-aab" = "play-aab" ]; then
+            python3 - <<'PY'
+          import zipfile
+          from pathlib import Path
+          with zipfile.ZipFile("SoundboardX-Internal-Integrity.aab") as bundle:
+              entry = "BUNDLE-METADATA/com.android.tools.build.obfuscation/proguard.map"
+              if entry not in bundle.namelist():
+                  raise SystemExit("AAB is missing embedded R8 mapping")
+              if bundle.read(entry) != Path("mapping.txt").read_bytes():
+                  raise SystemExit("Embedded mapping differs from the release mapping")
+          print("Verified release R8 mapping is embedded in the AAB.")
+          PY
+          fi
+      - name: Upload signed Play release package
+        uses: actions/upload-artifact@v4
+        with:
+          name: SoundboardX-Internal-Integrity
+          path: |
+            SoundboardX-Internal-Integrity.aab
+            mapping.txt
+            upload_certificate.pem
+            upload_certificate_fingerprints.txt
+            release-info.txt
+          retention-days: 3
+          if-no-files-found: error
+      - name: Clean signing material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/soundboard-upload.jks"

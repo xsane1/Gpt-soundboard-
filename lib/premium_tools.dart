@@ -244,6 +244,7 @@ class PremiumReward {
 // This path stays disabled in all existing builds until a Play-distributed test.
 class PremiumServer {
   static const enabled = bool.fromEnvironment('PREMIUM_SERVER_ENABLED');
+  static const internalTest = bool.fromEnvironment('PREMIUM_INTEGRITY_TEST');
   static const _channel = MethodChannel('audioxpert/soundboard_support');
   static const _host = 'dawn-bird-cc6b.aslammohammad565.workers.dev';
   static bool _busy = false;
@@ -272,6 +273,21 @@ class PremiumServer {
         extended is! bool || !PremiumClock.available || PremiumClock.boot != boot ||
         start + remaining <= PremiumClock.nowMs) return null;
     return (until: start + remaining, extended: extended);
+  }
+
+  static Future<String> runIntegrityTest() async {
+    if (!internalTest || _busy) return 'Test unavailable.';
+    _busy = true;
+    try {
+      final proof = await _channel.invokeMapMethod<String, dynamic>('requestPremiumIntegrity', {'action': 'unlock'})
+          .timeout(const Duration(seconds: 65));
+      if (proof == null) return 'Google token unavailable. Check Play Store installation and internet.';
+      final result = await _post('/v1/internal-integrity-test', proof);
+      if (result?['passed'] == true && result?['premiumGrants'] == false) return 'PASS: Original Play app verified. No premium granted.';
+      if (result?['passed'] == false) return 'FAIL: Google integrity verdict did not meet requirements.';
+      return 'Test unavailable. Check backend or internet.';
+    } catch (_) { return 'Integrity test unavailable.'; }
+    finally { _busy = false; }
   }
 
   static Future<({int until, bool extended})?> recover() async {

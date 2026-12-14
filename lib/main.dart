@@ -565,6 +565,24 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   }
 
   Future<void> openPremium() async {
+    if (PremiumServer.internalTest) {
+      if (!audioIdle) { message('Stop all sounds before testing.'); return; }
+      final accepted = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+        title: const Text('Internal integrity test'),
+        content: const Text('Verify this Play Store installation with Google and the security server. No reward or premium access will be granted.'),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Run test'))],
+      ));
+      if (accepted != true || !mounted || !audioIdle) return;
+      message('Checking Play Integrity…');
+      final status = await PremiumServer.runIntegrityTest();
+      if (!mounted) return;
+      await showDialog<void>(context: context, builder: (ctx) => AlertDialog(
+        title: const Text('Integrity result'), content: Text(status),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK'))],
+      ));
+      return;
+    }
     if (!await PremiumClock.sync() || !mounted) {
       if (mounted) message('Could not verify the device timer. Try again.');
       return;

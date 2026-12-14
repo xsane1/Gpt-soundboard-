@@ -179,3 +179,24 @@ export async function integrityReadiness(request,env) {
   await env.DB.prepare("UPDATE security_diagnostics SET state=? WHERE revision=?").bind(state,revision).run();
   return json({check:revision,state,premiumGrants:false});
 }
+
+// Internal test only: no reward session or entitlement is created.
+// Fixed total cap limits Google API use even if this endpoint is abused.
+export async function integrityAppTest(request,env) {
+  if (LIVE_ENTITLEMENTS) return json({error:"not_found"},404);
+  if (request.method!=="POST") return json({error:"method"},405);
+  const p=await body(request);
+  if (!p || typeof p.installationSecret!=="string" || !SECRET.test(p.installationSecret) ||
+      typeof p.sessionId!=="string" || !ID.test(p.sessionId) ||
+      typeof p.integrityToken!=="string" || !p.integrityToken || p.integrityToken.length>28000) return json({error:"request"},400);
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS integrity_test_budget (revision TEXT PRIMARY KEY, used INTEGER NOT NULL)").run();
+  await env.DB.prepare("INSERT INTO integrity_test_budget(revision,used) VALUES('internal-v9',0) ON CONFLICT(revision) DO NOTHING").run();
+  const take=await env.DB.prepare("UPDATE integrity_test_budget SET used=used+1 WHERE revision='internal-v9' AND used<40").run();
+  if (take.meta.changes!==1) return json({error:"test_limit"},429);
+  try {
+    const c=config(env);
+    const requestHash=await hash("soundboardx:v1:session:"+p.installationSecret+":"+p.sessionId+":unlock");
+    const passed=await verify(env,c,p.integrityToken,requestHash);
+    return json({passed,premiumGrants:false});
+  } catch { return json({error:"verification_unavailable"},503); }
+}
