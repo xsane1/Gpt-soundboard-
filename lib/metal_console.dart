@@ -15,7 +15,9 @@ class MetalChassisPainter extends CustomPainter {
     // Stay above the rounded bottom corners and outside the ad content.
     for (final y in <double>[5, 85, 132, if (size.height >= 180) size.height - 20]) {
       if (y + 4 >= size.height || size.width < 100) continue;
-      for (final x in <double>[3.5, size.width - 3.5]) {
+      // Inset the two rows flanking the bank controls, leaving a clear gap.
+      final sideInset = (y == 85 || y == 132) ? 6.0 : 3.5;
+      for (final x in <double>[sideInset, size.width - sideInset]) {
         _screw(canvas, Offset(x, y));
       }
     }
