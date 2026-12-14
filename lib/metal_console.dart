@@ -11,8 +11,9 @@ class MetalChassisPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     // Keep the metal chassis smooth without an extra inner outline.
     if (size.width < 12 || size.height < 12) return;
-    // Only the header/bank chassis has screws, never the advertisement footer.
-    for (final y in <double>[5, 85, 132]) {
+    // Match the existing hardware with one screw on each lower side rail.
+    // Stay above the rounded bottom corners and outside the ad content.
+    for (final y in <double>[5, 85, 132, if (size.height >= 180) size.height - 20]) {
       if (y + 4 >= size.height || size.width < 100) continue;
       for (final x in <double>[3.5, size.width - 3.5]) {
         _screw(canvas, Offset(x, y));
