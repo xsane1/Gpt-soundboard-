@@ -33,7 +33,66 @@ public final class SoundboardEqDspTest {
         double rms = Math.sqrt(power / (RATE / 2));
         return 20 * Math.log10(rms / (4000 / Math.sqrt(2)));
     }
+    // Measure all three ranges simultaneously on the same mixed signal.
+    // This detects gain pumping or changes to unrelated ranges, rather than
+    // relying on a single isolated sine tone.
+    private static double[] mixedResponse(int rate, SoundboardEqDsp.Target settings) {
+        double[] frequencies = {50, 1000, 10000};
+        SoundboardEqDsp dsp = new SoundboardEqDsp();
+        dsp.configure(rate, 2, settings);
+        ByteBuffer in = bytes(rate * 4), out = bytes(rate * 4);
+        for (int i = 0; i < rate; i++) {
+            double sample = 0;
+            for (double hz : frequencies) sample += 2500 * Math.sin(2 * Math.PI * hz * i / rate);
+            in.putShort((short)Math.round(sample));
+            in.putShort((short)0);
+        }
+        in.flip();
+        dsp.process(in, out, settings);
+        check(!in.hasRemaining() && out.position() == rate * 4, "mixed signal frame count");
+        out.flip();
+        double[] real = new double[3], imaginary = new double[3];
+        for (int i = 0; i < rate; i++) {
+            short sample = out.getShort();
+            check(out.getShort() == 0, "mixed signal channel crosstalk");
+            if (i < rate / 2) continue;
+            for (int b = 0; b < 3; b++) {
+                double phase = 2 * Math.PI * frequencies[b] * i / rate;
+                real[b] += sample * Math.cos(phase);
+                imaginary[b] += sample * Math.sin(phase);
+            }
+        }
+        double[] gains = new double[3];
+        for (int b = 0; b < 3; b++)
+            gains[b] = 20 * Math.log10(Math.hypot(real[b], imaginary[b]) / (rate / 4.0 * 2500));
+        return gains;
+    }
+
+    private static void checkBandSeparation() {
+        for (int rate : new int[]{44100, 48000, 96000}) {
+            for (int band = 0; band < 3; band++) {
+                for (double gain : new double[]{-6, 6}) {
+                    SoundboardEqDsp.Target target = new SoundboardEqDsp.Target(
+                        band == 0 ? gain : 0, band == 1 ? gain : 0, band == 2 ? gain : 0);
+                    double[] result = mixedResponse(rate, target);
+                    for (int other = 0; other < 3; other++) {
+                        double expected = band == other ? gain : 0;
+                        double tolerance = band == other ? 0.5 : 0.2;
+                        check(Math.abs(result[other] - expected) < tolerance,
+                            "band separation: " + rate + " Hz, band " + band +
+                            ", gain " + gain + " dB, measured " + Arrays.toString(result));
+                    }
+                    if (rate == 48000)
+                        System.out.printf(java.util.Locale.ROOT,
+                            "Band %d at %+.0f dB => low %.3f, mid %.3f, high %.3f dB%n",
+                            band + 1, gain, result[0], result[1], result[2]);
+                }
+            }
+        }
+    }
+
     public static void main(String[] args) {
+        checkBandSeparation();
         SoundboardEqDsp dsp = new SoundboardEqDsp();
         dsp.configure(RATE, 2, SoundboardEqDsp.FLAT);
         ByteBuffer in = bytes(4096), out = bytes(4096);

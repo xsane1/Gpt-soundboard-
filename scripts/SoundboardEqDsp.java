@@ -24,8 +24,11 @@ final class SoundboardEqDsp {
     }
     static final Target FLAT = new Target(0, 0, 0);
 
+    // Musical console-style bands: independently controlled shelves and a bell.
+    static final double BASS_HZ = 150, MID_HZ = 1000, TREBLE_HZ = 4500;
+    static final double MID_Q = 1.1;
     private final Filter[] filters = {new Filter(), new Filter(), new Filter()};
-    private int rate, channels, remaining;
+    private int rate, channels;
     private Target target = FLAT;
 
     void configure(int sampleRate, int channelCount, Target settings) {
@@ -33,23 +36,28 @@ final class SoundboardEqDsp {
         channels = channelCount;
         for (Filter filter : filters) filter.reset(channelCount);
         target = settings;
-        remaining = 0;
-        setCoefficients(settings, 0);
-    }
-
-    private void setCoefficients(Target t, int frames) {
-        filters[0].update(coefficients(0, 150, t.bass), frames, t.bass != 0);
-        filters[1].update(coefficients(1, 1000, t.mid), frames, t.mid != 0);
-        filters[2].update(coefficients(2, 4500, t.treble), frames, t.treble != 0);
+        filters[0].update(coefficients(0, BASS_HZ, settings.bass), 0, settings.bass != 0);
+        filters[1].update(coefficients(1, MID_HZ, settings.mid), 0, settings.mid != 0);
+        filters[2].update(coefficients(2, TREBLE_HZ, settings.treble), 0, settings.treble != 0);
     }
 
     void setTarget(Target next) {
         if (next.same(target)) return;
+        Target previous = target;
         target = next;
-        // 25 ms coefficient ramp suppresses live slider clicks without
-        // waiting for a new decoder or recreating any audio effect.
-        remaining = Math.max(1, rate / 40);
-        setCoefficients(next, remaining);
+        // Only the changed band gets new coefficients/ramp. Other filters
+        // retain their settings and their own independent audio histories.
+        int frames = Math.max(1, rate / 40);
+        if (next.bass != previous.bass)
+            filters[0].update(coefficients(0, BASS_HZ, next.bass), frames, next.bass != 0);
+        if (next.mid != previous.mid)
+            filters[1].update(coefficients(1, MID_HZ, next.mid), frames, next.mid != 0);
+        if (next.treble != previous.treble)
+            filters[2].update(coefficients(2, TREBLE_HZ, next.treble), frames, next.treble != 0);
+    }
+
+    private boolean bypass() {
+        return !filters[0].active && !filters[1].active && !filters[2].active;
     }
 
     private double[] coefficients(int kind, double frequency, double gain) {
@@ -59,8 +67,8 @@ final class SoundboardEqDsp {
         double a = Math.pow(10, gain / 40);
         double b0, b1, b2, a0, a1, a2;
         if (kind == 1) {
-            // Wide bell around 1 kHz.
-            double alpha = sin / (2 * 0.8);
+            // Focused musical bell, limiting mid changes in deep bass/highs.
+            double alpha = sin / (2 * MID_Q);
             b0 = 1 + alpha * a;
             b1 = -2 * cos;
             b2 = 1 - alpha * a;
@@ -94,17 +102,14 @@ final class SoundboardEqDsp {
         setTarget(requested);
         input.order(ByteOrder.nativeOrder());
         output.order(ByteOrder.nativeOrder());
-        if (target.flat() && remaining == 0) {
+        if (bypass()) {
             output.put(input); // bit-exact bypass: no volume change whatsoever
             return;
         }
         int frameBytes = channels * 2;
         while (input.remaining() >= frameBytes) {
-            if (remaining > 0) {
-                for (Filter f : filters) f.advance();
-                if (--remaining == 0) for (Filter f : filters) f.finish();
-            }
-            if (target.flat() && remaining == 0) {
+            for (Filter f : filters) f.advance();
+            if (bypass()) {
                 output.put(input);
                 return;
             }
@@ -136,11 +141,13 @@ final class SoundboardEqDsp {
         final double[] step = new double[5];
         double[] z1, z2;
         boolean active, targetActive;
+        int remaining;
 
         void reset(int channels) {
             z1 = new double[channels];
             z2 = new double[channels];
             active = false;
+            remaining = 0;
             c[0] = 1;
             Arrays.fill(c, 1, 5, 0);
         }
@@ -153,15 +160,19 @@ final class SoundboardEqDsp {
             } else {
                 // Keep the filter active until the return-to-neutral ramp ends.
                 active = active || enabled;
+                remaining = frames;
                 for (int i = 0; i < 5; i++) step[i] = (end[i] - c[i]) / frames;
             }
         }
 
         void advance() {
+            if (remaining == 0) return;
             for (int i = 0; i < 5; i++) c[i] += step[i];
+            if (--remaining == 0) finish();
         }
 
         void finish() {
+            remaining = 0;
             System.arraycopy(end, 0, c, 0, 5);
             active = targetActive;
             if (!active) {
