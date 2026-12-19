@@ -44,6 +44,10 @@ String trimTime(int ms) {
 // Keep the waveform and the touchable cutting handles in separate lanes.
 const double _trimHandleLaneInset = 32;
 const double _trimHandleCenterInset = 19;
+// Extend the actual hit area above the narrow painted grip, without taking
+// extra waveform space. Touches in the ruler/lower lane never seek the cursor.
+const double _trimHandleTouchInset = 47;
+const double _trimCutLineTouchWidth = 12;
 
 List<double?> _trimHandleCenters(double startX, double endX, double width) {
   double? center(double x) {
@@ -61,6 +65,28 @@ List<double?> _trimHandleCenters(double startX, double endX, double width) {
     b = left + 32;
   }
   return [a, b];
+}
+
+// Pick a gesture owner once from its original touch-down point. Trim grips
+// and cut lines take priority over the marker, including when they overlap.
+String? _trimTouchTarget(double x, double y, double width, double height,
+    double startX, double endX) {
+  if (y >= height - _trimHandleTouchInset) {
+    final centers = _trimHandleCenters(startX, endX, width);
+    final a = centers[0], b = centers[1];
+    final startDistance = a == null ? double.infinity : (a - x).abs();
+    final endDistance = b == null ? double.infinity : (b - x).abs();
+    if (startDistance <= 28 || endDistance <= 28) {
+      return startDistance <= endDistance ? 'start' : 'end';
+    }
+    return null;
+  }
+  final leftDistance = (x - startX).abs();
+  final rightDistance = (x - endX).abs();
+  if (leftDistance <= _trimCutLineTouchWidth || rightDistance <= _trimCutLineTouchWidth) {
+    return leftDistance <= rightDistance ? 'start' : 'end';
+  }
+  return 'cursor';
 }
 
 class AudioTrimEditor extends StatefulWidget {
@@ -81,7 +107,8 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
   bool playRequested = false;
   int total = 0, start = 0, end = 0, position = 0;
   // The marking cursor is independent of the moving native playback clock.
-  // Only an explicit user seek/drag, pause or Reset changes this marker.
+  // Only an explicit user seek/drag, full-song Pause or Reset changes it.
+  // Trimming/preview controls must never write to this timestamp.
   int markerPosition = 0;
   int clipOffset = 0, clipEnd = 0;
   bool get rangePending => clipped && (clipOffset != start || clipEnd != end);
@@ -89,6 +116,8 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
   bool waveformLoading = true;
   bool draggingCursor = false;
   String? dragTarget;
+  Offset? waveTapDown;
+  int markerBeforeDrag = 0, startBeforeDrag = 0, endBeforeDrag = 0;
   double handleDragOriginX = 0;
   int handleDragOriginMs = 0;
   String? error;
@@ -242,8 +271,11 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
       await player.pause().timeout(const Duration(seconds: 4));
       if (stopOnly) {
         if (mounted) setState(() {
-          // Pausing captures the actual audible original-file timestamp.
-          markerPosition = position = absolutePlayerPosition;
+          position = absolutePlayerPosition;
+          // Explicit full-song Pause may mark the audible time. Stopping
+          // the selected clip (including after end-point edits) never moves
+          // the independently positioned cutting marker.
+          if (!selection) markerPosition = position;
         });
         return;
       }
@@ -299,7 +331,8 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
       }
     } catch (_) {
       if (mounted) setState(() {
-        markerPosition = position = absolutePlayerPosition;
+        position = absolutePlayerPosition;
+        // A failed seek must not unexpectedly replace the chosen marker.
         error = 'Could not seek audio.';
       });
     } finally {
@@ -408,19 +441,15 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
     if (begin) {
       final sx = start / span * width;
       final ex = end / span * width;
-      final centers = _trimHandleCenters(sx, ex, width);
-      final a = centers[0], b = centers[1];
-      final startDistance = a == null ? double.infinity : (a - x).abs();
-      final endDistance = b == null ? double.infinity : (b - x).abs();
-      if (y >= height - _trimHandleLaneInset) {
-        dragTarget = canEdit && (startDistance <= 24 || endDistance <= 24)
-            ? (startDistance <= endDistance ? 'start' : 'end') : null;
-        if (dragTarget != null) {
-          handleDragOriginX = x;
-          handleDragOriginMs = dragTarget == 'start' ? start : end;
-        }
-      } else {
-        dragTarget = 'cursor';
+      markerBeforeDrag = markerPosition;
+      startBeforeDrag = start;
+      endBeforeDrag = end;
+      // Lock the target for the whole gesture. Crossing the cursor, the
+      // other handle, or the waveform/ruler boundary cannot change it.
+      dragTarget = _trimTouchTarget(x, y, width, height, sx, ex);
+      if (dragTarget == 'start' || dragTarget == 'end') {
+        handleDragOriginX = x;
+        handleDragOriginMs = dragTarget == 'start' ? start : end;
       }
       draggingCursor = dragTarget == 'cursor';
     }
@@ -454,6 +483,27 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
     }
   }
 
+  void cancelDrag() {
+    final cursor = draggingCursor;
+    final range = dragTarget == 'start' || dragTarget == 'end';
+    waveTapDown = null;
+    draggingCursor = false;
+    dragTarget = null;
+    if (!mounted) return;
+    // A cancelled gesture (for example, scrolling) was not a deliberate
+    // seek. Restore its initial value instead of moving the marker.
+    if (cursor || range) {
+      setState(() {
+        if (cursor) markerPosition = markerBeforeDrag;
+        if (range) {
+          start = startBeforeDrag;
+          end = endBeforeDrag;
+        }
+      });
+    }
+    if (player.processingState == ProcessingState.completed) handleCompletion();
+  }
+
   Widget waveformView(double height) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
@@ -470,17 +520,25 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
         return GestureDetector(
           behavior: HitTestBehavior.opaque,
           dragStartBehavior: DragStartBehavior.down,
+          onTapDown: busy ? null : (event) => waveTapDown = event.localPosition,
           onTapUp: busy ? null : (event) {
-            final offset = event.localPosition;
+            // Flutter's up position can drift into a different lane. Use
+            // the original down position; a handle tap never seeks.
+            final offset = waveTapDown;
+            waveTapDown = null;
+            if (offset == null) return;
             dragWave(offset.dx, offset.dy, width, height, begin: true);
             finishDrag();
           },
-          onHorizontalDragStart: busy ? null : (event) =>
-            dragWave(event.localPosition.dx, event.localPosition.dy, width, height, begin: true),
+          onTapCancel: () => waveTapDown = null,
+          onHorizontalDragStart: busy ? null : (event) {
+            waveTapDown = null;
+            dragWave(event.localPosition.dx, event.localPosition.dy, width, height, begin: true);
+          },
           onHorizontalDragUpdate: busy ? null : (event) =>
             dragWave(event.localPosition.dx, event.localPosition.dy, width, height),
           onHorizontalDragEnd: (_) => finishDrag(),
-          onHorizontalDragCancel: finishDrag,
+          onHorizontalDragCancel: cancelDrag,
           child: SizedBox(height: height, width: width, child: CustomPaint(
             painter: _TrimWaveformPainter(waveform, total, start, end, markerPosition,
               0.0, span, dark, blue, green, red),
@@ -689,7 +747,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
             const SizedBox(height: 5),
             pointCard(false),
             const SizedBox(height: 3),
-            Text('Pause to mark · Use marker for exact cut\nTap time to edit · −/+ adjusts 10 ms',
+            Text('Pause full song to mark · Use marker for exact cut\nTap time to edit · −/+ adjusts 10 ms',
               textAlign: TextAlign.center, style: const TextStyle(fontSize: 10)),
           ],
           if (error != null) Padding(padding: const EdgeInsets.only(top: 4),
