@@ -394,9 +394,8 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
           (full != null && (start >= full || (end != null && end > full)))) {
         throw StateError('Trim range is outside the audio duration.');
       }
-      await player.setClip(start: Duration(milliseconds: start),
-        end: end == null ? null : Duration(milliseconds: end))
-          .timeout(const Duration(seconds: 8));
+      // Use exactly the same source and original-file bounds as the editor.
+      await loadTrimClip(player, pathFor(file), start, end);
     }
   }
 
