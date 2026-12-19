@@ -604,8 +604,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     final entry = await showDialog<PremiumEntry>(context: context, builder: (_) => SubscriptionPlansDialog(
       subscription: subscription, rewardedActive: rewardTimeValid,
       rewardedAvailable: false, hours: premiumHours,
-      onManage: () => unawaited(openSupportLink('manage-subscription')),
-      onPrivacy: () => unawaited(showPrivacyPolicy())));
+      onManage: () => unawaited(openSupportLink('manage-subscription'))));
     if (mounted && entry == PremiumEntry.access && premiumTimeValid) {
       await openPremium(skipPlanChooser: true);
     }
@@ -626,8 +625,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       final entry = await showDialog<PremiumEntry>(context: context, builder: (_) => SubscriptionPlansDialog(
         subscription: subscription, rewardedActive: rewardTimeValid,
         rewardedAvailable: rewardedEnabled && adsAllowed && !subscription.adFree && PremiumReward.available,
-        hours: premiumHours, onManage: () => unawaited(openSupportLink('manage-subscription')),
-        onPrivacy: () => unawaited(showPrivacyPolicy())));
+        hours: premiumHours, onManage: () => unawaited(openSupportLink('manage-subscription'))));
       if (!mounted || entry == null) return;
       if (entry == PremiumEntry.rewarded && !subscription.active && !rewardTimeValid) {
         if (premiumRewardBusy || subscription.adFree) return;

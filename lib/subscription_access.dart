@@ -615,11 +615,11 @@ enum PremiumEntry { rewarded, access }
 class SubscriptionPlansDialog extends StatefulWidget {
   const SubscriptionPlansDialog({super.key, required this.subscription,
     required this.rewardedActive, required this.rewardedAvailable, required this.hours,
-    required this.onManage, required this.onPrivacy});
+    required this.onManage});
   final SubscriptionAccess subscription;
   final bool rewardedActive, rewardedAvailable;
   final int hours;
-  final VoidCallback onManage, onPrivacy;
+  final VoidCallback onManage;
   @override State<SubscriptionPlansDialog> createState() => _SubscriptionPlansDialogState();
 }
 
@@ -679,9 +679,6 @@ class _SubscriptionPlansDialogState extends State<SubscriptionPlansDialog> {
                       child: CircularProgressIndicator(strokeWidth: 2, color: PremiumMembershipCard._gold))
                       : const Icon(Icons.refresh, size: 17),
                     label: const Text('Refresh membership')),
-                  TextButton(onPressed: widget.onPrivacy,
-                    style: TextButton.styleFrom(foregroundColor: PremiumMembershipCard._muted),
-                    child: const Text('Privacy policy')),
                 ]),
                 if (!s.checkingOwned && s.status != null &&
                     (s.status!.contains('unavailable') || s.status!.contains('Could not verify')))
@@ -700,8 +697,7 @@ class _SubscriptionPlansDialogState extends State<SubscriptionPlansDialog> {
         onWatch: s.checkingOwned || s.purchasing
           ? null : () => Navigator.pop(context, PremiumEntry.rewarded),
         onClose: () => Navigator.pop(context),
-        onManage: widget.onManage,
-        onPrivacy: widget.onPrivacy);
+        onManage: widget.onManage);
     });
   }
 }
@@ -713,13 +709,12 @@ class _SubscriptionPlansDialogState extends State<SubscriptionPlansDialog> {
 class _PremiumOfferPage extends StatelessWidget {
   const _PremiumOfferPage({required this.subscription, required this.rewardedActive,
     required this.rewardedAvailable, required this.hours, required this.onContinue,
-    required this.onWatch, required this.onClose, required this.onManage,
-    required this.onPrivacy});
+    required this.onWatch, required this.onClose, required this.onManage});
 
   final SubscriptionAccess subscription;
   final bool rewardedActive, rewardedAvailable;
   final int hours;
-  final VoidCallback onContinue, onClose, onManage, onPrivacy;
+  final VoidCallback onContinue, onClose, onManage;
   final VoidCallback? onWatch;
 
   static const _gold = Color(0xffffd700);
@@ -928,9 +923,6 @@ class _PremiumOfferPage extends StatelessWidget {
                     child: LinearProgressIndicator(color: _gold, backgroundColor: _line)),
                 if (s.status != null) Padding(padding: const EdgeInsets.only(top: 6),
                   child: Text(s.status!, style: type(12, color: _goldLight, height: 1.35))),
-                const Padding(padding: EdgeInsets.only(top: 8),
-                  child: Divider(height: 1, color: _line)),
-                Center(child: _footerAction('Privacy policy', onPrivacy)),
               ]),
           ),
         ),
