@@ -353,7 +353,7 @@ class SubscriptionAccess extends ChangeNotifier {
 }
 
 // Soundboard X membership UI. The hardware-style plate is an original
-// ruby burgundy / polished metallic gold design; the account information is real,
+// jet black / vivid polished yellow gold design; the account information is real,
 // verified subscription data, not decorative card numbers or fake prices.
 class PremiumMembershipCard extends StatelessWidget {
   const PremiumMembershipCard({super.key, required this.subscription,
@@ -364,11 +364,11 @@ class PremiumMembershipCard extends StatelessWidget {
   final String detailsLabel;
   final bool compact;
 
-  static const _gold = Color(0xffffdc7b);
-  static const _ink = Color(0xfffff3e1);
-  static const _muted = Color(0xffe5b9cd);
-  static const _panel = Color(0xff641d3d);
-  static const _line = Color(0xff8e3c58);
+  static const _gold = Color(0xffffd700);
+  static const _ink = Color(0xfff7f7fa);
+  static const _muted = Color(0xffb8b8bf);
+  static const _panel = Color(0xff17171a);
+  static const _line = Color(0xff303035);
 
   @override Widget build(BuildContext context) {
     final member = subscription.membership;
@@ -421,7 +421,7 @@ class PremiumMembershipCard extends StatelessWidget {
           ],
           if (member.gracePeriod) const Padding(padding: EdgeInsets.only(top: 10),
             child: Text('Update your payment method in Google Play to keep Premium.',
-              style: TextStyle(color: Color(0xffffca78), fontSize: 12, height: 1.4))),
+              style: TextStyle(color: Color(0xffffbf47), fontSize: 12, height: 1.4))),
         ]),
       ),
       SizedBox(height: compact ? 11 : 17),
@@ -430,13 +430,13 @@ class PremiumMembershipCard extends StatelessWidget {
       Container(
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: const Color(0xffffdf82), width: .8),
+          border: Border.all(color: const Color(0xffffdc22), width: .8),
           gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
-            colors: [Color(0xfffff0bd), Color(0xfff8d56f), Color(0xffba7b12), Color(0xffffe795), Color(0xffdfad3b)],
+            colors: [Color(0xfffff6a9), Color(0xffffd700), Color(0xffb8860b), Color(0xffffeb4d), Color(0xffe4b400)],
             stops: [0, .28, .55, .76, 1]),
-          boxShadow: const [BoxShadow(color: Color(0x45b77912), blurRadius: 9, offset: Offset(0, 2))]),
+          boxShadow: const [BoxShadow(color: Color(0x45d4a900), blurRadius: 9, offset: Offset(0, 2))]),
         child: FilledButton.icon(
-          style: FilledButton.styleFrom(backgroundColor: Colors.transparent, foregroundColor: const Color(0xff301a0d),
+          style: FilledButton.styleFrom(backgroundColor: Colors.transparent, foregroundColor: const Color(0xff0a0a0a),
             shadowColor: Colors.transparent, elevation: 0,
             minimumSize: const Size(0, 48), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
             textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800)),
@@ -444,7 +444,7 @@ class PremiumMembershipCard extends StatelessWidget {
           label: const Text('Open Premium Tools'))),
       const SizedBox(height: 8),
       OutlinedButton.icon(
-        style: OutlinedButton.styleFrom(foregroundColor: _ink, side: const BorderSide(color: Color(0xffdfb95e)),
+        style: OutlinedButton.styleFrom(foregroundColor: _ink, side: const BorderSide(color: Color(0xffd4a900)),
           backgroundColor: _panel, minimumSize: const Size(0, 46),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
         onPressed: onDetails, icon: const Icon(Icons.manage_accounts_outlined, size: 19, color: _gold),
@@ -462,13 +462,14 @@ class _MembershipPlate extends StatelessWidget {
   @override Widget build(BuildContext context) {
     const gold = PremiumMembershipCard._gold;
     const ink = PremiumMembershipCard._ink;
-    final indicator = member.gracePeriod ? const Color(0xffffca78) : const Color(0xffacffd0);
+    final indicator = member.gracePeriod ? const Color(0xffffbf47) : const Color(0xff93edaa);
     return Container(
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(21),
         gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
-          colors: [Color(0xffffec9c), Color(0xffaf7416), Color(0xffffdc7a), Color(0xffbf8421)]),
-        boxShadow: const [BoxShadow(color: Color(0x32000000), offset: Offset(0, 5), blurRadius: 12)]),
+          colors: [Color(0xfffff1a3), Color(0xffffd700), Color(0xffa97700), Color(0xffffe741), Color(0xffb58200)],
+          stops: [0, .23, .46, .68, 1]),
+        boxShadow: const [BoxShadow(color: Color(0x42000000), offset: Offset(0, 5), blurRadius: 12)]),
       padding: const EdgeInsets.all(1.1),
       child: ClipRRect(borderRadius: BorderRadius.circular(20), child: Stack(children: [
         const Positioned.fill(child: RepaintBoundary(child: CustomPaint(painter: _MembershipMetalPainter()))),
@@ -479,7 +480,7 @@ class _MembershipPlate extends StatelessWidget {
                 const Text('SOUNDBOARD X', style: TextStyle(color: gold, fontSize: 11,
                   fontWeight: FontWeight.w800, letterSpacing: 1.4)),
                 Container(
-                  decoration: BoxDecoration(color: member.gracePeriod ? const Color(0xff754225) : const Color(0xff263d32),
+                  decoration: BoxDecoration(color: member.gracePeriod ? const Color(0xff35250c) : const Color(0xff15291d),
                     borderRadius: BorderRadius.circular(20), border: Border.all(color: indicator.withAlpha(75))),
                   padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
                   child: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -505,7 +506,7 @@ class _MembershipPlate extends StatelessWidget {
             ]),
             SizedBox(height: compact ? 16 : 21),
             Container(height: 1, decoration: const BoxDecoration(gradient: LinearGradient(
-              colors: [Color(0xffaa7415), Color(0xfffce293), Color(0x00aa7415)]))),
+              colors: [Color(0xffa87e00), Color(0xffffdc22), Color(0x00a87e00)]))),
             const SizedBox(height: 12),
             Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
               const Icon(Icons.verified_rounded, size: 19, color: gold),
@@ -527,17 +528,17 @@ class _MembershipMetalPainter extends CustomPainter {
     if (size.isEmpty) return;
     final rect = Offset.zero & size;
     final base = const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
-      colors: [Color(0xff9a2c55), Color(0xff741f43), Color(0xff49152e), Color(0xff7b2548)],
+      colors: [Color(0xff222225), Color(0xff121214), Color(0xff080809), Color(0xff161618)],
       stops: [0, .35, .65, 1]).createShader(rect);
     canvas.drawRect(rect, Paint()..shader = base);
     final brush = Paint()..strokeWidth = .5;
     for (double y = 0; y < size.height; y += 2.7) {
       final alpha = 3 + (y.toInt() % 4);
-      brush.color = const Color(0xffffe1bf).withAlpha(alpha);
+      brush.color = const Color(0xffffffff).withAlpha(alpha);
       canvas.drawLine(Offset(0, y), Offset(size.width, y), brush);
     }
     final sheen = const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
-      colors: [Color(0x27ffdc91), Color(0x00ffdc91)], stops: [0, .78]).createShader(rect);
+      colors: [Color(0x20fff5cd), Color(0x00fff5cd)], stops: [0, .78]).createShader(rect);
     canvas.drawRect(rect, Paint()..shader = sheen);
   }
   @override bool shouldRepaint(covariant _MembershipMetalPainter oldDelegate) => false;
@@ -550,19 +551,19 @@ class _MembershipMedallion extends StatelessWidget {
     width: size, height: size, padding: const EdgeInsets.all(1.5),
     decoration: BoxDecoration(shape: BoxShape.circle,
       gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
-        colors: [Color(0xfffff2b4), Color(0xffb67814), Color(0xfff8d165), Color(0xffa86913)]),
-      boxShadow: const [BoxShadow(color: Color(0x38000000), offset: Offset(0, 4), blurRadius: 6)]),
+        colors: [Color(0xfffff7bb), Color(0xffa97800), Color(0xffffd700), Color(0xffb8860b)]),
+      boxShadow: const [BoxShadow(color: Color(0x50000000), offset: Offset(0, 4), blurRadius: 6)]),
     child: Container(decoration: const BoxDecoration(shape: BoxShape.circle,
       gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
-        colors: [Color(0xff603019), Color(0xff35152c)])),
+        colors: [Color(0xff222224), Color(0xff080809)])),
       padding: const EdgeInsets.all(5),
       child: Container(decoration: BoxDecoration(shape: BoxShape.circle,
-        border: Border.all(color: const Color(0xffeabf55), width: .8)),
+        border: Border.all(color: const Color(0xffffd700), width: .8)),
         child: ShaderMask(
           blendMode: BlendMode.srcIn,
           shaderCallback: (bounds) => const LinearGradient(
             begin: Alignment.topCenter, end: Alignment.bottomCenter,
-            colors: [Color(0xfffff5cc), Color(0xffffd967), Color(0xffb57914), Color(0xffffe89a)],
+            colors: [Color(0xfffff8bb), Color(0xffffd700), Color(0xffb8860b), Color(0xffffe23b)],
             stops: [0, .38, .67, 1]).createShader(bounds),
           child: Icon(Icons.workspace_premium_rounded, size: size * .50, color: Colors.white)))));
 }
@@ -577,7 +578,7 @@ class _MembershipBenefitTile extends StatelessWidget {
       border: Border.all(color: PremiumMembershipCard._line), borderRadius: BorderRadius.circular(13)),
     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Container(width: 34, height: 34, decoration: BoxDecoration(
-        color: const Color(0xff842c4c), borderRadius: BorderRadius.circular(10)),
+        color: const Color(0xff292100), borderRadius: BorderRadius.circular(10)),
         child: Icon(icon, size: 19, color: PremiumMembershipCard._gold)),
       const SizedBox(height: 9),
       Text(title, style: const TextStyle(color: PremiumMembershipCard._ink,
@@ -597,7 +598,7 @@ class _MembershipInfoRow extends StatelessWidget {
   final Color valueColor;
   @override Widget build(BuildContext context) => Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
     Container(width: 33, height: 33,
-      decoration: BoxDecoration(color: const Color(0xff762646), borderRadius: BorderRadius.circular(9)),
+      decoration: BoxDecoration(color: const Color(0xff232326), borderRadius: BorderRadius.circular(9)),
       child: Icon(icon, size: 17, color: PremiumMembershipCard._gold)),
     const SizedBox(width: 10),
     Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -651,10 +652,10 @@ class _SubscriptionPlansDialogState extends State<SubscriptionPlansDialog> {
         // A paying member never sees the purchase/upsell UI.
         return Dialog(
           insetPadding: const EdgeInsets.symmetric(horizontal: 13, vertical: 15),
-          backgroundColor: const Color(0xff51162f),
+          backgroundColor: const Color(0xff080809),
           surfaceTintColor: Colors.transparent,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24),
-            side: const BorderSide(color: Color(0xff9b4b68))),
+            side: const BorderSide(color: Color(0xff3c3207))),
           child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 430),
             child: SingleChildScrollView(padding: const EdgeInsets.fromLTRB(15, 12, 15, 10),
               child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -662,7 +663,7 @@ class _SubscriptionPlansDialogState extends State<SubscriptionPlansDialog> {
                   const Expanded(child: Text('Your membership', style: TextStyle(
                     color: PremiumMembershipCard._ink, fontSize: 20, fontWeight: FontWeight.w800))),
                   IconButton(tooltip: 'Close', style: IconButton.styleFrom(
-                    backgroundColor: const Color(0xff762646), foregroundColor: PremiumMembershipCard._muted),
+                    backgroundColor: const Color(0xff232326), foregroundColor: PremiumMembershipCard._muted),
                     onPressed: () => Navigator.pop(context), icon: const Icon(Icons.close, size: 21)),
                 ]),
                 const SizedBox(height: 12),
@@ -673,7 +674,7 @@ class _SubscriptionPlansDialogState extends State<SubscriptionPlansDialog> {
                 Wrap(alignment: WrapAlignment.center, spacing: 8, runSpacing: 0, children: [
                   TextButton.icon(onPressed: s.checkingOwned ? null : () => unawaited(s.refresh(again: true)),
                     style: TextButton.styleFrom(foregroundColor: PremiumMembershipCard._muted,
-                      disabledForegroundColor: const Color(0xffb3819a)),
+                      disabledForegroundColor: const Color(0xff7c7c83)),
                     icon: s.checkingOwned ? const SizedBox(width: 15, height: 15,
                       child: CircularProgressIndicator(strokeWidth: 2, color: PremiumMembershipCard._gold))
                       : const Icon(Icons.refresh, size: 17),
