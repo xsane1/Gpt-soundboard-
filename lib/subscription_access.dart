@@ -352,117 +352,250 @@ class SubscriptionAccess extends ChangeNotifier {
   }
 }
 
-// The paid-member experience is intentionally distinct from the free
-// rewarded unlock card: graphite chassis, warm metallic accents, no buy CTA.
+// Soundboard X membership UI. The hardware-style plate is an original
+// layered charcoal / champagne design; the account information is real,
+// verified subscription data, not decorative card numbers or fake prices.
 class PremiumMembershipCard extends StatelessWidget {
   const PremiumMembershipCard({super.key, required this.subscription,
-    required this.onTools, required this.onDetails, this.detailsLabel = 'Membership details'});
+    required this.onTools, required this.onDetails, this.detailsLabel = 'Membership details',
+    this.compact = true});
   final SubscriptionAccess subscription;
   final VoidCallback onTools, onDetails;
   final String detailsLabel;
-  static const _gold = Color(0xffe8c77d);
-  static const _ink = Color(0xfff6f3e9);
-  static const _muted = Color(0xffbcb9b1);
+  final bool compact;
+
+  static const _gold = Color(0xffebce90);
+  static const _ink = Color(0xfff8f5ef);
+  static const _muted = Color(0xffbdbcb5);
+  static const _panel = Color(0xff20211f);
+  static const _line = Color(0xff383a34);
 
   @override Widget build(BuildContext context) {
     final member = subscription.membership;
     if (member == null) return const SizedBox.shrink();
-    final expiry = member.expiryLocal;
     final localizations = MaterialLocalizations.of(context);
+    final expiry = member.expiryLocal;
     final date = localizations.formatMediumDate(expiry);
     final time = localizations.formatTimeOfDay(TimeOfDay.fromDateTime(expiry),
         alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context));
-    final stateText = member.gracePeriod ? 'GRACE PERIOD' : 'ACTIVE';
-    final stateColor = member.gracePeriod ? const Color(0xffffc36c) : const Color(0xff92e5b2);
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: const Color(0xff8a754c)),
-        gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
-          colors: [Color(0xff35332f), Color(0xff191b1b), Color(0xff27231d)]),
-        boxShadow: const [BoxShadow(color: Color(0x26000000), blurRadius: 12, offset: Offset(0, 4))],
+    final renewalColor = member.gracePeriod ? const Color(0xffffbe75) :
+        member.autoRenew ? const Color(0xffa4e3b8) : _muted;
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      _MembershipPlate(member: member, compact: compact),
+      SizedBox(height: compact ? 10 : 16),
+      if (!compact) ...[
+        const Text('Included with your membership', style: TextStyle(color: _ink,
+          fontSize: 15, fontWeight: FontWeight.w700)),
+        const SizedBox(height: 10),
+        LayoutBuilder(builder: (context, constraints) {
+          final w = constraints.maxWidth < 260 ? constraints.maxWidth : (constraints.maxWidth - 9) / 2;
+          return Wrap(spacing: 9, runSpacing: 9, children: [
+            for (final item in const [
+              (Icons.block_rounded, 'Ad-free', 'No ads'),
+              (Icons.palette_outlined, 'Premium themes', 'All designs'),
+              (Icons.tune_rounded, 'Equalizer', 'Live audio control'),
+              (Icons.graphic_eq_rounded, 'Pitch & speed', 'Unlocked'),
+            ])
+              SizedBox(width: w, child: _MembershipBenefitTile(icon: item.$1,
+                title: item.$2, description: item.$3)),
+          ]);
+        }),
+        const SizedBox(height: 16),
+      ],
+      Container(
+        padding: EdgeInsets.symmetric(horizontal: 13, vertical: compact ? 11 : 13),
+        decoration: BoxDecoration(color: _panel, borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: _line)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (!compact) ...[
+            const Text('Subscription details', style: TextStyle(color: _ink,
+              fontWeight: FontWeight.w700, fontSize: 15)),
+            const SizedBox(height: 13),
+          ],
+          _MembershipInfoRow(icon: Icons.calendar_today_outlined,
+            label: member.autoRenew && !member.gracePeriod ? 'Current period ends' : 'Access valid until',
+            value: '$date · $time'),
+          const Padding(padding: EdgeInsets.symmetric(vertical: 10), child: Divider(color: _line, height: 1)),
+          _MembershipInfoRow(icon: Icons.autorenew_rounded, label: 'Renewal',
+            value: member.renewalLabel, valueColor: renewalColor),
+          if (!compact) ...[
+            const Padding(padding: EdgeInsets.symmetric(vertical: 10), child: Divider(color: _line, height: 1)),
+            const _MembershipInfoRow(icon: Icons.account_balance_wallet_outlined,
+              label: 'Billing', value: 'Google Play'),
+          ],
+          if (member.gracePeriod) const Padding(padding: EdgeInsets.only(top: 10),
+            child: Text('Update your payment method in Google Play to keep Premium.',
+              style: TextStyle(color: Color(0xffffbe75), fontSize: 12, height: 1.4))),
+        ]),
       ),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Container(width: 43, height: 43, decoration: BoxDecoration(
-            color: const Color(0xff332d21), borderRadius: BorderRadius.circular(13),
-            border: Border.all(color: const Color(0xffa58a52))),
-            child: const Icon(Icons.workspace_premium_rounded, size: 28, color: _gold)),
-          const SizedBox(width: 11),
-          const Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('SOUNDBOARD X', style: TextStyle(color: _gold, fontSize: 10, letterSpacing: 1.2, fontWeight: FontWeight.w700)),
-            SizedBox(height: 3),
-            Text('Premium Member', style: TextStyle(color: _ink, fontSize: 20, height: 1.15, fontWeight: FontWeight.w800)),
-          ])),
-        ]),
-        const SizedBox(height: 14),
-        Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center,
-          spacing: 8, runSpacing: 7, children: [
-            Text(member.planName, style: const TextStyle(color: _ink, fontSize: 16, fontWeight: FontWeight.w700)),
-            Container(padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-              decoration: BoxDecoration(color: stateColor.withAlpha(24), borderRadius: BorderRadius.circular(6)),
-              child: Text(stateText, style: TextStyle(color: stateColor, fontSize: 10, letterSpacing: .5, fontWeight: FontWeight.w800))),
-          ]),
-        const SizedBox(height: 12),
-        const Wrap(spacing: 10, runSpacing: 7, children: [
-          _PaidBenefit(Icons.block, 'Ad-free'),
-          _PaidBenefit(Icons.palette_outlined, 'All themes'),
-          _PaidBenefit(Icons.tune, 'Pitch · EQ · Speed'),
-        ]),
-        const Padding(padding: EdgeInsets.symmetric(vertical: 12), child: Divider(height: 1, color: Color(0xff545047))),
-        _MembershipRow(label: member.autoRenew && !member.gracePeriod ? 'Current period ends' : 'Access valid until',
-          value: '$date · $time'),
-        const SizedBox(height: 9),
-        _MembershipRow(label: 'Renewal', value: member.renewalLabel),
-        const SizedBox(height: 9),
-        const _MembershipRow(label: 'Billing', value: 'Google Play'),
-        if (member.gracePeriod) const Padding(padding: EdgeInsets.only(top: 9),
-          child: Text('Update your payment method in Google Play to keep Premium.',
-            style: TextStyle(color: Color(0xffffc36c), fontSize: 12))),
-        const SizedBox(height: 15),
-        FilledButton.icon(
-          style: FilledButton.styleFrom(backgroundColor: _gold, foregroundColor: const Color(0xff211c13),
-            minimumSize: const Size(0, 46), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))),
-          onPressed: onTools, icon: const Icon(Icons.tune, size: 18),
-          label: const Text('Open Premium Tools', style: TextStyle(fontWeight: FontWeight.w800))),
-        const SizedBox(height: 7),
-        OutlinedButton.icon(
-          style: OutlinedButton.styleFrom(foregroundColor: _gold, side: const BorderSide(color: Color(0xff8a754c)),
-            minimumSize: const Size(0, 44), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))),
-          onPressed: onDetails, icon: const Icon(Icons.manage_accounts_outlined, size: 18),
-          label: Text(detailsLabel)),
-      ]),
+      SizedBox(height: compact ? 11 : 17),
+      FilledButton.icon(
+        style: FilledButton.styleFrom(backgroundColor: _gold, foregroundColor: const Color(0xff272014),
+          minimumSize: const Size(0, 48), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800)),
+        onPressed: onTools, icon: const Icon(Icons.tune_rounded, size: 19),
+        label: const Text('Open Premium Tools')),
+      const SizedBox(height: 8),
+      OutlinedButton.icon(
+        style: OutlinedButton.styleFrom(foregroundColor: _ink, side: const BorderSide(color: Color(0xff5b5546)),
+          backgroundColor: _panel, minimumSize: const Size(0, 46),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
+        onPressed: onDetails, icon: const Icon(Icons.manage_accounts_outlined, size: 19, color: _gold),
+        label: Text(detailsLabel, style: const TextStyle(fontWeight: FontWeight.w600))),
+    ]);
+  }
+}
+
+// Matte-metal membership plate, with a restrained machined edge and the
+// actual membership status shown as a small indicator instead of a fake ID.
+class _MembershipPlate extends StatelessWidget {
+  const _MembershipPlate({required this.member, required this.compact});
+  final PremiumMembership member;
+  final bool compact;
+  @override Widget build(BuildContext context) {
+    const gold = PremiumMembershipCard._gold;
+    const ink = PremiumMembershipCard._ink;
+    final indicator = member.gracePeriod ? const Color(0xffffbe75) : const Color(0xffa2e7b9);
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(21),
+        gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
+          colors: [Color(0xffd4b879), Color(0xff645337), Color(0xffa18a55), Color(0xff4f4532)]),
+        boxShadow: const [BoxShadow(color: Color(0x38000000), offset: Offset(0, 5), blurRadius: 12)]),
+      padding: const EdgeInsets.all(1.1),
+      child: ClipRRect(borderRadius: BorderRadius.circular(20), child: Stack(children: [
+        const Positioned.fill(child: RepaintBoundary(child: CustomPaint(painter: _MembershipMetalPainter()))),
+        Padding(padding: EdgeInsets.all(compact ? 14 : 18), child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center,
+              runSpacing: 8, spacing: 12, children: [
+                const Text('SOUNDBOARD X', style: TextStyle(color: gold, fontSize: 11,
+                  fontWeight: FontWeight.w800, letterSpacing: 1.4)),
+                Container(
+                  decoration: BoxDecoration(color: const Color(0xff242822),
+                    borderRadius: BorderRadius.circular(20), border: Border.all(color: indicator.withAlpha(75))),
+                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Container(width: 7, height: 7, decoration: BoxDecoration(
+                      shape: BoxShape.circle, color: indicator,
+                      boxShadow: [BoxShadow(color: indicator.withAlpha(65), blurRadius: 6)])),
+                    const SizedBox(width: 6),
+                    Text(member.gracePeriod ? 'GRACE PERIOD' : 'ACTIVE',
+                      style: TextStyle(color: indicator, fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: .4)),
+                  ])),
+              ]),
+            SizedBox(height: compact ? 17 : 24),
+            Row(children: [
+              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('Premium', style: TextStyle(color: ink, fontSize: compact ? 29 : 36,
+                  height: 1.02, fontWeight: FontWeight.w800, letterSpacing: -.8)),
+                const SizedBox(height: 8),
+                Text(member.planName, style: const TextStyle(color: gold, fontSize: 15,
+                  fontWeight: FontWeight.w600, height: 1.2)),
+              ])),
+              const SizedBox(width: 10),
+              _MembershipMedallion(size: compact ? 62 : 76),
+            ]),
+            SizedBox(height: compact ? 16 : 21),
+            Container(height: 1, decoration: const BoxDecoration(gradient: LinearGradient(
+              colors: [Color(0xff6d5836), Color(0xffd6b978), Color(0x006d5836)]))),
+            const SizedBox(height: 12),
+            Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+              const Icon(Icons.verified_rounded, size: 19, color: gold),
+              const SizedBox(width: 8),
+              const Expanded(child: Text('Ad-free · All premium tools unlocked',
+                style: TextStyle(color: ink, fontSize: 12, fontWeight: FontWeight.w600, height: 1.4))),
+            ]),
+          ],
+        )),
+      ])),
     );
   }
 }
 
-class _PaidBenefit extends StatelessWidget {
-  const _PaidBenefit(this.icon, this.label);
-  final IconData icon;
-  final String label;
-  @override Widget build(BuildContext context) => Row(mainAxisSize: MainAxisSize.min, children: [
-    Icon(icon, size: 14, color: PremiumMembershipCard._gold),
-    const SizedBox(width: 4),
-    Text(label, style: const TextStyle(color: PremiumMembershipCard._muted, fontSize: 12, fontWeight: FontWeight.w600)),
-  ]);
+// A quiet brushed surface; no animation, large image, or repeated visual asset.
+class _MembershipMetalPainter extends CustomPainter {
+  const _MembershipMetalPainter();
+  @override void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final rect = Offset.zero & size;
+    final base = const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
+      colors: [Color(0xff373a36), Color(0xff1d201e), Color(0xff171917), Color(0xff302c23)],
+      stops: [0, .35, .65, 1]).createShader(rect);
+    canvas.drawRect(rect, Paint()..shader = base);
+    final brush = Paint()..strokeWidth = .5;
+    for (double y = 0; y < size.height; y += 2.7) {
+      final alpha = 3 + (y.toInt() % 4);
+      brush.color = Colors.white.withAlpha(alpha);
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), brush);
+    }
+    final sheen = const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
+      colors: [Color(0x12eed5a5), Color(0x00eed5a5)], stops: [0, .78]).createShader(rect);
+    canvas.drawRect(rect, Paint()..shader = sheen);
+  }
+  @override bool shouldRepaint(covariant _MembershipMetalPainter oldDelegate) => false;
 }
 
-class _MembershipRow extends StatelessWidget {
-  const _MembershipRow({required this.label, required this.value});
+class _MembershipMedallion extends StatelessWidget {
+  const _MembershipMedallion({required this.size});
+  final double size;
+  @override Widget build(BuildContext context) => Container(
+    width: size, height: size, padding: const EdgeInsets.all(1.5),
+    decoration: BoxDecoration(shape: BoxShape.circle,
+      gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
+        colors: [Color(0xffffe6b2), Color(0xff8c6e39), Color(0xffe2be78), Color(0xff76603a)]),
+      boxShadow: const [BoxShadow(color: Color(0x50000000), offset: Offset(0, 4), blurRadius: 6)]),
+    child: Container(decoration: const BoxDecoration(shape: BoxShape.circle,
+      gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
+        colors: [Color(0xff433828), Color(0xff221f17)])),
+      padding: const EdgeInsets.all(5),
+      child: Container(decoration: BoxDecoration(shape: BoxShape.circle,
+        border: Border.all(color: const Color(0xff8c774a), width: .8)),
+        child: Icon(Icons.workspace_premium_rounded, size: size * .50,
+          color: const Color(0xfff2d696)))));
+}
+
+class _MembershipBenefitTile extends StatelessWidget {
+  const _MembershipBenefitTile({required this.icon, required this.title, required this.description});
+  final IconData icon;
+  final String title, description;
+  @override Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.all(11),
+    decoration: BoxDecoration(color: PremiumMembershipCard._panel,
+      border: Border.all(color: PremiumMembershipCard._line), borderRadius: BorderRadius.circular(13)),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Container(width: 34, height: 34, decoration: BoxDecoration(
+        color: const Color(0xff332d23), borderRadius: BorderRadius.circular(10)),
+        child: Icon(icon, size: 19, color: PremiumMembershipCard._gold)),
+      const SizedBox(height: 9),
+      Text(title, style: const TextStyle(color: PremiumMembershipCard._ink,
+        fontSize: 13, fontWeight: FontWeight.w700, height: 1.2)),
+      const SizedBox(height: 3),
+      Text(description, style: const TextStyle(color: PremiumMembershipCard._muted,
+        fontSize: 11, height: 1.3)),
+    ]),
+  );
+}
+
+class _MembershipInfoRow extends StatelessWidget {
+  const _MembershipInfoRow({required this.icon, required this.label, required this.value,
+    this.valueColor = PremiumMembershipCard._ink});
+  final IconData icon;
   final String label, value;
-  @override Widget build(BuildContext context) => LayoutBuilder(builder: (_, constraints) {
-    final labelWidget = Text(label, style: const TextStyle(color: PremiumMembershipCard._muted, fontSize: 12));
-    final valueWidget = Text(value, style: const TextStyle(color: PremiumMembershipCard._ink, fontSize: 13, fontWeight: FontWeight.w700),
-      textAlign: constraints.maxWidth < 240 ? TextAlign.start : TextAlign.end);
-    return constraints.maxWidth < 240
-      ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [labelWidget, const SizedBox(height: 3), valueWidget])
-      : Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Expanded(flex: 2, child: labelWidget),
-        const SizedBox(width: 8),
-        Expanded(flex: 3, child: valueWidget),
-      ]);
-  });
+  final Color valueColor;
+  @override Widget build(BuildContext context) => Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+    Container(width: 33, height: 33,
+      decoration: BoxDecoration(color: const Color(0xff292b27), borderRadius: BorderRadius.circular(9)),
+      child: Icon(icon, size: 17, color: PremiumMembershipCard._gold)),
+    const SizedBox(width: 10),
+    Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(label, style: const TextStyle(color: PremiumMembershipCard._muted, fontSize: 11, height: 1.2)),
+      const SizedBox(height: 4),
+      Text(value, style: TextStyle(color: valueColor, fontSize: 13,
+        fontWeight: FontWeight.w700, height: 1.3)),
+    ])),
+  ]);
 }
 
 enum PremiumEntry { rewarded, access }
@@ -506,28 +639,43 @@ class _SubscriptionPlansDialogState extends State<SubscriptionPlansDialog> {
       if (s.active) {
         // A paying member never sees the purchase/upsell UI.
         return Dialog(
-          insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-          child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 420),
-            child: SingleChildScrollView(padding: const EdgeInsets.all(13),
+          insetPadding: const EdgeInsets.symmetric(horizontal: 13, vertical: 15),
+          backgroundColor: const Color(0xff161815),
+          surfaceTintColor: Colors.transparent,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24),
+            side: const BorderSide(color: Color(0xff414238))),
+          child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 430),
+            child: SingleChildScrollView(padding: const EdgeInsets.fromLTRB(15, 12, 15, 10),
               child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 Row(children: [
-                  const Expanded(child: Text('Your subscription', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800))),
-                  IconButton(tooltip: 'Close', onPressed: () => Navigator.pop(context), icon: const Icon(Icons.close)),
+                  const Expanded(child: Text('Your membership', style: TextStyle(
+                    color: PremiumMembershipCard._ink, fontSize: 20, fontWeight: FontWeight.w800))),
+                  IconButton(tooltip: 'Close', style: IconButton.styleFrom(
+                    backgroundColor: const Color(0xff292b27), foregroundColor: PremiumMembershipCard._muted),
+                    onPressed: () => Navigator.pop(context), icon: const Icon(Icons.close, size: 21)),
                 ]),
-                PremiumMembershipCard(subscription: s,
+                const SizedBox(height: 12),
+                PremiumMembershipCard(subscription: s, compact: false,
                   onTools: () => Navigator.pop(context, PremiumEntry.access),
                   onDetails: widget.onManage, detailsLabel: 'Manage subscription'),
-                const SizedBox(height: 7),
-                TextButton.icon(onPressed: s.checkingOwned ? null : () => unawaited(s.refresh(again: true)),
-                  icon: s.checkingOwned ? const SizedBox(width: 17, height: 17, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.refresh),
-                  label: const Text('Refresh membership')),
+                const SizedBox(height: 8),
+                Wrap(alignment: WrapAlignment.center, spacing: 8, runSpacing: 0, children: [
+                  TextButton.icon(onPressed: s.checkingOwned ? null : () => unawaited(s.refresh(again: true)),
+                    style: TextButton.styleFrom(foregroundColor: PremiumMembershipCard._muted,
+                      disabledForegroundColor: const Color(0xff8c8c85)),
+                    icon: s.checkingOwned ? const SizedBox(width: 15, height: 15,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: PremiumMembershipCard._gold))
+                      : const Icon(Icons.refresh, size: 17),
+                    label: const Text('Refresh membership')),
+                  TextButton(onPressed: widget.onPrivacy,
+                    style: TextButton.styleFrom(foregroundColor: PremiumMembershipCard._muted),
+                    child: const Text('Privacy policy')),
+                ]),
                 if (!s.checkingOwned && s.status != null &&
                     (s.status!.contains('unavailable') || s.status!.contains('Could not verify')))
-                  Padding(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  const Padding(padding: EdgeInsets.fromLTRB(7, 0, 7, 7),
                     child: Text('Your last verified access is still active. Reconnect to refresh membership details.',
-                      style: Theme.of(context).textTheme.bodySmall)),
-                TextButton(onPressed: widget.onPrivacy, child: const Text('Privacy policy')),
+                      textAlign: TextAlign.center, style: TextStyle(color: PremiumMembershipCard._muted, fontSize: 12))),
               ]))),
         );
       }
