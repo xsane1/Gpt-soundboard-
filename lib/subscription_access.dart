@@ -1,9 +1,36 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
+import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 import 'package:in_app_purchase/in_app_purchase.dart';
 import 'package:in_app_purchase_android/in_app_purchase_android.dart';
+
+// Display data comes only from a successful Google Play-backed verification.
+class PremiumMembership {
+  const PremiumMembership({required this.planId, required this.expiresAt,
+    required this.autoRenew, required this.state});
+  final String planId, state;
+  final int expiresAt;
+  final bool autoRenew;
+  String get planName => planId == SubscriptionAccess.yearly ? 'Yearly membership' : 'Monthly membership';
+  bool get gracePeriod => state == 'SUBSCRIPTION_STATE_IN_GRACE_PERIOD';
+  DateTime get expiryLocal => DateTime.fromMillisecondsSinceEpoch(expiresAt);
+  String get renewalLabel => gracePeriod ? 'Payment needs attention' : autoRenew ? 'Auto-renew on' : 'Auto-renew off';
+
+  static PremiumMembership? fromServer(Map<String, dynamic>? data) {
+    final plan = data?['basePlanId'];
+    final expiry = data?['expiresAt'];
+    final renew = data?['autoRenew'];
+    final state = data?['state'];
+    if (plan is! String || (plan != SubscriptionAccess.monthly && plan != SubscriptionAccess.yearly) ||
+        expiry is! int || expiry <= 0 || renew is! bool || state is! String ||
+        !const {'SUBSCRIPTION_STATE_ACTIVE','SUBSCRIPTION_STATE_IN_GRACE_PERIOD',
+          'SUBSCRIPTION_STATE_CANCELED'}.contains(state)) return null;
+    return PremiumMembership(planId: plan, expiresAt: expiry, autoRenew: renew, state: state);
+  }
+}
 
 // A verified subscription is independent of temporary rewarded-ad access.
 // Do not persist a mutable "isSubscribed" flag or trust a local purchase callback.
@@ -19,7 +46,9 @@ class SubscriptionAccess extends ChangeNotifier {
   final plans = <String, GooglePlayProductDetails>{};
   StreamSubscription<List<PurchaseDetails>>? _updates;
   Timer? _periodic, _purchaseTimeout;
-  int _validUntil = 0;
+  int _validUntil = 0, _clockAnchor = 0, _lastExpiryRefresh = -60000;
+  bool _everVerified = false, _nativeClockReady = false;
+  PremiumMembership? _membership;
   bool _lastActive = false, _disposed = false, _again = false, _initialChecking = false;
   Future<void>? _refreshing;
   bool loadingPlans = false, checkingOwned = false, purchasing = false;
@@ -32,17 +61,63 @@ class SubscriptionAccess extends ChangeNotifier {
         uri.path == '/v1/subscriptions/verify' ? uri : null;
   }
   bool get configured => Platform.isAndroid && endpoint != null;
-  bool get active => _clock.elapsedMilliseconds < _validUntil;
+  int get _nowMs => _clockAnchor + _clock.elapsedMilliseconds;
+  bool get active => _membership != null && _nowMs < _validUntil;
+  PremiumMembership? get membership => active ? _membership : null;
+
+  // Android elapsedRealtime includes deep sleep and cannot be lengthened by
+  // changing the calendar clock. Keep a monotonic fallback for a transient
+  // channel failure; on resume we synchronize before refreshing Play.
+  Future<void> _syncDeviceClock() async {
+    try {
+      final info = await const MethodChannel('audioxpert/soundboard_support')
+          .invokeMapMethod<String, dynamic>('getPremiumClock')
+          .timeout(const Duration(seconds: 1));
+      final elapsed = info?['elapsed'];
+      if (elapsed is! int || elapsed < 0 || _disposed) return;
+      final previous = _nowMs;
+      if (!_nativeClockReady) {
+        // A first synchronization changes the time coordinate, not the lease.
+        if (_validUntil > 0) _validUntil += elapsed - previous;
+        if (_lastExpiryRefresh >= 0) _lastExpiryRefresh += elapsed - previous;
+        _clockAnchor = elapsed;
+        _nativeClockReady = true;
+      } else {
+        _clockAnchor = math.max(previous, elapsed);
+      }
+      _clock..reset()..start();
+      tick();
+    } catch (_) {}
+  }
   // Only the short initial Play lookup and an actual owned-purchase check can
   // temporarily suppress free ad requests. Ordinary rewards never call the backend.
-  bool get adFree => active || checkingOwned || _initialChecking;
+  bool get adFree => active || _initialChecking || (checkingOwned && !_everVerified);
   void _emit() {
     if (_disposed) return;
     _lastActive = active;
     notifyListeners();
   }
   void tick() {
-    if (_lastActive != active) _emit();
+    final wasActive = _lastActive;
+    final isActive = active;
+    if (wasActive && !isActive) {
+      status = 'Premium access ended or needs re-verification.';
+      // Ads become eligible immediately. A failed/slow renewal check must
+      // never hold an expired ad-free flag open.
+      _emit();
+    } else if (wasActive != isActive) {
+      _emit();
+    }
+    if (_disposed || !configured || _refreshing != null ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
+    final now = _nowMs;
+    // Refresh near expiry, plus one prompt recheck when access ends. No
+    // high-frequency polling or per-ad network verification.
+    if ((wasActive && !isActive) || (isActive && _validUntil - now <= 30000 &&
+        now - _lastExpiryRefresh >= 30000)) {
+      _lastExpiryRefresh = now;
+      unawaited(refresh());
+    }
   }
   void start() {
     if (!configured || _updates != null) return;
@@ -175,6 +250,8 @@ class SubscriptionAccess extends ChangeNotifier {
   }
   Future<void> _refresh() async {
     try {
+      await _syncDeviceClock();
+      if (_disposed) return;
       final addition = _store.getPlatformAddition<InAppPurchaseAndroidPlatformAddition>();
       // A short local Play lookup before the first ad request avoids an ad flash
       // for known paid subscribers. Free users never wait for our backend.
@@ -185,6 +262,7 @@ class SubscriptionAccess extends ChangeNotifier {
           (p.status == PurchaseStatus.purchased || p.status == PurchaseStatus.restored)).toList();
       if (purchases.isEmpty) {
         _validUntil = 0;
+        _membership = null;
         if (!purchasing) status = result.pastPurchases.any((p) =>
           p.productID == productId && p.status == PurchaseStatus.pending)
           ? 'Payment pending. Premium starts after confirmation.' : null;
@@ -196,32 +274,41 @@ class SubscriptionAccess extends ChangeNotifier {
       _emit();
       // Only Google-issued purchase tokens are sent, via TLS; never audio or settings.
       var confirmed = 0;
+      PremiumMembership? confirmedMembership;
       var unavailable = false;
       for (final p in purchases) {
         final token = p.verificationData.serverVerificationData;
         if (token.isEmpty) continue;
-        final start = _clock.elapsedMilliseconds;
+        final start = _nowMs;
         final result = await _request(endpoint!, body: {'purchaseToken': token});
         if (_disposed) return;
         final remaining = result?['remainingMs'];
         if (result?['active'] == false) continue;
+        final membership = PremiumMembership.fromServer(result);
         if (result?['active'] != true || remaining is! int || remaining <= 0 ||
-            remaining > _maxLease.inMilliseconds) {
+            remaining > _maxLease.inMilliseconds || membership == null) {
           unavailable = true;
           continue;
         }
         final until = start + remaining;
-        if (until > confirmed) confirmed = until;
+        if (until > confirmed || (until == confirmed &&
+            membership.expiresAt > (confirmedMembership?.expiresAt ?? 0))) {
+          confirmed = until;
+          confirmedMembership = membership;
+        }
         // The backend acknowledges new verified purchases through the Play
         // Developer API. No local callback/ack can grant entitlement.
       }
-      if (confirmed > _clock.elapsedMilliseconds) {
+      if (confirmed > _nowMs && confirmedMembership != null) {
         _validUntil = confirmed;
+        _membership = confirmedMembership;
+        _everVerified = true;
         status = 'Premium subscription active.';
         purchasing = false;
         _purchaseTimeout?.cancel();
       } else if (!unavailable) {
         _validUntil = 0;
+        _membership = null;
         status = 'No active subscription found.';
       } else {
         status = 'Could not verify subscription. Try Restore purchases again.';
@@ -265,6 +352,119 @@ class SubscriptionAccess extends ChangeNotifier {
   }
 }
 
+// The paid-member experience is intentionally distinct from the free
+// rewarded unlock card: graphite chassis, warm metallic accents, no buy CTA.
+class PremiumMembershipCard extends StatelessWidget {
+  const PremiumMembershipCard({super.key, required this.subscription,
+    required this.onTools, required this.onDetails, this.detailsLabel = 'Membership details'});
+  final SubscriptionAccess subscription;
+  final VoidCallback onTools, onDetails;
+  final String detailsLabel;
+  static const _gold = Color(0xffe8c77d);
+  static const _ink = Color(0xfff6f3e9);
+  static const _muted = Color(0xffbcb9b1);
+
+  @override Widget build(BuildContext context) {
+    final member = subscription.membership;
+    if (member == null) return const SizedBox.shrink();
+    final expiry = member.expiryLocal;
+    final localizations = MaterialLocalizations.of(context);
+    final date = localizations.formatMediumDate(expiry);
+    final time = localizations.formatTimeOfDay(TimeOfDay.fromDateTime(expiry),
+        alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context));
+    final stateText = member.gracePeriod ? 'GRACE PERIOD' : 'ACTIVE';
+    final stateColor = member.gracePeriod ? const Color(0xffffc36c) : const Color(0xff92e5b2);
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xff8a754c)),
+        gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
+          colors: [Color(0xff35332f), Color(0xff191b1b), Color(0xff27231d)]),
+        boxShadow: const [BoxShadow(color: Color(0x26000000), blurRadius: 12, offset: Offset(0, 4))],
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Container(width: 43, height: 43, decoration: BoxDecoration(
+            color: const Color(0xff332d21), borderRadius: BorderRadius.circular(13),
+            border: Border.all(color: const Color(0xffa58a52))),
+            child: const Icon(Icons.workspace_premium_rounded, size: 28, color: _gold)),
+          const SizedBox(width: 11),
+          const Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('SOUNDBOARD X', style: TextStyle(color: _gold, fontSize: 10, letterSpacing: 1.2, fontWeight: FontWeight.w700)),
+            SizedBox(height: 3),
+            Text('Premium Member', style: TextStyle(color: _ink, fontSize: 20, height: 1.15, fontWeight: FontWeight.w800)),
+          ])),
+        ]),
+        const SizedBox(height: 14),
+        Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 8, runSpacing: 7, children: [
+            Text(member.planName, style: const TextStyle(color: _ink, fontSize: 16, fontWeight: FontWeight.w700)),
+            Container(padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+              decoration: BoxDecoration(color: stateColor.withAlpha(24), borderRadius: BorderRadius.circular(6)),
+              child: Text(stateText, style: TextStyle(color: stateColor, fontSize: 10, letterSpacing: .5, fontWeight: FontWeight.w800))),
+          ]),
+        const SizedBox(height: 12),
+        const Wrap(spacing: 10, runSpacing: 7, children: [
+          _PaidBenefit(Icons.block, 'Ad-free'),
+          _PaidBenefit(Icons.palette_outlined, 'All themes'),
+          _PaidBenefit(Icons.tune, 'Pitch · EQ · Speed'),
+        ]),
+        const Padding(padding: EdgeInsets.symmetric(vertical: 12), child: Divider(height: 1, color: Color(0xff545047))),
+        _MembershipRow(label: member.autoRenew && !member.gracePeriod ? 'Current period ends' : 'Access valid until',
+          value: '$date · $time'),
+        const SizedBox(height: 9),
+        _MembershipRow(label: 'Renewal', value: member.renewalLabel),
+        const SizedBox(height: 9),
+        const _MembershipRow(label: 'Billing', value: 'Google Play'),
+        if (member.gracePeriod) const Padding(padding: EdgeInsets.only(top: 9),
+          child: Text('Update your payment method in Google Play to keep Premium.',
+            style: TextStyle(color: Color(0xffffc36c), fontSize: 12))),
+        const SizedBox(height: 15),
+        FilledButton.icon(
+          style: FilledButton.styleFrom(backgroundColor: _gold, foregroundColor: const Color(0xff211c13),
+            minimumSize: const Size(0, 46), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))),
+          onPressed: onTools, icon: const Icon(Icons.tune, size: 18),
+          label: const Text('Open Premium Tools', style: TextStyle(fontWeight: FontWeight.w800))),
+        const SizedBox(height: 7),
+        OutlinedButton.icon(
+          style: OutlinedButton.styleFrom(foregroundColor: _gold, side: const BorderSide(color: Color(0xff8a754c)),
+            minimumSize: const Size(0, 44), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))),
+          onPressed: onDetails, icon: const Icon(Icons.manage_accounts_outlined, size: 18),
+          label: Text(detailsLabel)),
+      ]),
+    );
+  }
+}
+
+class _PaidBenefit extends StatelessWidget {
+  const _PaidBenefit(this.icon, this.label);
+  final IconData icon;
+  final String label;
+  @override Widget build(BuildContext context) => Row(mainAxisSize: MainAxisSize.min, children: [
+    Icon(icon, size: 14, color: PremiumMembershipCard._gold),
+    const SizedBox(width: 4),
+    Text(label, style: const TextStyle(color: PremiumMembershipCard._muted, fontSize: 12, fontWeight: FontWeight.w600)),
+  ]);
+}
+
+class _MembershipRow extends StatelessWidget {
+  const _MembershipRow({required this.label, required this.value});
+  final String label, value;
+  @override Widget build(BuildContext context) => LayoutBuilder(builder: (_, constraints) {
+    final labelWidget = Text(label, style: const TextStyle(color: PremiumMembershipCard._muted, fontSize: 12));
+    final valueWidget = Text(value, style: const TextStyle(color: PremiumMembershipCard._ink, fontSize: 13, fontWeight: FontWeight.w700),
+      textAlign: constraints.maxWidth < 240 ? TextAlign.start : TextAlign.end);
+    return constraints.maxWidth < 240
+      ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [labelWidget, const SizedBox(height: 3), valueWidget])
+      : Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Expanded(flex: 2, child: labelWidget),
+        const SizedBox(width: 8),
+        Expanded(flex: 3, child: valueWidget),
+      ]);
+  });
+}
+
 enum PremiumEntry { rewarded, access }
 
 class SubscriptionPlansDialog extends StatefulWidget {
@@ -279,28 +479,66 @@ class SubscriptionPlansDialog extends StatefulWidget {
 }
 
 class _SubscriptionPlansDialogState extends State<SubscriptionPlansDialog> {
+  late bool _lastActive;
   @override void initState() {
     super.initState();
+    _lastActive = widget.subscription.active;
+    widget.subscription.addListener(_onMembershipChange);
+    if (!_lastActive) _loadPlansAfterFrame();
+  }
+  void _loadPlansAfterFrame() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(widget.subscription.loadPlans());
+      if (mounted && !widget.subscription.active) unawaited(widget.subscription.loadPlans());
     });
+  }
+  void _onMembershipChange() {
+    final active = widget.subscription.active;
+    if (_lastActive && !active) _loadPlansAfterFrame();
+    _lastActive = active;
+  }
+  @override void dispose() {
+    widget.subscription.removeListener(_onMembershipChange);
+    super.dispose();
   }
   @override Widget build(BuildContext context) {
     final s = widget.subscription;
-    return AnimatedBuilder(animation: s, builder: (context, _) => AlertDialog(
+    return AnimatedBuilder(animation: s, builder: (context, _) {
+      if (s.active) {
+        // A paying member never sees the purchase/upsell UI.
+        return Dialog(
+          insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 420),
+            child: SingleChildScrollView(padding: const EdgeInsets.all(13),
+              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Row(children: [
+                  const Expanded(child: Text('Your subscription', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800))),
+                  IconButton(tooltip: 'Close', onPressed: () => Navigator.pop(context), icon: const Icon(Icons.close)),
+                ]),
+                PremiumMembershipCard(subscription: s,
+                  onTools: () => Navigator.pop(context, PremiumEntry.access),
+                  onDetails: widget.onManage, detailsLabel: 'Manage subscription'),
+                const SizedBox(height: 7),
+                TextButton.icon(onPressed: s.checkingOwned ? null : () => unawaited(s.refresh(again: true)),
+                  icon: s.checkingOwned ? const SizedBox(width: 17, height: 17, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.refresh),
+                  label: const Text('Refresh membership')),
+                if (!s.checkingOwned && s.status != null &&
+                    (s.status!.contains('unavailable') || s.status!.contains('Could not verify')))
+                  Padding(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    child: Text('Your last verified access is still active. Reconnect to refresh membership details.',
+                      style: Theme.of(context).textTheme.bodySmall)),
+                TextButton(onPressed: widget.onPrivacy, child: const Text('Privacy policy')),
+              ]))),
+        );
+      }
+      return AlertDialog(
       title: const Text('Soundboard X Premium'),
       content: SingleChildScrollView(child: Column(
         mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           const Text('No banner or rewarded ads. All premium themes, pitch, speed and EQ.'),
           const SizedBox(height: 14),
-          if (s.active) ...[
-            const ListTile(contentPadding: EdgeInsets.zero, leading: Icon(Icons.verified),
-              title: Text('Premium subscription active'), subtitle: Text('All paid benefits are unlocked.')),
-            FilledButton(onPressed: () => Navigator.pop(context, PremiumEntry.access),
-              child: const Text('Open Premium Tools')),
-            TextButton(onPressed: widget.onManage, child: const Text('Manage subscription')),
-          ] else ...[
+          ...[
             for (final plan in const [(SubscriptionAccess.monthly, 'Monthly', '₹29 / month', 'month'),
                 (SubscriptionAccess.yearly, 'Yearly', '₹199 / year', 'year')])
               Padding(padding: const EdgeInsets.only(bottom: 8), child: Card(
@@ -340,6 +578,7 @@ class _SubscriptionPlansDialogState extends State<SubscriptionPlansDialog> {
         ],
       )),
       actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close'))],
-    ));
+    );
+    });
   }
 }

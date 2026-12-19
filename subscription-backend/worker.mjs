@@ -45,10 +45,14 @@ export function entitlement(purchase, now, allowTests = false) {
     return {active:false,remainingMs:0};
   }
   let expiry = 0;
+  let selected = null;
   for (const line of purchase.lineItems || []) {
     if (line.productId !== PRODUCT || !PLANS.has(line.offerDetails?.basePlanId) || !line.autoRenewingPlan) continue;
     const time = Date.parse(line.expiryTime);
-    if (Number.isFinite(time) && time > expiry) expiry = time;
+    if (Number.isFinite(time) && time > expiry) {
+      expiry = time;
+      selected = line;
+    }
   }
   const remainingMs = Math.max(0, Math.min(MAX_LEASE, expiry-now));
   if (!remainingMs) return {active:false,remainingMs:0};
@@ -57,7 +61,12 @@ export function entitlement(purchase, now, allowTests = false) {
   if (!['ACKNOWLEDGEMENT_STATE_PENDING','ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED'].includes(acknowledgement)) {
     return {active:false,remainingMs:0};
   }
-  return {active:true,remainingMs};
+  // Expose the verified membership details separately from the short lease.
+  // The lease caps offline access, not the displayed monthly/yearly billing date.
+  return {active:true,remainingMs,basePlanId:selected.offerDetails.basePlanId,
+    expiresAt:expiry,autoRenew:purchase.subscriptionState!=='SUBSCRIPTION_STATE_CANCELED' &&
+      selected.autoRenewingPlan.autoRenewEnabled===true,
+    state:purchase.subscriptionState};
 }
 
 async function readToken(request) {

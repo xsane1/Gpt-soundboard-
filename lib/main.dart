@@ -624,7 +624,10 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         expires: DateTime.fromMillisecondsSinceEpoch(premiumUntil),
         initialHours: premiumHours, extensionHours: premiumExtendHours,
         extended: premiumExtended, onExtend: extendPremium,
-        subscribed: subscribed, paidActive: () => subscription.active, onManage: () {
+        subscribed: subscribed, paidActive: () => subscription.active,
+        paidPlan: () => subscription.membership?.planName,
+        paidExpiry: () => subscription.membership?.expiryLocal,
+        onManage: () {
           unawaited(openSupportLink('manage-subscription'));
         }));
     if (!mounted || result == null || !premiumTimeValid || stopping) return;
@@ -901,9 +904,13 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   }
 
   Widget premiumSetupCard(BuildContext sheetContext) {
-    final unlocked = premiumTimeValid;
-    final status = subscription.active ? 'Subscription active · Ad-free'
-        : unlocked ? 'Access active · ${premiumRemaining(DateTime.fromMillisecondsSinceEpoch(premiumUntil))}'
+    if (subscription.active) {
+      return PremiumMembershipCard(subscription: subscription,
+        onTools: () => Navigator.pop(sheetContext, 'premium-tools'),
+        onDetails: () => Navigator.pop(sheetContext, 'subscription'));
+    }
+    final unlocked = rewardTimeValid;
+    final status = unlocked ? 'Access active · ${premiumRemaining(DateTime.fromMillisecondsSinceEpoch(premiumUntil))}'
         : 'Subscribe or watch an optional ad';
     const white = Colors.white;
     return Material(
@@ -1021,9 +1028,14 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                     Icon(Icons.settings_outlined, color: dark
                         ? const Color(0xffa4b7d2) : const Color(0xff536783)),
                   ])),
-                premiumSetupCard(sheetContext),
-                setupRow(sheetContext, dark, Icons.workspace_premium_outlined, const Color(0xff4936bc),
-                  'Subscription', subscription.active ? 'Active · Manage plan' : 'Monthly or yearly · Ad-free', 'subscription'),
+                AnimatedBuilder(animation: subscription, builder: (_, __) => Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    premiumSetupCard(sheetContext),
+                    if (!subscription.active)
+                      setupRow(sheetContext, dark, Icons.workspace_premium_outlined, const Color(0xff4936bc),
+                        'Subscription', 'Monthly or yearly · Ad-free', 'subscription'),
+                  ],
+                )),
                 setupHeading('PERFORMANCE', dark),
                 SwitchListTile(
                   contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -3127,6 +3139,9 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
           // The fixed, non-interactive ad footer shares the outer hardware
           // chassis, but remains separated from the playable pad grid.
           // Allow for the chassis border and padding around the 320 dp ad.
+          // Confirmed membership alone removes the ad footer. At expiry the
+          // ordinary reserved banner space returns before an ad request, so
+          // subsequent banner callbacks never resize the playable pad grid.
           final reserveBanner = !subscription.active && Platform.isAndroid &&
               viewport.maxHeight >= 440 && boardWidth >= (flight ? 348 : 340);
           final enableBanner = adsAllowed && remoteAdsEnabled && !subscription.adFree;
@@ -3324,7 +3339,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                 ),
               );
             })),
-            if (premiumSession)
+            if (premiumSession || subscription.active)
               PremiumAccessStatus(expires: DateTime.fromMillisecondsSinceEpoch(premiumUntil),
                 metal: metal || flight, subscribed: subscription.active),
             if (reserveBanner) _BankBannerPlacement(enabled: enableBanner, showAd: ready),
