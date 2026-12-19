@@ -585,10 +585,11 @@ class _PremiumAppearanceDialogState extends State<PremiumAppearanceDialog> {
 }
 
 class PadEffectsDialog extends StatefulWidget {
-  const PadEffectsDialog({super.key, required this.initial, this.onChanged, this.live = false});
+  const PadEffectsDialog({super.key, required this.initial, this.onChanged,
+    this.live = false, this.repeating = false});
   final PadEffects initial;
   final ValueChanged<PadEffects>? onChanged;
-  final bool live;
+  final bool live, repeating;
   @override State<PadEffectsDialog> createState() => _PadEffectsDialogState();
 }
 class _PadEffectsDialogState extends State<PadEffectsDialog> {
@@ -619,7 +620,9 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
         TextButton(onPressed: () => changeEffects(() { bass = 0; mid = 3; treble = 1; }), child: const Text('Dialogue EQ')),
         TextButton(onPressed: () => changeEffects(() { pitch = 0; speed = 1; bass = 0; mid = 0; treble = 0; }), child: const Text('Reset')),
       ]),
-      Text(widget.live ? 'LIVE PREVIEW · Adjust the sliders to hear changes while this pad plays. Save the effects and pad settings to keep them. Cancel restores previous settings.' : 'Pitch and speed are independent. EQ uses smooth per-pad processing with peak protection. Save the effects and pad settings to keep changes.', style: const TextStyle(fontSize: 12)),
+      Text(widget.live ? (widget.repeating
+        ? 'LIVE PREVIEW · Repeats from the trim start while this editor is open. Save the effects and pad settings to keep them. Cancel restores previous settings.'
+        : 'LIVE PREVIEW · Adjust the sliders to hear changes while this pad plays. Save the effects and pad settings to keep them. Cancel restores previous settings.') : 'Pitch and speed are independent. EQ uses smooth per-pad processing with peak protection. Save the effects and pad settings to keep changes.', style: const TextStyle(fontSize: 12)),
     ])),
     actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
       FilledButton(onPressed: () => Navigator.pop(context, current), child: const Text('Save'))]);

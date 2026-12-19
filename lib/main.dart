@@ -239,6 +239,15 @@ class _PreparedPad {
       end == pad.trimEndMs && loop == pad.loop && volume == pad.volume;
 }
 
+// A temporary repeat is scoped to the exact pad/player/play ticket. It is
+// never written into Pad.loop or the board snapshot.
+class _EffectPreviewLoop {
+  const _EffectPreviewLoop(this.index, this.player, this.ticket, this.epoch, this.previousMode);
+  final int index, ticket, epoch;
+  final AudioPlayer player;
+  final LoopMode previousMode;
+}
+
 class _BoardState extends State<Board> with WidgetsBindingObserver {
   final banks = <PadBank>[PadBank(0, 'Main')];
   final pads = <int, Pad>{for (var i = 0; i < padsPerBank; i++) i: Pad(padPalette[i % padPalette.length])};
@@ -402,6 +411,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   // A pending request is a ticket, not a count. New taps replace old requests.
   final pending = <int, int>{};
   final playTickets = <int, int>{};
+  _EffectPreviewLoop? _effectPreviewLoop;
   int tapSerial = 0;
   int? soloPad;
   Future<void> playbackQueue = Future<void>.value();
@@ -512,6 +522,10 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   bool get premiumActive => premiumTimeValid || (premiumSession && !audioIdle);
   void refreshPremium() {
     if (!mounted) return;
+    final repeat = _effectPreviewLoop;
+    if (repeat != null && !premiumTimeValid) {
+      unawaited(_endEffectPreviewLoop(repeat));
+    }
     final next = premiumTimeValid || (premiumSession && !audioIdle);
     if (next != premiumSession && !editing) setState(() => premiumSession = next);
   }
@@ -2209,6 +2223,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   // Release native decoders when a pad is stopped. A finished player must
   // not keep its playing flag or native audio resources indefinitely.
   Future<void> halt(int index) async {
+    if (_effectPreviewLoop?.index == index) _effectPreviewLoop = null;
     playTickets.remove(index);
     if (mounted && active.contains(index)) setState(() => active.remove(index));
     final player = players[index];
@@ -2228,6 +2243,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
 
   Future<void> discardPlayer(int index, AudioPlayer player) async {
     if (!identical(players[index], player)) return;
+    if (identical(_effectPreviewLoop?.player, player)) _effectPreviewLoop = null;
     players.remove(index);
     _mediaGuarded.remove(player);
     await premiumAudio.release(player);
@@ -2249,11 +2265,107 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     return playbackQueue;
   }
 
+  bool _ownsEffectPreview(_EffectPreviewLoop repeat) =>
+      mounted && !stopping && editing && stopEpoch == repeat.epoch &&
+      identical(players[repeat.index], repeat.player) &&
+      playTickets[repeat.index] == repeat.ticket &&
+      !pending.containsKey(repeat.index) && (mix || soloPad == repeat.index);
+
+  bool _isEffectPreviewLoop(_EffectPreviewLoop repeat) =>
+      identical(_effectPreviewLoop, repeat) && _ownsEffectPreview(repeat) &&
+      premiumTimeValid;
+
+  // Call only within the playback queue. LoopMode.one normally loops the
+  // clipped source natively. Handle a completion race or unusual decoder
+  // that reports completion despite the enabled loop.
+  Future<void> _restartCompletedEffectPreview(_EffectPreviewLoop repeat) async {
+    if (!_isEffectPreviewLoop(repeat) ||
+        repeat.player.processingState != ProcessingState.completed) return;
+    final player = repeat.player;
+    if (player.loopMode != LoopMode.one) {
+      await player.setLoopMode(LoopMode.one).timeout(const Duration(seconds: 4));
+    }
+    if (!_isEffectPreviewLoop(repeat)) return;
+    // The player's source already contains the saved trim; zero is the
+    // start of the selected audio, NOT zero of the original file.
+    await player.seek(Duration.zero).timeout(const Duration(seconds: 5));
+    if (!_isEffectPreviewLoop(repeat)) return;
+    if (!player.playing) {
+      unawaited(player.play().catchError((Object _) {
+        if (_isEffectPreviewLoop(repeat)) {
+          unawaited(enqueuePlayback(() async {
+            if (_isEffectPreviewLoop(repeat)) await halt(repeat.index);
+          }).catchError((Object _) {}));
+        }
+      }));
+    }
+    if (_isEffectPreviewLoop(repeat)) {
+      setState(() => active.add(repeat.index));
+      _watchMediaMute();
+    }
+  }
+
+  Future<bool> _beginEffectPreviewLoop(_EffectPreviewLoop repeat) async {
+    if (!_ownsEffectPreview(repeat) || !premiumTimeValid) return false;
+    // Claim the ticket synchronously before a queued natural-completion
+    // handler can dispose the selected player.
+    _effectPreviewLoop = repeat;
+    try {
+      await enqueuePlayback(() async {
+        if (!_isEffectPreviewLoop(repeat)) return;
+        if (repeat.player.loopMode != LoopMode.one) {
+          await repeat.player.setLoopMode(LoopMode.one).timeout(const Duration(seconds: 4));
+        }
+        await _restartCompletedEffectPreview(repeat);
+      });
+      return _isEffectPreviewLoop(repeat);
+    } catch (_) {
+      await _endEffectPreviewLoop(repeat);
+      if (mounted) message('Could not enable repeat preview.');
+      return false;
+    }
+  }
+
+  Future<void> _endEffectPreviewLoop(_EffectPreviewLoop repeat) async {
+    if (!identical(_effectPreviewLoop, repeat)) return;
+    // Revoke the restart permission immediately; a queued completion can
+    // no longer start another round after the EQ dialog closes.
+    _effectPreviewLoop = null;
+    try {
+      await enqueuePlayback(() async {
+        if (!_ownsEffectPreview(repeat)) return;
+        final player = repeat.player;
+        if (player.loopMode != repeat.previousMode) {
+          try {
+            await player.setLoopMode(repeat.previousMode).timeout(const Duration(seconds: 4));
+          } catch (_) {
+            // Do not leave an accidental infinite loop on a failed restore.
+            if (_ownsEffectPreview(repeat)) await halt(repeat.index);
+            return;
+          }
+        }
+        if (player.processingState == ProcessingState.completed) {
+          releaseCompleted(repeat.index, player, repeat.ticket);
+        }
+      });
+    } catch (_) {}
+  }
+
   void releaseCompleted(int index, AudioPlayer player, int ticket) {
     unawaited(enqueuePlayback(() async {
       if (!identical(players[index], player) ||
           playTickets[index] != ticket || pending.containsKey(index) ||
           player.processingState != ProcessingState.completed) return;
+      final repeat = _effectPreviewLoop;
+      if (repeat != null && repeat.index == index && repeat.ticket == ticket &&
+          identical(repeat.player, player) && _isEffectPreviewLoop(repeat)) {
+        try {
+          await _restartCompletedEffectPreview(repeat);
+        } catch (_) {
+          if (_ownsEffectPreview(repeat)) await halt(index);
+        }
+        return;
+      }
       // Retain only the last Solo player while it is the selected pad.
       // Pause and rewind so the next tap can reuse the existing decoder.
       if (!mix && soloPad == index && index ~/ padsPerBank == currentBankId &&
@@ -2277,6 +2389,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     if (stopping) return;
     _clearPrepared();
     stopEpoch++;
+    _effectPreviewLoop = null;
     setState(() {
       stopping = true;
       soloPad = null;
@@ -2489,13 +2602,23 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     bool sameEffects(PadEffects a, PadEffects b) =>
         a.pitch == b.pitch && a.speed == b.speed && a.bass == b.bass &&
         a.mid == b.mid && a.treble == b.treble;
-    bool canPreview() => mounted && editing && !stopping &&
+    bool ownsPreviewPlayer() => mounted && editing && !stopping &&
         stopEpoch == previewEpoch && previewPlayer != null &&
         identical(players[index], previewPlayer) &&
         previewTicket != null && playTickets[index] == previewTicket &&
-        active.contains(index) && (mix || soloPad == index) &&
-        previewPlayer.playing &&
-        previewPlayer.processingState == ProcessingState.ready;
+        !pending.containsKey(index) && (mix || soloPad == index);
+    bool canPreview() {
+      if (!ownsPreviewPlayer()) return false;
+      final player = previewPlayer!;
+      final repeat = _effectPreviewLoop;
+      if (repeat != null && identical(repeat.player, player) &&
+          _isEffectPreviewLoop(repeat) && player.processingState != ProcessingState.idle) {
+        return true;
+      }
+      return active.contains(index) && player.playing &&
+          (player.processingState == ProcessingState.ready ||
+              player.processingState == ProcessingState.buffering);
+    }
 
     Future<void> applyPreview(PadEffects target, {bool restoring = false}) async {
       if (!canPreview() || (!restoring && !premiumTimeValid)) return;
@@ -2565,7 +2688,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         await enqueuePlayback(() => applyPreview(target, restoring: restoring));
       }
     }
-    var openingTrim = false;
+    var openingTrim = false, openingEffects = false;
     final action = await showModalBottomSheet<String>(
       context: context,
       useSafeArea: true,
@@ -2622,20 +2745,45 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                        if (context.mounted) update(() {});
                        return;
                      }
-                     final beforeDialog = effects;
-                     final live = canPreview();
-                     final value = await showDialog<PadEffects>(context: context,
-                       builder: (_) => PadEffectsDialog(initial: beforeDialog, live: live,
-                         onChanged: live ? schedulePreview : null));
-                     if (value != null && premiumTimeValid) {
-                       if (live) await settlePreview(value);
-                       if (context.mounted && premiumTimeValid) update(() => effects = value);
-                       else if (live && (previewTouched || previewWork != null)) await settlePreview(beforeDialog, restoring: true);
-                     } else if (live && (previewTouched || previewWork != null)) {
-                       await settlePreview(beforeDialog, restoring: true);
-                     } else {
-                       previewTimer?.cancel();
-                       pendingEffects = null;
+                     if (openingEffects) return;
+                     openingEffects = true;
+                     _EffectPreviewLoop? repeat;
+                     try {
+                       final beforeDialog = effects;
+                       // Retain the selected playing pad even if its last frame
+                       // arrives just as the user opens Pitch/Speed/EQ.
+                       final player = previewPlayer;
+                       final ticket = previewTicket;
+                       if (ownsPreviewPlayer() && player != null && ticket != null &&
+                           player.playing && player.processingState != ProcessingState.idle) {
+                         repeat = _EffectPreviewLoop(index, player,
+                           ticket, previewEpoch, player.loopMode);
+                         await _beginEffectPreviewLoop(repeat);
+                       }
+                       if (!context.mounted || !premiumTimeValid) return;
+                       final live = canPreview();
+                       final repeating = repeat != null && _isEffectPreviewLoop(repeat);
+                       final value = await showDialog<PadEffects>(context: context,
+                         builder: (_) => PadEffectsDialog(initial: beforeDialog, live: live,
+                           repeating: repeating, onChanged: live ? schedulePreview : null));
+                       // Revoke repeat immediately on dialog dismissal, before
+                       // a final slider update or pad settings save can wait.
+                       if (repeat != null) await _endEffectPreviewLoop(repeat);
+                       if (value != null && premiumTimeValid) {
+                         if (live) await settlePreview(value);
+                         if (context.mounted && premiumTimeValid) update(() => effects = value);
+                         else if (live && (previewTouched || previewWork != null)) await settlePreview(beforeDialog, restoring: true);
+                       } else if (live && (previewTouched || previewWork != null)) {
+                         await settlePreview(beforeDialog, restoring: true);
+                       } else {
+                         previewTimer?.cancel();
+                         pendingEffects = null;
+                       }
+                     } finally {
+                       // Return to the pad's original repeat setting on Save,
+                       // Cancel, back navigation, or a failed dialog.
+                       if (repeat != null) await _endEffectPreviewLoop(repeat);
+                       openingEffects = false;
                      }
                    }),
                if (pad.file != null)
