@@ -586,28 +586,53 @@ class _PremiumAppearanceDialogState extends State<PremiumAppearanceDialog> {
 
 class PadEffectsDialog extends StatefulWidget {
   const PadEffectsDialog({super.key, required this.initial, this.onChanged,
-    this.live = false, this.repeating = false});
+    this.live = false, this.onRestart});
   final PadEffects initial;
   final ValueChanged<PadEffects>? onChanged;
-  final bool live, repeating;
+  final Future<void> Function(PadEffects)? onRestart;
+  final bool live;
   @override State<PadEffectsDialog> createState() => _PadEffectsDialogState();
 }
 class _PadEffectsDialogState extends State<PadEffectsDialog> {
   late double pitch = widget.initial.pitch, speed = widget.initial.speed,
     bass = widget.initial.bass, mid = widget.initial.mid, treble = widget.initial.treble;
   PadEffects get current => PadEffects(pitch: pitch, speed: speed, bass: bass, mid: mid, treble: treble);
+  bool restarting = false;
+  Future<void> restart() async {
+    if (restarting || widget.onRestart == null) return;
+    final draft = current;
+    setState(() => restarting = true);
+    try {
+      await widget.onRestart!(draft);
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        const SnackBar(content: Text('Could not restart this sound.')));
+    } finally {
+      if (mounted) setState(() => restarting = false);
+    }
+  }
   void changeEffects(VoidCallback change) {
+    if (restarting) return;
     setState(change);
     widget.onChanged?.call(current);
   }
   Widget control(String name, double value, double min, double max, int divisions, String unit, ValueChanged<double> change) =>
     Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Text('$name  ${value.toStringAsFixed(unit == '×' ? 2 : 1)} $unit'),
-      Slider(value: value, min: min, max: max, divisions: divisions, onChanged: change),
+      Slider(value: value, min: min, max: max, divisions: divisions,
+        onChanged: restarting ? null : change),
     ]);
   @override Widget build(BuildContext context) => AlertDialog(
     title: const Text('Pitch, Speed & EQ'),
     content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+      if (widget.onRestart != null)
+        SizedBox(width: double.infinity, child: FilledButton.tonalIcon(
+          onPressed: restarting ? null : restart,
+          icon: restarting
+            ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+            : const Icon(Icons.restart_alt),
+          label: Text(restarting ? 'Restarting…' : 'Restart'),
+        )),
       control('Pitch', pitch, -12, 12, 48, 'ST', (v) => changeEffects(() => pitch = v)),
       control('Speed', speed, .5, 2, 30, '×', (v) => changeEffects(() => speed = v)),
       const Divider(),
@@ -616,13 +641,16 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
       control('Mid', mid, -6, 6, 24, 'dB', (v) => changeEffects(() => mid = v)),
       control('Treble', treble, -6, 6, 24, 'dB', (v) => changeEffects(() => treble = v)),
       Wrap(spacing: 5, children: [
-        TextButton(onPressed: () => changeEffects(() { pitch = -4; }), child: const Text('Deep voice')),
-        TextButton(onPressed: () => changeEffects(() { bass = 0; mid = 3; treble = 1; }), child: const Text('Dialogue EQ')),
-        TextButton(onPressed: () => changeEffects(() { pitch = 0; speed = 1; bass = 0; mid = 0; treble = 0; }), child: const Text('Reset')),
+        TextButton(onPressed: restarting ? null : () => changeEffects(() { pitch = -4; }), child: const Text('Deep voice')),
+        TextButton(onPressed: restarting ? null : () => changeEffects(() { bass = 0; mid = 3; treble = 1; }), child: const Text('Dialogue EQ')),
+        TextButton(onPressed: restarting ? null : () => changeEffects(() { pitch = 0; speed = 1; bass = 0; mid = 0; treble = 0; }), child: const Text('Reset')),
       ]),
-      Text(widget.live ? (widget.repeating
-        ? 'LIVE PREVIEW · Repeats from the trim start while this editor is open. Save the effects and pad settings to keep them. Cancel restores previous settings.'
-        : 'LIVE PREVIEW · Adjust the sliders to hear changes while this pad plays. Save the effects and pad settings to keep them. Cancel restores previous settings.') : 'Pitch and speed are independent. EQ uses smooth per-pad processing with peak protection. Save the effects and pad settings to keep changes.', style: const TextStyle(fontSize: 12)),
+      Text(widget.onRestart != null
+        ? 'Restart plays from the trim start with your current settings. Playback ends normally. Save the effects and pad to keep changes; Cancel restores the previous settings.'
+        : widget.live
+          ? 'Adjust the sliders to hear changes while this pad plays. Cancel restores previous settings.'
+          : 'Pitch and speed are independent. EQ uses smooth per-pad processing with peak protection.',
+        style: const TextStyle(fontSize: 12)),
     ])),
     actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
       FilledButton(onPressed: () => Navigator.pop(context, current), child: const Text('Save'))]);
