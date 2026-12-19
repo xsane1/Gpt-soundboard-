@@ -2505,11 +2505,16 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         final muted = await _readMediaMuted();
         if (!canPreview() || (!restoring && !premiumTimeValid)) return;
         previewTouched = true;
-        await _applyMediaGain(player, pad.volume * premiumAudio.scaleFor(player), muted);
-        if (!canPreview()) return;
+        // EQ changes are published as a single PCM target. Do not rewrite
+        // the player's volume before every slider update.
         final applied = await premiumAudio.apply(player, target, live: true);
         if (!canPreview()) return;
-        await _applyMediaGain(player, pad.volume * applied.volumeScale, await _readMediaMuted());
+        final wantedGain = pad.volume * applied.volumeScale;
+        final currentlyMuted = await _readMediaMuted();
+        if (!canPreview()) return;
+        if ((player.volume - (currentlyMuted ? 0 : wantedGain)).abs() > 0.0001 || muted != currentlyMuted) {
+          await _applyMediaGain(player, wantedGain, currentlyMuted);
+        }
         previewFailed = !applied.ok;
         lastPreview = applied.ok ? target : null;
       } catch (_) {
@@ -2538,7 +2543,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         previewWork = null;
         if (pendingEffects != null && canPreview() && premiumTimeValid) {
           previewTimer?.cancel();
-          previewTimer = Timer(const Duration(milliseconds: 35), flushPreview);
+          previewTimer = Timer(const Duration(milliseconds: 70), flushPreview);
         }
       }));
     }
@@ -2546,7 +2551,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       if (!canPreview() || !premiumTimeValid) return;
       pendingEffects = target;
       if (previewWork == null && !(previewTimer?.isActive ?? false)) {
-        previewTimer = Timer(const Duration(milliseconds: 35), flushPreview);
+        previewTimer = Timer(const Duration(milliseconds: 70), flushPreview);
       }
     }
     Future<void> settlePreview(PadEffects target, {bool restoring = false}) async {

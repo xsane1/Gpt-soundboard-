@@ -243,7 +243,7 @@ class MainActivity : FlutterActivity() {
     private val backup by lazy { SoundboardBackup(this) }
     private val premiumAccess by lazy { SoundboardPremiumAccess(applicationContext) }
     private val audioLibrary by lazy { SoundboardAudioLibrary(this) }
-    private val premiumEqs = mutableMapOf<Int, android.media.audiofx.AudioEffect>()
+    private val premiumEqs = mutableSetOf<Int>()
     private var remoteAdsChannel: EventChannel? = null
     private var remoteAds: SoundboardRemoteAds? = null
 
@@ -278,7 +278,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
-        premiumEqs.values.forEach { try { it.release() } catch (_: Exception) {} }
+        premiumEqs.forEach { com.ryanheise.just_audio.SoundboardEqBridge.clearForSession(it) }
         premiumEqs.clear()
         remoteAdsChannel?.setStreamHandler(null)
         remoteAds?.close()
@@ -355,83 +355,20 @@ class MainActivity : FlutterActivity() {
                     }
                     "setPremiumEq" -> {
                         val session = call.argument<Int>("session") ?: 0
-                        val bass = (call.argument<Double>("bass") ?: 0.0).coerceIn(-6.0, 6.0)
-                        val mid = (call.argument<Double>("mid") ?: 0.0).coerceIn(-6.0, 6.0)
-                        val treble = (call.argument<Double>("treble") ?: 0.0).coerceIn(-6.0, 6.0)
-                        var effect: android.media.audiofx.AudioEffect? = null
-                        fun gainAt(hz: Double): Double = when {
-                            hz <= 250 -> bass
-                            hz >= 4000 -> treble
-                            hz <= 1000 -> bass + (mid - bass) * (kotlin.math.ln(hz / 250.0) / kotlin.math.ln(4.0))
-                            else -> mid + (treble - mid) * (kotlin.math.ln(hz / 1000.0) / kotlin.math.ln(4.0))
-                        }
-                        try {
-                            require(session > 0)
-                            val flat = bass == 0.0 && mid == 0.0 && treble == 0.0
-                            if (flat) {
-                                premiumEqs[session]?.let {
-                                    check(it.setEnabled(false) == android.media.audiofx.AudioEffect.SUCCESS)
-                                }
-                                result.success(1.0)
-                            } else {
-                                // Use the Android native DSP chain where available.
-                                // No input attenuation, makeup gain or multiband compression.
-                                var nativeApplied = false
-                                if (Build.VERSION.SDK_INT >= 28 && premiumEqs[session] !is android.media.audiofx.Equalizer) {
-                                    try {
-                                        val frequencies = floatArrayOf(80f, 160f, 250f, 500f, 1000f, 2000f, 4000f, 8000f, 12000f, 16000f)
-                                        val dp = (premiumEqs[session] as? android.media.audiofx.DynamicsProcessing)
-                                            ?: android.media.audiofx.DynamicsProcessing(0, session,
-                                                android.media.audiofx.DynamicsProcessing.Config.Builder(
-                                                    android.media.audiofx.DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
-                                                    2, true, frequencies.size, false, 0, false, 0, true
-                                                ).setPreferredFrameDuration(5f).build())
-                                        effect = dp
-                                        check(dp.hasControl())
-                                        dp.setInputGainAllChannelsTo(0f)
-                                        for (i in frequencies.indices) {
-                                            val hz = frequencies[i]
-                                            dp.setPreEqBandAllChannelsTo(i, android.media.audiofx.DynamicsProcessing.EqBand(true, hz, gainAt(hz.toDouble()).toFloat()))
-                                        }
-                                        val boost = maxOf(bass, mid, treble) > 0.0
-                                        dp.setLimiterAllChannelsTo(android.media.audiofx.DynamicsProcessing.Limiter(true, boost, 0, 1f, 60f, 100f, -1f, 0f))
-                                        if (!dp.enabled) check(dp.setEnabled(true) == android.media.audiofx.AudioEffect.SUCCESS)
-                                        premiumEqs[session] = dp
-                                        nativeApplied = true
-                                    } catch (_: Exception) {
-                                        premiumEqs.remove(session)
-                                        try { effect?.release() } catch (_: Exception) {}
-                                        effect = null
-                                    }
-                                }
-                                if (nativeApplied) {
-                                    result.success(1.0)
-                                } else {
-                                    // Older/unsupported devices retain the original safe EQ fallback.
-                                    val eq = (premiumEqs[session] as? android.media.audiofx.Equalizer)
-                                        ?: android.media.audiofx.Equalizer(0, session)
-                                    effect = eq
-                                    val range = eq.bandLevelRange
-                                    require(eq.numberOfBands > 0 && eq.hasControl())
-                                    for (i in 0 until eq.numberOfBands.toInt()) {
-                                        val hz = eq.getCenterFreq(i.toShort()) / 1000.0
-                                        val level = (gainAt(hz) * 100).toInt().coerceIn(range[0].toInt(), range[1].toInt()).toShort()
-                                        eq.setBandLevel(i.toShort(), level)
-                                    }
-                                    if (!eq.enabled) check(eq.setEnabled(true) == android.media.audiofx.AudioEffect.SUCCESS)
-                                    premiumEqs[session] = eq
-                                    result.success(Math.pow(10.0, -maxOf(0.0, bass, mid, treble) / 20.0))
-                                }
-                            }
-                        } catch (_: Exception) {
-                            val previous = premiumEqs.remove(session)
-                            try { (effect ?: previous)?.release() } catch (_: Exception) {}
-                            result.success(null)
-                        }
+                        val bass = call.argument<Number>("bass")?.toDouble() ?: 0.0
+                        val mid = call.argument<Number>("mid")?.toDouble() ?: 0.0
+                        val treble = call.argument<Number>("treble")?.toDouble() ?: 0.0
+                        // Publish one immutable target; audio-thread coefficient
+                        // interpolation handles the change without a decoder restart.
+                        val applied = session > 0 &&
+                            com.ryanheise.just_audio.SoundboardEqBridge.setForSession(session, bass, mid, treble)
+                        if (applied) premiumEqs.add(session)
+                        result.success(if (applied) 1.0 else null)
                     }
                     "releasePremiumEq" -> {
                         val session = call.argument<Int>("session") ?: 0
-                        try { premiumEqs.remove(session)?.release() } catch (_: Exception) {}
+                        com.ryanheise.just_audio.SoundboardEqBridge.clearForSession(session)
+                        premiumEqs.remove(session)
                         result.success(null)
                     }
                     "readWaveform" -> SoundboardWaveform.read(this, call.argument<String>("path"), result)

@@ -175,6 +175,10 @@ jobs:
           fi
           sha256sum pubspec.yaml > pubspec.sha256
           flutter pub deps --style=compact
+          python3 scripts/patch_audio_processor.py
+          mkdir -p "$RUNNER_TEMP/soundboard-eq-test"
+          javac -d "$RUNNER_TEMP/soundboard-eq-test" scripts/SoundboardEqDsp.java scripts/SoundboardEqDspTest.java
+          java -cp "$RUNNER_TEMP/soundboard-eq-test" com.ryanheise.just_audio.SoundboardEqDspTest
           grep -nE 'com.android.application|org.jetbrains.kotlin.android' android/settings.gradle.kts
           cat android/gradle/wrapper/gradle-wrapper.properties
       - name: Analyze
