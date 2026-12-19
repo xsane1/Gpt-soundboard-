@@ -15,6 +15,7 @@ import 'privacy_policy.dart';
 import 'audio_trim.dart';
 import 'audio_library.dart';
 import 'premium_tools.dart';
+import 'subscription_access.dart';
 import 'metal_console.dart';
 import 'flight_case.dart';
 
@@ -424,6 +425,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   int premiumSkin = 0;
   Timer? premiumTimer;
   final premiumAudio = PremiumAudio();
+  final subscription = SubscriptionAccess();
 
   // Keep the user's pad gain separate from Android's media mute state.
   bool _mediaMuted = false;
@@ -504,7 +506,8 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     }
   }
 
-  bool get premiumTimeValid => PremiumClock.available && PremiumClock.nowMs < premiumUntil;
+  bool get rewardTimeValid => PremiumClock.available && PremiumClock.nowMs < premiumUntil;
+  bool get premiumTimeValid => subscription.active || rewardTimeValid;
   bool get audioIdle => active.isEmpty && pending.isEmpty && !stopping &&
       !players.values.any((p) => p.playing);
   bool get premiumActive => premiumTimeValid || (premiumSession && !audioIdle);
@@ -526,7 +529,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   }
 
   Future<DateTime?> extendPremium(int hours) async {
-    if (!await PremiumClock.sync() || !mounted || premiumRewardBusy || !premiumTimeValid || premiumExtended) return null;
+    if (subscription.adFree || !await PremiumClock.sync() || !mounted || premiumRewardBusy || !rewardTimeValid || premiumExtended) return null;
     if (!audioIdle) { message('Stop all sounds before watching an extension ad.'); return null; }
     if (!rewardedEnabled || !adsAllowed || !PremiumReward.available) {
       message('Rewarded ads are unavailable. Your existing access remains.'); return null;
@@ -535,7 +538,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     final previousUntil = premiumUntil;
     try {
       bool allowed() => mounted && editing && audioIdle &&
-          rewardedEnabled && adsAllowed && !premiumExtended && premiumUntil == previousUntil;
+          rewardedEnabled && adsAllowed && !subscription.adFree && !premiumExtended && premiumUntil == previousUntil;
       final earned = await PremiumReward.watch(allowed);
       if (!mounted) return null;
       if (!earned) { message('Extension not earned. Your existing access remains.'); return null; }
@@ -550,56 +553,80 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     } finally { premiumRewardBusy = false; }
   }
 
-  Future<void> openPremium() async {
-    if (!await PremiumClock.sync() || !mounted) {
-      if (mounted) message('Could not verify the device timer. Try again.');
-      return;
+  Future<void> openSubscriptionPlans() async {
+    if (!mounted || stopping) return;
+    final entry = await showDialog<PremiumEntry>(context: context, builder: (_) => SubscriptionPlansDialog(
+      subscription: subscription, rewardedActive: rewardTimeValid,
+      rewardedAvailable: false, hours: premiumHours,
+      onManage: () => unawaited(openSupportLink('manage-subscription')),
+      onPrivacy: () => unawaited(showPrivacyPolicy())));
+    if (mounted && entry == PremiumEntry.access && premiumTimeValid) {
+      await openPremium(skipPlanChooser: true);
     }
-    if (!premiumTimeValid && !audioIdle) {
-      message('Stop all sounds before watching an ad to unlock Premium Tools.');
-      return;
+  }
+
+  void _subscriptionChanged() {
+    if (!mounted) return;
+    if (subscription.adFree) PremiumReward.clear();
+    setState(() {
+      premiumSession = premiumTimeValid || (premiumSession && !audioIdle);
+    });
+  }
+
+  Future<void> openPremium({bool skipPlanChooser = false}) async {
+    if (!mounted || stopping) return;
+    if (!subscription.active && !skipPlanChooser) {
+      // Purchase/restore does not depend on the local rewarded timer or ad consent.
+      final entry = await showDialog<PremiumEntry>(context: context, builder: (_) => SubscriptionPlansDialog(
+        subscription: subscription, rewardedActive: rewardTimeValid,
+        rewardedAvailable: audioIdle && rewardedEnabled && adsAllowed && PremiumReward.available,
+        hours: premiumHours, onManage: () => unawaited(openSupportLink('manage-subscription')),
+        onPrivacy: () => unawaited(showPrivacyPolicy())));
+      if (!mounted || entry == null) return;
+      if (entry == PremiumEntry.rewarded && !subscription.active && !rewardTimeValid) {
+        if (!audioIdle || subscription.adFree) {
+          message('Stop all sounds before watching a rewarded ad.'); return;
+        }
+        if (!rewardedEnabled || !adsAllowed || !PremiumReward.available) {
+          message('Rewarded ads are unavailable. Free tools remain available.'); return;
+        }
+        if (!await PremiumClock.sync() || !mounted) {
+          if (mounted) message('Could not read the local premium timer.');
+          return;
+        }
+        // The user explicitly chose the optional reward. No subscription
+        // server request or purchase verification blocks this ad.
+        bool allowed() => mounted && editing && audioIdle &&
+            rewardedEnabled && adsAllowed && !subscription.adFree;
+        final earned = await PremiumReward.watch(allowed);
+        if (!mounted) return;
+        if (!subscription.active) {
+          if (!earned) { message('Reward not earned or ad unavailable. Free tools remain available.'); return; }
+          if (!await PremiumClock.sync() || !mounted) {
+            if (mounted) message('Could not read the local premium timer.');
+            return;
+          }
+          final until = PremiumClock.nowMs + Duration(hours: premiumHours).inMilliseconds;
+          if (!await storePremiumAccess(until, false)) {
+            if (mounted) message('Could not save premium access.');
+            return;
+          }
+        }
+      }
     }
     await playbackQueue.catchError((Object _) {});
-    if (!mounted || stopping) return;
-    if (!premiumTimeValid) {
-      if (!audioIdle) {
-        message('Stop all sounds before watching an ad to unlock Premium Tools.');
-        return;
-      }
-      if (!rewardedEnabled || !adsAllowed || !PremiumReward.available) {
-        message('Rewarded ads are unavailable. Free tools remain available.'); return;
-      }
-      final hours = premiumHours;
-      unawaited(PremiumReward.preload(_canPreloadPremium));
-      final accepted = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
-        title: const Text('Premium Tools'),
-        content: Text('Watch one optional rewarded ad to unlock premium themes, pitch, speed and EQ for $hours hours. Saved settings return automatically. Free tools and banner ads stay unchanged.'),
-        actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Continue Free')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Watch Ad & Unlock All'))],
-      ));
-      if (accepted != true || !mounted || !audioIdle || !rewardedEnabled) return;
-      bool allowed() => mounted && editing && audioIdle && rewardedEnabled && adsAllowed;
-      final earned = await PremiumReward.watch(allowed);
-      if (!mounted) return;
-      if (!earned) { message('Reward not earned or ad unavailable. Free tools remain available.'); return; }
-      if (!await PremiumClock.sync() || !mounted) {
-        if (mounted) message('Could not read the local premium timer.');
-        return;
-      }
-      final until = PremiumClock.nowMs + Duration(hours: hours).inMilliseconds;
-      if (!await storePremiumAccess(until, false)) {
-        if (mounted) message('Could not save premium access.');
-        return;
-      }
-    }
     if (!mounted || !premiumTimeValid || stopping) return;
-    if (!premiumExtended) unawaited(PremiumReward.preload(_canPreloadPremium));
+    final subscribed = subscription.active;
+    if (!subscribed && !premiumExtended) unawaited(PremiumReward.preload(_canPreloadPremium));
     final result = await showDialog<PremiumAppearance>(context: context,
       barrierDismissible: false,
       builder: (_) => PremiumAppearanceDialog(initial: PremiumAppearance(premiumSkin),
         expires: DateTime.fromMillisecondsSinceEpoch(premiumUntil),
         initialHours: premiumHours, extensionHours: premiumExtendHours,
-        extended: premiumExtended, onExtend: extendPremium));
+        extended: premiumExtended, onExtend: extendPremium,
+        subscribed: subscribed, paidActive: () => subscription.active, onManage: () {
+          unawaited(openSupportLink('manage-subscription'));
+        }));
     if (!mounted || result == null || !premiumTimeValid || stopping) return;
     setState(() { premiumSkin = result.skin; });
     try { await save(); } catch (_) { _rollbackBoard(); message('Could not save premium appearance.'); }
@@ -694,8 +721,11 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    subscription.addListener(_subscriptionChanged);
+    subscription.start();
     initialize();
     premiumTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      subscription.tick();
       refreshPremium();
     });
     if (Platform.isAndroid) {
@@ -731,6 +761,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       _clearPrepared();
     } else if (state == AppLifecycleState.resumed) {
       unawaited(PremiumClock.sync().then((_) { if (mounted) refreshPremium(); }));
+      unawaited(subscription.refresh());
       _scheduleWarm(soloPad);
     }
   }
@@ -801,6 +832,31 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> showPrivacyPolicy() async {
+    await showDialog<void>(context: context, builder: (dialogContext) => AlertDialog(
+          title: const Text('Privacy Policy'),
+          content: SingleChildScrollView(child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('Soundboard X • AudioXpert', style: TextStyle(fontWeight: FontWeight.w700)),
+              const Text('Updated 19 December 2026', style: TextStyle(fontSize: 12)),
+              for (final section in privacySections) ...[
+                const SizedBox(height: 16),
+                Text(section.$1, style: const TextStyle(fontWeight: FontWeight.w700)),
+                const SizedBox(height: 5),
+                Text(section.$2),
+              ],
+              const SizedBox(height: 12),
+              TextButton(onPressed: () => openSupportLink('google-privacy'), child: const Text('Google Privacy Policy')),
+              TextButton(onPressed: () => openSupportLink('google-partners'), child: const Text('Google partner data practices')),
+              TextButton(onPressed: () => openSupportLink('email'), child: const Text('Contact AudioXpert')),
+            ],
+          )),
+          actions: [TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Close'))],
+        ));
+  }
+
   // Flat, coloured setting rows keep the ordinary tools visually distinct
   // from the single, vibrant premium card.
   Widget setupIcon(IconData icon, Color color, bool dark) {
@@ -846,9 +902,9 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
 
   Widget premiumSetupCard(BuildContext sheetContext) {
     final unlocked = premiumTimeValid;
-    final status = unlocked
-        ? 'Access active · ${premiumRemaining(DateTime.fromMillisecondsSinceEpoch(premiumUntil))}'
-        : 'One optional ad · $premiumHours hours access';
+    final status = subscription.active ? 'Subscription active · Ad-free'
+        : unlocked ? 'Access active · ${premiumRemaining(DateTime.fromMillisecondsSinceEpoch(premiumUntil))}'
+        : 'Subscribe or watch an optional ad';
     const white = Colors.white;
     return Material(
       color: Colors.transparent,
@@ -909,7 +965,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
               const SizedBox(height: 11),
               Text(status, textAlign: TextAlign.center,
                 style: const TextStyle(color: Color(0xffe8edff), fontSize: 12)),
-              if (unlocked && !premiumExtended)
+              if (unlocked && !subscription.active && !premiumExtended)
                 Padding(padding: const EdgeInsets.only(top: 5),
                   child: Text('Extend access by $premiumExtendHours hours · 1 optional ad',
                     textAlign: TextAlign.center, style: const TextStyle(color: Color(0xffd5f5ff), fontSize: 11))),
@@ -935,7 +991,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     );
   }
 
-  bool _canPreloadPremium() => mounted && editing && audioIdle && rewardedEnabled && adsAllowed &&
+  bool _canPreloadPremium() => mounted && editing && audioIdle && rewardedEnabled && adsAllowed && !subscription.adFree &&
       (!premiumTimeValid || !premiumExtended) && WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
 
   Future<void> openSetup() async {
@@ -966,6 +1022,8 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                         ? const Color(0xffa4b7d2) : const Color(0xff536783)),
                   ])),
                 premiumSetupCard(sheetContext),
+                setupRow(sheetContext, dark, Icons.workspace_premium_outlined, const Color(0xff4936bc),
+                  'Subscription', subscription.active ? 'Active · Manage plan' : 'Monthly or yearly · Ad-free', 'subscription'),
                 setupHeading('PERFORMANCE', dark),
                 SwitchListTile(
                   contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -1045,6 +1103,8 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         widget.onThemeChanged?.call(value);
       } else if (action == 'premium-tools') {
         await openPremium();
+      } else if (action == 'subscription') {
+        await openSubscriptionPlans();
       } else if (action == 'awake-on' || action == 'awake-off') {
         final value = action == 'awake-on';
         final saved = await _supportChannel.invokeMethod<bool>('setKeepScreenAwake', {'enabled': value});
@@ -1069,28 +1129,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       } else if (action == 'backup-restore') {
         await restoreBackup();
       } else if (action == 'privacy') {
-        await showDialog<void>(context: context, builder: (dialogContext) => AlertDialog(
-          title: const Text('Privacy Policy'),
-          content: SingleChildScrollView(child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text('Soundboard X • AudioXpert', style: TextStyle(fontWeight: FontWeight.w700)),
-              const Text('Updated 30 November 2026', style: TextStyle(fontSize: 12)),
-              for (final section in privacySections) ...[
-                const SizedBox(height: 16),
-                Text(section.$1, style: const TextStyle(fontWeight: FontWeight.w700)),
-                const SizedBox(height: 5),
-                Text(section.$2),
-              ],
-              const SizedBox(height: 12),
-              TextButton(onPressed: () => openSupportLink('google-privacy'), child: const Text('Google Privacy Policy')),
-              TextButton(onPressed: () => openSupportLink('google-partners'), child: const Text('Google partner data practices')),
-              TextButton(onPressed: () => openSupportLink('email'), child: const Text('Contact AudioXpert')),
-            ],
-          )),
-          actions: [TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Close'))],
-        ));
+        await showPrivacyPolicy();
       } else if (action == 'choices') {
         if (!Platform.isAndroid) return;
         setState(() => adsAllowed = false);
@@ -2551,14 +2590,14 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                  ListTile(contentPadding: EdgeInsets.zero,
                    leading: Icon(premiumTimeValid ? Icons.tune : Icons.lock_outline),
                    title: const Text('Pitch, Speed & EQ'),
-                   subtitle: Text(premiumTimeValid ? (canPreview() ? 'Live adjustments · hear changes now' : 'Premium audio settings') : 'Watch an ad in Settings to unlock'),
+                   subtitle: Text(premiumTimeValid ? (canPreview() ? 'Live adjustments · hear changes now' : 'Premium audio settings') : 'Subscribe or watch an ad in Settings'),
                    trailing: const Icon(Icons.chevron_right),
                    onTap: () async {
                      if (!premiumTimeValid) {
                        await showDialog<void>(context: context, builder: (dialogContext) => AlertDialog(
                          icon: const Icon(Icons.lock_outline),
                          title: const Text('Unlock Premium Tools'),
-                         content: Text('To use Pitch, Speed & EQ, open Settings (SET) → Premium Tools and watch one optional rewarded ad. You will unlock all premium tools for $premiumHours hours. You can continue using the free features without watching an ad.'),
+                         content: Text('To use Pitch, Speed & EQ, open Settings (SET) → Premium Tools and subscribe or watch one optional rewarded ad for $premiumHours hours of temporary access. You can continue using the free features without watching an ad.'),
                          actions: [
                            FilledButton(onPressed: () => Navigator.pop(dialogContext),
                              child: const Text('OK')),
@@ -3054,6 +3093,8 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     _mediaMuteTimer?.cancel();
     _mediaGuarded.clear();
     premiumTimer?.cancel();
+    subscription.removeListener(_subscriptionChanged);
+    subscription.dispose();
     PremiumReward.clear();
     unawaited(premiumAudio.releaseAll());
     unawaited(_remoteAdsSubscription?.cancel() ?? Future<void>.value());
@@ -3086,9 +3127,9 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
           // The fixed, non-interactive ad footer shares the outer hardware
           // chassis, but remains separated from the playable pad grid.
           // Allow for the chassis border and padding around the 320 dp ad.
-          final reserveBanner = Platform.isAndroid &&
+          final reserveBanner = !subscription.active && Platform.isAndroid &&
               viewport.maxHeight >= 440 && boardWidth >= (flight ? 348 : 340);
-          final enableBanner = adsAllowed && remoteAdsEnabled;
+          final enableBanner = adsAllowed && remoteAdsEnabled && !subscription.adFree;
           final boardHeight = shortWindow ? minBoardHeight : viewport.maxHeight;
           final board = SizedBox(
             height: boardHeight,
@@ -3285,7 +3326,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
             })),
             if (premiumSession)
               PremiumAccessStatus(expires: DateTime.fromMillisecondsSinceEpoch(premiumUntil),
-                metal: metal || flight),
+                metal: metal || flight, subscribed: subscription.active),
             if (reserveBanner) _BankBannerPlacement(enabled: enableBanner, showAd: ready),
           ])),
           ),

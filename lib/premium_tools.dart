@@ -261,9 +261,9 @@ String premiumRemaining(DateTime expires) {
 }
 
 class PremiumAccessStatus extends StatefulWidget {
-  const PremiumAccessStatus({super.key, required this.expires, required this.metal});
+  const PremiumAccessStatus({super.key, required this.expires, required this.metal, this.subscribed = false});
   final DateTime expires;
-  final bool metal;
+  final bool metal, subscribed;
   @override State<PremiumAccessStatus> createState() => _PremiumAccessStatusState();
 }
 class _PremiumAccessStatusState extends State<PremiumAccessStatus> {
@@ -276,9 +276,9 @@ class _PremiumAccessStatusState extends State<PremiumAccessStatus> {
   }
   @override void dispose() { timer?.cancel(); super.dispose(); }
   @override Widget build(BuildContext context) {
-    final active = widget.expires.isAfter(PremiumClock.now());
+    final active = widget.subscribed || widget.expires.isAfter(PremiumClock.now());
     return SizedBox(height: 22, child: Center(child: active ? Text(
-      'Premium Access · ${premiumRemaining(widget.expires)}',
+      widget.subscribed ? 'Premium Subscription · Ad-free' : 'Premium Access · ${premiumRemaining(widget.expires)}',
       maxLines: 1, overflow: TextOverflow.ellipsis,
       style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600,
         color: widget.metal || Theme.of(context).brightness == Brightness.dark
@@ -363,12 +363,15 @@ class _PremiumThemeThumbnail extends StatelessWidget {
 class PremiumAppearanceDialog extends StatefulWidget {
   const PremiumAppearanceDialog({super.key, required this.initial, required this.expires,
     required this.extensionHours, required this.extended, required this.onExtend,
-    required this.initialHours});
+    required this.initialHours, this.subscribed = false, this.paidActive, this.onManage});
   final PremiumAppearance initial;
   final DateTime expires;
   final int initialHours, extensionHours;
   final bool extended;
   final Future<DateTime?> Function(int hours) onExtend;
+  final bool subscribed;
+  final bool Function()? paidActive;
+  final VoidCallback? onManage;
   @override State<PremiumAppearanceDialog> createState() => _PremiumAppearanceDialogState();
 }
 class _PremiumAppearanceDialogState extends State<PremiumAppearanceDialog> {
@@ -430,12 +433,13 @@ class _PremiumAppearanceDialogState extends State<PremiumAppearanceDialog> {
   }
 
   @override Widget build(BuildContext context) {
-    final active = expires.isAfter(PremiumClock.now());
+    final paid = widget.subscribed && (widget.paidActive?.call() ?? false);
+    final active = widget.subscribed ? paid : expires.isAfter(PremiumClock.now());
     final dark = Theme.of(context).brightness == Brightness.dark;
     final remaining = expires.difference(PremiumClock.now());
     final fraction = (remaining.inSeconds / ((widget.initialHours + widget.extensionHours) * 3600))
       .clamp(0.0, 1.0).toDouble();
-    final remainingLabel = active ? premiumRemaining(expires).replaceFirst(' remaining', '') : 'Expired';
+    final remainingLabel = paid ? 'Ad-free' : active ? premiumRemaining(expires).replaceFirst(' remaining', '') : 'Expired';
     final base = ThemeData.dark(useMaterial3: true);
     return PopScope(canPop: !loading, child: Theme(
       data: base.copyWith(textTheme: base.textTheme.apply(fontFamily: 'Roboto'),
@@ -463,7 +467,7 @@ class _PremiumAppearanceDialogState extends State<PremiumAppearanceDialog> {
               const SizedBox(height: 10),
               Flexible(child: SingleChildScrollView(child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                if (active) Container(
+                if (active && !paid) Container(
                   margin: const EdgeInsets.only(bottom: 12), padding: const EdgeInsets.all(13),
                   decoration: BoxDecoration(
                     gradient: const LinearGradient(colors: [Color(0xff20283a), Color(0xff24213e)]),
@@ -512,11 +516,13 @@ class _PremiumAppearanceDialogState extends State<PremiumAppearanceDialog> {
                         const SizedBox(height: 6),
                         Text(remainingLabel, style: const TextStyle(color: Colors.white,
                           fontSize: 30, fontWeight: FontWeight.w800, height: 1.15)),
-                        const Text('Premium access remaining', style: TextStyle(color: Color(0xffe2e7fa), fontSize: 11)),
+                        Text(paid ? 'Paid premium subscription' : 'Premium access remaining', style: const TextStyle(color: Color(0xffe2e7fa), fontSize: 11)),
                         const SizedBox(height: 12),
-                        ClipRRect(borderRadius: BorderRadius.circular(4), child: LinearProgressIndicator(
+                        if (!paid) ClipRRect(borderRadius: BorderRadius.circular(4), child: LinearProgressIndicator(
                           value: fraction, minHeight: 4, color: const Color(0xff98f2ed),
                           backgroundColor: const Color(0x35ffffff))),
+                        if (paid) TextButton(onPressed: widget.onManage,
+                          child: const Text('Manage subscription', style: TextStyle(color: Colors.white))),
                         const SizedBox(height: 9),
                         Wrap(spacing: 12, runSpacing: 4, children: [
                           for (final name in const ['Pitch', 'Speed', 'EQ', 'Themes'])

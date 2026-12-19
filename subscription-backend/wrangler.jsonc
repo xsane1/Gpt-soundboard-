@@ -1,0 +1,14 @@
+{
+  "name": "soundboardx-subscriptions",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-19",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": {
+    "enabled": false
+  },
+  "vars": {
+    "SUBSCRIPTIONS_ENABLED": "false",
+    "ALLOW_LICENSE_TESTS": "false"
+  }
+}
