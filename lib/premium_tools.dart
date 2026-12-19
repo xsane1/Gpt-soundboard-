@@ -744,10 +744,8 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
             : const Icon(Icons.restart_alt_rounded, size: 23, color: _gold)),
         ),
         const SizedBox(width: 10),
-        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(restarting ? 'Restarting…' : 'Restart', style: _type(15, weight: FontWeight.w800)),
-          Text('Play from trim start', style: _type(11, color: _muted)),
-        ])),
+        Expanded(child: Text(restarting ? 'Restarting…' : 'Restart',
+          style: _type(15, weight: FontWeight.w800))),
         const Icon(Icons.play_arrow_rounded, size: 21),
       ]),
     ),
