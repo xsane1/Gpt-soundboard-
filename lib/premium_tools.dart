@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
@@ -46,20 +45,13 @@ class PremiumClock {
   }
 }
 
-class PremiumSecurity {
+class PremiumAccessStore {
   static const _channel = MethodChannel('audioxpert/soundboard_support');
-
-  static Future<bool> ready() async {
-    try {
-      return await _channel.invokeMethod<bool>('premiumSecurityReady')
-          .timeout(const Duration(seconds: 8)) == true;
-    } catch (_) { return false; }
-  }
 
   static Future<Map<String, dynamic>?> read() async {
     try {
       return await _channel.invokeMapMethod<String, dynamic>('readPremiumAccess')
-          .timeout(const Duration(seconds: 8));
+          .timeout(const Duration(seconds: 2));
     } catch (_) { return null; }
   }
 
@@ -67,7 +59,7 @@ class PremiumSecurity {
     try {
       return await _channel.invokeMethod<bool>('savePremiumAccess', {
         'until': until, 'extended': extended, 'boot': boot,
-      }).timeout(const Duration(seconds: 8)) == true;
+      }).timeout(const Duration(seconds: 2)) == true;
     } catch (_) { return false; }
   }
 }
@@ -206,7 +198,7 @@ class PremiumReward {
     } catch (_) { _lastFailure = DateTime.now(); }
   }
 
-  static Future<bool> watch(bool Function() canShow, {String? customData}) async {
+  static Future<bool> watch(bool Function() canShow) async {
     if (!available || !canShow() || _showing || !_foreground()) return false;
     RewardedAd? ad;
     try {
@@ -225,10 +217,6 @@ class PremiumReward {
         onAdDismissedFullScreenContent: (_) { if (!dismissed.isCompleted) dismissed.complete(earned); },
         onAdFailedToShowFullScreenContent: (_, error) { if (!dismissed.isCompleted) dismissed.complete(false); },
       );
-      if (customData != null) {
-        await ad.setServerSideOptions(ServerSideVerificationOptions(customData: customData));
-        if (!canShow() || !_foreground()) return false;
-      }
       await ad.show(onUserEarnedReward: (_, reward) { earned = true; });
       return await dismissed.future;
     } catch (_) { return false; }
@@ -238,93 +226,6 @@ class PremiumReward {
         await ad.dispose();
       }
     }
-  }
-}
-
-// This path stays disabled in all existing builds until a Play-distributed test.
-class PremiumServer {
-  static const enabled = bool.fromEnvironment('PREMIUM_SERVER_ENABLED');
-  static const internalTest = bool.fromEnvironment('PREMIUM_INTEGRITY_TEST');
-  static const _channel = MethodChannel('audioxpert/soundboard_support');
-  static const _host = 'dawn-bird-cc6b.aslammohammad565.workers.dev';
-  static bool _busy = false;
-
-  static Future<Map<String, dynamic>?> _post(String path, Map<String, dynamic> data) async {
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
-    try {
-      final request = await client.postUrl(Uri.https(_host, path)).timeout(const Duration(seconds: 10));
-      request.followRedirects = false;
-      request.headers.contentType = ContentType.json;
-      request.write(jsonEncode(data));
-      final response = await request.close().timeout(const Duration(seconds: 25));
-      if (response.statusCode != 200) return null;
-      final result = await response.transform(utf8.decoder).join().timeout(const Duration(seconds: 10));
-      if (result.length > 4096) return null;
-      final decoded = jsonDecode(result);
-      return decoded is Map<String, dynamic> ? decoded : null;
-    } catch (_) { return null; }
-    finally { client.close(force: true); }
-  }
-
-  static ({int until, bool extended})? _grant(Map<String, dynamic>? value, int start, int boot) {
-    final remaining = value?['remainingMs'];
-    final extended = value?['extended'];
-    if (remaining is! int || remaining <= 0 || remaining > const Duration(hours: 48).inMilliseconds ||
-        extended is! bool || !PremiumClock.available || PremiumClock.boot != boot ||
-        start + remaining <= PremiumClock.nowMs) return null;
-    return (until: start + remaining, extended: extended);
-  }
-
-  static Future<String> runIntegrityTest() async {
-    if (!internalTest || _busy) return 'Test unavailable.';
-    _busy = true;
-    try {
-      final proof = await _channel.invokeMapMethod<String, dynamic>('requestPremiumIntegrity', {'action': 'unlock'})
-          .timeout(const Duration(seconds: 65));
-      if (proof == null) return 'Google token unavailable. Check Play Store installation and internet.';
-      final result = await _post('/v1/internal-integrity-test', proof);
-      if (result?['passed'] == true && result?['premiumGrants'] == false) return 'PASS: Original Play app verified. No premium granted.';
-      if (result?['passed'] == false) return 'FAIL: Google integrity verdict did not meet requirements.';
-      return 'Test unavailable. Check backend or internet.';
-    } catch (_) { return 'Integrity test unavailable.'; }
-    finally { _busy = false; }
-  }
-
-  static Future<({int until, bool extended})?> recover() async {
-    if (!enabled || !PremiumClock.available) return null;
-    try {
-      final secret = await _channel.invokeMethod<String>('premiumServerInstallation')
-          .timeout(const Duration(seconds: 5));
-      if (secret == null) return null;
-      final start = PremiumClock.nowMs, boot = PremiumClock.boot;
-      return _grant(await _post('/v1/access', {'installationSecret': secret}), start, boot);
-    } catch (_) { return null; }
-  }
-
-  static Future<({int until, bool extended})?> watch(String action, bool Function() allowed) async {
-    if (!enabled || _busy || !allowed()) return null;
-    _busy = true;
-    try {
-      final proof = await _channel.invokeMapMethod<String, dynamic>('requestPremiumIntegrity', {'action': action})
-          .timeout(const Duration(seconds: 65));
-      if (proof == null || !allowed()) return null;
-      final session = proof['sessionId'], secret = proof['installationSecret'];
-      if (session is! String || secret is! String || proof['integrityToken'] is! String) return null;
-      final created = await _post('/v1/session', {...proof, 'action': action});
-      if (created?['sessionId'] != session || !allowed()) return null;
-      final earned = await PremiumReward.watch(allowed, customData: session);
-      // The SDK callback is only a cue to poll; it never grants premium.
-      for (final delay in (earned ? [0, 1, 2, 4, 8] : [0])) {
-        if (delay != 0) await Future<void>.delayed(Duration(seconds: delay));
-        if (!allowed()) return null;
-        final start = PremiumClock.nowMs, boot = PremiumClock.boot;
-        final status = await _post('/v1/status', {'installationSecret': secret, 'sessionId': session});
-        if (status?['state'] == 'granted') return _grant(status, start, boot);
-        if (status?['state'] == 'expired') break;
-      }
-      return null;
-    } catch (_) { return null; }
-    finally { _busy = false; }
   }
 }
 

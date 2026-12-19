@@ -52,24 +52,6 @@ if meta is None:
     meta = ET.SubElement(app, "meta-data")
 meta.set(attr("name"), "com.google.android.gms.ads.APPLICATION_ID")
 play_build = os.environ.get("SOUNDBOARD_PLAY_BUILD") == "1"
-# Pin the Play app-signing certificate, not the upload certificate. Test APKs
-# deliberately remain usable with their independently generated debug signer.
-if play_build:
-    ET.SubElement(app, "meta-data", {
-        attr("name"): "com.soundboardx.PREMIUM_PRODUCTION",
-        attr("value"): "true",
-    })
-    pins = [x.strip().replace(":", "").lower() for x in
-            os.environ.get("PLAY_APP_SIGNING_SHA256", "").split(",") if x.strip()]
-    if pins and not all(re.fullmatch(r"[a-f0-9]{64}", x) for x in pins):
-        raise RuntimeError("Invalid Play app-signing SHA-256 certificate fingerprint")
-    if pins:
-        ET.SubElement(app, "meta-data", {
-            attr("name"): "com.soundboardx.PLAY_SIGNING_SHA256",
-            attr("value"): "sha256:" + ",".join(pins),
-        })
-    else:
-        print("::warning::Play signing fingerprint not set; runtime certificate pinning is disabled.")
 app_id = os.environ.get("ADMOB_APP_ID", "") if play_build else "ca-app-pub-3940256099942544~3347511713"
 if not re.fullmatch(r"ca-app-pub-\d{16}~\d{10}", app_id) or (play_build and app_id.startswith("ca-app-pub-3940256099942544~")):
     raise RuntimeError("Configure the production AdMob app ID before building for Play.")
@@ -227,7 +209,7 @@ if firebase_json:
         raise RuntimeError("Cannot configure app Firebase Gradle plugin")
 else:
     print("Firebase config absent: existing consent-controlled ads remain enabled by default.")
-source += '\n\ndependencies {\n    implementation("androidx.core:core:1.17.0")\n    implementation(platform("com.google.firebase:firebase-bom:34.7.0"))\n    implementation("com.google.firebase:firebase-config")\n    implementation("com.google.android.play:integrity:1.6.0")\n}\n'
+source += '\n\ndependencies {\n    implementation("androidx.core:core:1.17.0")\n    implementation(platform("com.google.firebase:firebase-bom:34.7.0"))\n    implementation("com.google.firebase:firebase-config")\n}\n'
 gradle.write_text(source)
 print("Android API 36, audio-only permissions, advertising and R8 configured.")
 
@@ -259,8 +241,7 @@ import io.flutter.plugin.common.EventChannel
 
 class MainActivity : FlutterActivity() {
     private val backup by lazy { SoundboardBackup(this) }
-    private val premiumSecurity by lazy { SoundboardPremiumSecurity(applicationContext) }
-    private val playIntegrity by lazy { SoundboardPlayIntegrity(applicationContext) }
+    private val premiumAccess by lazy { SoundboardPremiumAccess(applicationContext) }
     private val audioLibrary by lazy { SoundboardAudioLibrary(this) }
     private val premiumEqs = mutableMapOf<Int, android.media.audiofx.AudioEffect>()
     private var remoteAdsChannel: EventChannel? = null
@@ -352,17 +333,9 @@ class MainActivity : FlutterActivity() {
                     }
                     "listAudio" -> audioLibrary.list(call.argument<Boolean>("requestPermission") == true, result)
                     "copyLibraryAudio" -> audioLibrary.copy(call.argument<String>("uri"), call.argument<String>("destination"), result)
-                    "premiumServerInstallation" -> playIntegrity.installation(result)
-                    "requestPremiumIntegrity" -> playIntegrity.request(call.argument<String>("action"), result)
-                    "premiumSecurityReady" -> {
-                        Thread {
-                            val ready = premiumSecurity.ready()
-                            runOnUiThread { result.success(ready) }
-                        }.start()
-                    }
                     "readPremiumAccess" -> {
                         Thread {
-                            val access = premiumSecurity.read()
+                            val access = premiumAccess.read()
                             runOnUiThread { result.success(access) }
                         }.start()
                     }
@@ -372,7 +345,7 @@ class MainActivity : FlutterActivity() {
                         val boot = call.argument<Number>("boot")?.toInt()
                         if (until == null || extended == null || boot == null) result.success(false)
                         else Thread {
-                            val saved = premiumSecurity.save(until, extended, boot)
+                            val saved = premiumAccess.save(until, extended, boot)
                             runOnUiThread { result.success(saved) }
                         }.start()
                     }
@@ -547,7 +520,5 @@ remote_ads_source = Path("scripts/SoundboardRemoteAds.kt").read_text(encoding="u
 remote_ads_source = re.sub(r"(?m)^package\s+[\w.]+", "package " + PACKAGE_NAME, remote_ads_source, count=1)
 activity.with_name("SoundboardRemoteAds.kt").write_text(remote_ads_source, encoding="utf-8")
 
-security_source = Path("scripts/SoundboardPremiumSecurity.kt").read_text(encoding="utf-8")
-activity.with_name("SoundboardPremiumSecurity.kt").write_text(security_source, encoding="utf-8")
-play_integrity_source = Path("scripts/SoundboardPlayIntegrity.kt").read_text(encoding="utf-8")
-activity.with_name("SoundboardPlayIntegrity.kt").write_text(play_integrity_source, encoding="utf-8")
+access_source = Path("scripts/SoundboardPremiumAccess.kt").read_text(encoding="utf-8")
+activity.with_name("SoundboardPremiumAccess.kt").write_text(access_source, encoding="utf-8")

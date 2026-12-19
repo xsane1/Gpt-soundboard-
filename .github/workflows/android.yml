@@ -137,7 +137,6 @@ jobs:
           PLAY_KEY_PASSWORD: ${{ secrets.PLAY_KEY_PASSWORD }}
           ADMOB_APP_ID: ${{ vars.ADMOB_APP_ID || 'ca-app-pub-2773244009790944~6205847392' }}
           FIREBASE_GOOGLE_SERVICES_JSON: ${{ secrets.FIREBASE_GOOGLE_SERVICES_JSON }}
-          PLAY_APP_SIGNING_SHA256: ${{ vars.PLAY_APP_SIGNING_SHA256 }}
         run: |
           cp lib/main.dart /tmp/soundpad-main.dart
           cp pubspec.yaml /tmp/soundpad-pubspec.yaml

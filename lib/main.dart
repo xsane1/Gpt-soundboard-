@@ -518,7 +518,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       // Persist expiry and extension eligibility together, so a restart
       // cannot grant another extension to the same access period.
       if (!PremiumClock.available || until <= PremiumClock.nowMs) return false;
-      if (!await PremiumSecurity.save(until, extended, PremiumClock.boot)) return false;
+      if (!await PremiumAccessStore.save(until, extended, PremiumClock.boot)) return false;
       if (!mounted) return false;
       setState(() { premiumUntil = until; premiumExtended = extended; premiumSession = true; });
       return true;
@@ -534,22 +534,8 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     premiumRewardBusy = true;
     final previousUntil = premiumUntil;
     try {
-      if (!await PremiumSecurity.ready() || !mounted) {
-        if (mounted) message('Could not verify premium access. Your existing access remains.');
-        return null;
-      }
       bool allowed() => mounted && editing && audioIdle &&
           rewardedEnabled && adsAllowed && !premiumExtended && premiumUntil == previousUntil;
-      if (PremiumServer.enabled) {
-        final restored = await PremiumServer.recover();
-        final grant = restored?.extended == true ? restored : await PremiumServer.watch('extend', allowed);
-        if (!mounted || !audioIdle) return null;
-        if (grant == null || !grant.extended || !await storePremiumAccess(grant.until, true)) {
-          if (mounted) message('Extension not confirmed. Reopen Premium Tools to check again. Existing access remains.');
-          return null;
-        }
-        return DateTime.fromMillisecondsSinceEpoch(grant.until);
-      }
       final earned = await PremiumReward.watch(allowed);
       if (!mounted) return null;
       if (!earned) { message('Extension not earned. Your existing access remains.'); return null; }
@@ -565,24 +551,6 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   }
 
   Future<void> openPremium() async {
-    if (PremiumServer.internalTest) {
-      if (!audioIdle) { message('Stop all sounds before testing.'); return; }
-      final accepted = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
-        title: const Text('Internal integrity test'),
-        content: const Text('Verify this Play Store installation with Google and the security server. No reward or premium access will be granted.'),
-        actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Run test'))],
-      ));
-      if (accepted != true || !mounted || !audioIdle) return;
-      message('Checking Play Integrity…');
-      final status = await PremiumServer.runIntegrityTest();
-      if (!mounted) return;
-      await showDialog<void>(context: context, builder: (ctx) => AlertDialog(
-        title: const Text('Integrity result'), content: Text(status),
-        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK'))],
-      ));
-      return;
-    }
     if (!await PremiumClock.sync() || !mounted) {
       if (mounted) message('Could not verify the device timer. Try again.');
       return;
@@ -593,11 +561,6 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     }
     await playbackQueue.catchError((Object _) {});
     if (!mounted || stopping) return;
-    if (PremiumServer.enabled && !premiumTimeValid && audioIdle) {
-      final restored = await PremiumServer.recover();
-      if (!mounted || !audioIdle || stopping) return;
-      if (restored != null) await storePremiumAccess(restored.until, restored.extended);
-    }
     if (!premiumTimeValid) {
       if (!audioIdle) {
         message('Stop all sounds before watching an ad to unlock Premium Tools.');
@@ -615,31 +578,18 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
           FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Watch Ad & Unlock All'))],
       ));
       if (accepted != true || !mounted || !audioIdle || !rewardedEnabled) return;
-      if (!await PremiumSecurity.ready() || !mounted) {
-        if (mounted) message('Could not verify premium access. Free tools remain available.');
+      bool allowed() => mounted && editing && audioIdle && rewardedEnabled && adsAllowed;
+      final earned = await PremiumReward.watch(allowed);
+      if (!mounted) return;
+      if (!earned) { message('Reward not earned or ad unavailable. Free tools remain available.'); return; }
+      if (!await PremiumClock.sync() || !mounted) {
+        if (mounted) message('Could not read the local premium timer.');
         return;
       }
-      bool allowed() => mounted && editing && audioIdle && rewardedEnabled && adsAllowed;
-      if (PremiumServer.enabled) {
-        final grant = await PremiumServer.watch('unlock', allowed);
-        if (!mounted || !audioIdle) return;
-        if (grant == null || !await storePremiumAccess(grant.until, grant.extended)) {
-          if (mounted) message('Reward not confirmed. Reopen Premium Tools to check again. Free tools remain available.');
-          return;
-        }
-      } else {
-        final earned = await PremiumReward.watch(allowed);
-        if (!mounted) return;
-        if (!earned) { message('Reward not earned or ad unavailable. Free tools remain available.'); return; }
-        if (!await PremiumClock.sync() || !mounted) {
-          if (mounted) message('Could not verify premium timer.');
-          return;
-        }
-        final until = PremiumClock.nowMs + Duration(hours: hours).inMilliseconds;
-        if (!await storePremiumAccess(until, false)) {
-          if (mounted) message('Could not save premium access.');
-          return;
-        }
+      final until = PremiumClock.nowMs + Duration(hours: hours).inMilliseconds;
+      if (!await storePremiumAccess(until, false)) {
+        if (mounted) message('Could not save premium access.');
+        return;
       }
     }
     if (!mounted || !premiumTimeValid || stopping) return;
@@ -747,9 +697,6 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     initialize();
     premiumTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       refreshPremium();
-      if (premiumUntil > 0 && WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
-        unawaited(PremiumClock.sync().then((_) { if (mounted) refreshPremium(); }));
-      }
     });
     if (Platform.isAndroid) {
       _remoteAdsSubscription = const EventChannel('soundboard/remote_ads')
@@ -761,8 +708,8 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
           setState(() {
             remoteAdsEnabled = value['banner'] == true;
             rewardedEnabled = value['rewarded'] == true;
-            premiumHours = PremiumServer.enabled ? 2 : (value['initialHours'] is int ? value['initialHours'] as int : 2).clamp(1, 24).toInt();
-            premiumExtendHours = PremiumServer.enabled ? 4 : (value['extendHours'] is int ? value['extendHours'] as int : 4).clamp(1, 24).toInt();
+            premiumHours = (value['initialHours'] is int ? value['initialHours'] as int : 2).clamp(1, 24).toInt();
+            premiumExtendHours = (value['extendHours'] is int ? value['extendHours'] as int : 4).clamp(1, 24).toInt();
           });
           if (!rewardedEnabled) PremiumReward.clear();
         }
@@ -1170,9 +1117,9 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       premiumUntil = 0;
       premiumExtended = false;
       final trustedClock = await PremiumClock.sync();
-      // Legacy unsigned grants cannot be trusted. Keep all saved board settings;
-      // existing test installations need one new rewarded unlock.
-      final data = trustedClock ? await PremiumSecurity.read() : null;
+      // Restore only the local, boot-scoped reward timer. Old encrypted
+      // test grants use a different record; saved board settings are untouched.
+      final data = trustedClock ? await PremiumAccessStore.read() : null;
       if (data != null && data['until'] is int &&
           data['boot'] == PremiumClock.boot &&
           (data['until'] as int) > PremiumClock.nowMs &&

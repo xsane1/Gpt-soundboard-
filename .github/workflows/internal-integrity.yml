@@ -120,7 +120,6 @@ jobs:
           PLAY_KEY_PASSWORD: ${{ secrets.PLAY_KEY_PASSWORD }}
           ADMOB_APP_ID: ${{ vars.ADMOB_APP_ID || 'ca-app-pub-2773244009790944~6205847392' }}
           FIREBASE_GOOGLE_SERVICES_JSON: ${{ secrets.FIREBASE_GOOGLE_SERVICES_JSON }}
-          PLAY_APP_SIGNING_SHA256: ${{ vars.PLAY_APP_SIGNING_SHA256 }}
         run: |
           cp lib/main.dart /tmp/soundpad-main.dart
           cp pubspec.yaml /tmp/soundpad-pubspec.yaml
@@ -175,7 +174,7 @@ jobs:
           VERSION_CODE: '10'
         run: |
           [[ "$ADMOB_REWARDED_ID" == "ca-app-pub-2773244009790944/2346167439" ]] || { echo "::error::Unexpected rewarded ad unit"; exit 1; }
-          flutter build appbundle --release --no-pub --obfuscate --split-debug-info="$RUNNER_TEMP/soundboard-dart-symbols" --dart-define=USE_NEXT_GEN_SDK=true --build-number="$VERSION_CODE" --build-name=1.0.4 --dart-define=PREMIUM_SERVER_ENABLED=true --dart-define=ADMOB_BANNER_ID=ca-app-pub-3940256099942544/6300978111 --dart-define="ADMOB_REWARDED_ID=$ADMOB_REWARDED_ID"
+          flutter build appbundle --release --no-pub --obfuscate --split-debug-info="$RUNNER_TEMP/soundboard-dart-symbols" --dart-define=USE_NEXT_GEN_SDK=true --build-number="$VERSION_CODE" --build-name=1.0.4 --dart-define=ADMOB_BANNER_ID=ca-app-pub-3940256099942544/6300978111 --dart-define="ADMOB_REWARDED_ID=$ADMOB_REWARDED_ID"
           aab=build/app/outputs/bundle/release/app-release.aab
           python3 scripts/check_native_alignment.py "$aab"
           jarsigner -verify "$aab"
