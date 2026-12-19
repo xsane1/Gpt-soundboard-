@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' show FontFeature;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
@@ -621,42 +622,401 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
     setState(change);
     widget.onChanged?.call(current);
   }
-  Widget control(String name, double value, double min, double max, int divisions, String unit, ValueChanged<double> change) =>
-    Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text('$name  ${value.toStringAsFixed(unit == '×' ? 2 : 1)} $unit'),
-      Slider(value: value, min: min, max: max, divisions: divisions,
-        onChanged: restarting ? null : change),
-    ]);
-  @override Widget build(BuildContext context) => AlertDialog(
-    title: const Text('Pitch, Speed & EQ'),
-    content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
-      if (widget.onRestart != null)
-        SizedBox(width: double.infinity, child: FilledButton.tonalIcon(
-          onPressed: restarting ? null : restart,
-          icon: restarting
-            ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-            : const Icon(Icons.restart_alt),
-          label: Text(restarting ? 'Restarting…' : 'Restart'),
-        )),
-      control('Pitch', pitch, -12, 12, 48, 'ST', (v) => changeEffects(() => pitch = v)),
-      control('Speed', speed, .5, 2, 30, '×', (v) => changeEffects(() => speed = v)),
-      const Divider(),
-      const Text('3-band EQ · ±6 dB'),
-      control('Bass', bass, -6, 6, 24, 'dB', (v) => changeEffects(() => bass = v)),
-      control('Mid', mid, -6, 6, 24, 'dB', (v) => changeEffects(() => mid = v)),
-      control('Treble', treble, -6, 6, 24, 'dB', (v) => changeEffects(() => treble = v)),
-      Wrap(spacing: 5, children: [
-        TextButton(onPressed: restarting ? null : () => changeEffects(() { pitch = -4; }), child: const Text('Deep voice')),
-        TextButton(onPressed: restarting ? null : () => changeEffects(() { bass = 0; mid = 3; treble = 1; }), child: const Text('Dialogue EQ')),
-        TextButton(onPressed: restarting ? null : () => changeEffects(() { pitch = 0; speed = 1; bass = 0; mid = 0; treble = 0; }), child: const Text('Reset')),
+  // The editor uses the same graphite and polished gold palette as the
+  // membership page, independently of the selected soundboard theme.
+  static const _background = Color(0xff0c0d0f);
+  static const _surface = Color(0xff191b1e);
+  static const _border = Color(0xff36383d);
+  static const _ink = Color(0xfff7f7f8);
+  static const _muted = Color(0xffbfc2c9);
+  static const _gold = Color(0xffffd700);
+  static const _goldLight = Color(0xffffec75);
+  static const _metal = LinearGradient(
+    begin: Alignment.topLeft, end: Alignment.bottomRight,
+    colors: [Color(0xfffff5b1), Color(0xffffd700), Color(0xffd2a100),
+      Color(0xffffe86a), Color(0xffffc900)],
+    stops: [0, .26, .53, .76, 1],
+  );
+
+  static TextStyle _type(double size, {Color color = _ink,
+    FontWeight weight = FontWeight.w500, double height = 1.2,
+    bool numeric = false}) => TextStyle(
+      fontFamily: 'sans-serif', fontStyle: FontStyle.normal,
+      fontSize: size, color: color, fontWeight: weight, height: height,
+      fontFeatures: numeric ? const [FontFeature.tabularFigures()] : null,
+    );
+
+  String _formatted(double v, String unit) {
+    if (unit == '×') return '${v.toStringAsFixed(2)}×';
+    return '${v > 0 ? '+' : ''}${v.toStringAsFixed(1)} $unit';
+  }
+
+  Widget _panel({required Widget child, EdgeInsets padding = const EdgeInsets.all(12)}) =>
+    Container(
+      padding: padding,
+      decoration: BoxDecoration(
+        color: _surface, borderRadius: BorderRadius.circular(13),
+        border: Border.all(color: _border),
+        gradient: const LinearGradient(
+          begin: Alignment.topCenter, end: Alignment.bottomCenter,
+          colors: [Color(0xff212327), Color(0xff16181b)],
+        ),
+      ),
+      child: child,
+    );
+
+  Widget _readout(double value, String unit, {double size = 15}) =>
+    Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+      decoration: BoxDecoration(
+        color: const Color(0xff090a0c), borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: const Color(0xff4b4327)),
+      ),
+      child: Text(_formatted(value, unit),
+        maxLines: 1, style: _type(size, color: _goldLight,
+          weight: FontWeight.w800, numeric: true)),
+    );
+
+  SliderThemeData _sliderStyle(BuildContext context, {bool fader = false}) =>
+    SliderTheme.of(context).copyWith(
+      trackHeight: 5,
+      trackShape: const RoundedRectSliderTrackShape(),
+      activeTrackColor: fader ? const Color(0xff71716c) : _gold,
+      inactiveTrackColor: const Color(0xff34363a),
+      disabledActiveTrackColor: const Color(0xff4a4b50),
+      disabledInactiveTrackColor: const Color(0xff303136),
+      thumbColor: _gold,
+      disabledThumbColor: const Color(0xff737478),
+      overlayColor: const Color(0x22ffd700),
+      thumbShape: fader ? const _EffectsFaderThumb() : const RoundSliderThumbShape(enabledThumbRadius: 8, elevation: 3),
+      overlayShape: const RoundSliderOverlayShape(overlayRadius: 17),
+      tickMarkShape: SliderTickMarkShape.noTickMark,
+      showValueIndicator: ShowValueIndicator.never,
+    );
+
+  Widget _horizontalControl(BuildContext context, String name, IconData icon,
+    double value, double min, double max, int divisions, String unit,
+    String low, String high, ValueChanged<double> change) =>
+    Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Row(children: [
+        Icon(icon, size: 19, color: _muted),
+        const SizedBox(width: 7),
+        Expanded(child: Text(name, style: _type(14, weight: FontWeight.w700))),
+        _readout(value, unit),
       ]),
-      Text(widget.onRestart != null
-        ? 'Restart plays from the trim start with your current settings. Playback ends normally. Save the effects and pad to keep changes; Cancel restores the previous settings.'
-        : widget.live
-          ? 'Adjust the sliders to hear changes while this pad plays. Cancel restores previous settings.'
-          : 'Pitch and speed are independent. EQ uses smooth per-pad processing with peak protection.',
-        style: const TextStyle(fontSize: 12)),
-    ])),
-    actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-      FilledButton(onPressed: () => Navigator.pop(context, current), child: const Text('Save'))]);
+      SliderTheme(
+        data: _sliderStyle(context),
+        child: Slider(
+          value: value, min: min, max: max, divisions: divisions,
+          semanticFormatterCallback: (v) => '$name, ${_formatted(v, unit)}',
+          onChanged: restarting ? null : change,
+        ),
+      ),
+      Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+        Text(low, style: _type(10, color: _muted, numeric: true)),
+        Text(high, style: _type(10, color: _muted, numeric: true)),
+      ]),
+    ]);
+
+  Widget _restartControl() => SizedBox(
+    width: double.infinity,
+    child: OutlinedButton(
+      style: OutlinedButton.styleFrom(
+        foregroundColor: _goldLight,
+        disabledForegroundColor: _muted,
+        backgroundColor: const Color(0xff242011),
+        side: const BorderSide(color: Color(0xff9c8227)),
+        minimumSize: const Size(0, 52),
+        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
+      ),
+      onPressed: restarting ? null : restart,
+      child: Row(children: [
+        Container(
+          width: 34, height: 34,
+          decoration: BoxDecoration(
+            color: const Color(0xff3c3213),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Center(child: restarting
+            ? const SizedBox(width: 18, height: 18,
+                child: CircularProgressIndicator(strokeWidth: 2, color: _gold))
+            : const Icon(Icons.restart_alt_rounded, size: 23, color: _gold)),
+        ),
+        const SizedBox(width: 10),
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(restarting ? 'Restarting…' : 'Restart', style: _type(15, weight: FontWeight.w800)),
+          Text('Play from trim start', style: _type(11, color: _muted)),
+        ])),
+        const Icon(Icons.play_arrow_rounded, size: 21),
+      ]),
+    ),
+  );
+
+  Widget _verticalFader(BuildContext context, String label, double value,
+    ValueChanged<double> change) => Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 9),
+        decoration: BoxDecoration(
+          color: const Color(0xff111316),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: const Color(0xff34363b)),
+        ),
+        child: Column(children: [
+          Text(label, style: _type(13, weight: FontWeight.w700)),
+          const SizedBox(height: 6),
+          FittedBox(fit: BoxFit.scaleDown, child: _readout(value, 'dB', size: 12)),
+          const SizedBox(height: 6),
+          SizedBox(height: 144, child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              // The centre of the travel is 0 dB; the scale is independent
+              // of the gain value and always stays visible.
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 11),
+                child: Column(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                  for (final mark in ['+6', '0', '−6'])
+                    Text(mark, style: _type(10,
+                      color: mark == '0' ? _goldLight : _muted, numeric: true)),
+                ]),
+              ),
+              const SizedBox(width: 1),
+              SizedBox(width: 44, height: 144, child: Stack(
+                alignment: Alignment.center, children: [
+                  IgnorePointer(child: Container(
+                    width: 10, height: 112,
+                    decoration: BoxDecoration(
+                      color: const Color(0xff08090b),
+                      borderRadius: BorderRadius.circular(5),
+                      border: Border.all(color: const Color(0xff42444a)),
+                    ),
+                  )),
+                  IgnorePointer(child: Container(
+                    width: 33, height: 1,
+                    color: const Color(0xffad9138),
+                  )),
+                  Directionality(textDirection: TextDirection.ltr,
+                    child: RotatedBox(quarterTurns: 3,
+                      child: SliderTheme(data: _sliderStyle(context, fader: true),
+                        child: Slider(
+                          value: value, min: -6, max: 6, divisions: 24,
+                          semanticFormatterCallback: (v) => '$label, ${_formatted(v, 'dB')}',
+                          onChanged: restarting ? null : change,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              )),
+            ],
+          )),
+        ]),
+      ),
+    );
+
+  Widget _equalizer(BuildContext context) => _panel(
+    padding: const EdgeInsets.all(10),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Row(children: [
+        const Icon(Icons.graphic_eq_rounded, color: _goldLight, size: 20),
+        const SizedBox(width: 7),
+        Expanded(child: Text('3-band EQ', style: _type(16, weight: FontWeight.w800))),
+        Text('±6 dB', style: _type(12, color: _muted, numeric: true)),
+      ]),
+      const SizedBox(height: 10),
+      LayoutBuilder(builder: (context, limits) {
+        // Preserve accessible sliders even in a narrow window or at
+        // enlarged text sizes; no fader labels are allowed to collide.
+        if (limits.maxWidth < 245 || MediaQuery.textScalerOf(context).scale(1) > 1.25) {
+          return Column(children: [
+            _horizontalControl(context, 'Bass', Icons.equalizer, bass, -6, 6, 24, 'dB',
+              '−6 dB', '+6 dB', (v) => changeEffects(() => bass = v)),
+            const SizedBox(height: 8),
+            _horizontalControl(context, 'Mid', Icons.equalizer, mid, -6, 6, 24, 'dB',
+              '−6 dB', '+6 dB', (v) => changeEffects(() => mid = v)),
+            const SizedBox(height: 8),
+            _horizontalControl(context, 'Treble', Icons.equalizer, treble, -6, 6, 24, 'dB',
+              '−6 dB', '+6 dB', (v) => changeEffects(() => treble = v)),
+          ]);
+        }
+        return Row(children: [
+          _verticalFader(context, 'Bass', bass, (v) => changeEffects(() => bass = v)),
+          const SizedBox(width: 6),
+          _verticalFader(context, 'Mid', mid, (v) => changeEffects(() => mid = v)),
+          const SizedBox(width: 6),
+          _verticalFader(context, 'Treble', treble, (v) => changeEffects(() => treble = v)),
+        ]);
+      }),
+    ]),
+  );
+
+  Widget _preset(String name, IconData icon, VoidCallback action) =>
+    OutlinedButton.icon(
+      onPressed: restarting ? null : () => changeEffects(action),
+      style: OutlinedButton.styleFrom(
+        foregroundColor: _goldLight, disabledForegroundColor: _muted,
+        backgroundColor: const Color(0xff202125),
+        side: const BorderSide(color: _border),
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 8),
+        minimumSize: const Size(0, 40),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+      ),
+      icon: Icon(icon, size: 16),
+      label: Text(name, style: _type(12, color: restarting ? _muted : _ink,
+        weight: FontWeight.w600)),
+    );
+
+  Widget _actions() => Row(children: [
+    Expanded(child: OutlinedButton(
+      onPressed: () => Navigator.pop(context),
+      style: OutlinedButton.styleFrom(
+        foregroundColor: _muted, minimumSize: const Size(0, 48),
+        side: const BorderSide(color: _border),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      ),
+      child: Text('Cancel', style: _type(14, color: _muted, weight: FontWeight.w700)),
+    )),
+    const SizedBox(width: 9),
+    Expanded(flex: 2, child: Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(10), gradient: _metal,
+        boxShadow: const [BoxShadow(color: Color(0x35ffd700), blurRadius: 10, offset: Offset(0, 3))],
+      ),
+      child: FilledButton.icon(
+        onPressed: () => Navigator.pop(context, current),
+        style: FilledButton.styleFrom(
+          backgroundColor: Colors.transparent, foregroundColor: const Color(0xff151206),
+          shadowColor: Colors.transparent, elevation: 0,
+          minimumSize: const Size(0, 48),
+          padding: const EdgeInsets.symmetric(horizontal: 9),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        ),
+        icon: const Icon(Icons.check_rounded, size: 20),
+        label: Text('Save', style: _type(15, color: const Color(0xff151206), weight: FontWeight.w800)),
+      ),
+    )),
+  ]);
+
+  @override Widget build(BuildContext context) => Theme(
+    data: ThemeData(brightness: Brightness.dark, useMaterial3: true,
+      fontFamily: 'sans-serif',
+      colorScheme: const ColorScheme.dark(primary: _gold, surface: _background)),
+    child: Dialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+      backgroundColor: _background, surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22),
+        side: const BorderSide(color: Color(0xff625126))),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 440),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(13, 13, 13, 11),
+          child: Column(mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(children: [
+                Container(
+                  width: 39, height: 39,
+                  decoration: BoxDecoration(
+                    color: const Color(0xff332a10), borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: const Color(0xff6d5924)),
+                  ),
+                  child: const Icon(Icons.tune_rounded, color: _goldLight, size: 23),
+                ),
+                const SizedBox(width: 10),
+                Expanded(child: Text('Pitch, Speed & EQ',
+                  style: _type(22, weight: FontWeight.w800, height: 1.1))),
+              ]),
+              const SizedBox(height: 13),
+              Flexible(child: SingleChildScrollView(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  if (widget.onRestart != null) ...[
+                    _restartControl(),
+                    const SizedBox(height: 10),
+                  ],
+                  _panel(child: Column(children: [
+                    _horizontalControl(context, 'Pitch', Icons.music_note_rounded,
+                      pitch, -12, 12, 48, 'ST', '−12 ST', '+12 ST',
+                      (v) => changeEffects(() => pitch = v)),
+                    const Padding(padding: EdgeInsets.symmetric(vertical: 7),
+                      child: Divider(height: 1, color: _border)),
+                    _horizontalControl(context, 'Speed', Icons.speed_rounded,
+                      speed, .5, 2, 30, '×', '0.50×', '2.00×',
+                      (v) => changeEffects(() => speed = v)),
+                  ])),
+                  const SizedBox(height: 10),
+                  _equalizer(context),
+                  const SizedBox(height: 8),
+                  Wrap(spacing: 6, runSpacing: 4, alignment: WrapAlignment.center, children: [
+                    _preset('Deep voice', Icons.record_voice_over_outlined, () { pitch = -4; }),
+                    _preset('Dialogue EQ', Icons.graphic_eq_rounded, () { bass = 0; mid = 3; treble = 1; }),
+                    _preset('Reset', Icons.restart_alt_rounded,
+                      () { pitch = 0; speed = 1; bass = 0; mid = 0; treble = 0; }),
+                  ]),
+                  const SizedBox(height: 5),
+                  Text(widget.onRestart != null
+                    ? 'Restart uses your current settings. Playback ends normally. Save effects and then save the pad to keep changes. Cancel restores previous settings.'
+                    : widget.live
+                      ? 'Changes apply while this pad plays. Cancel restores previous settings.'
+                      : 'Pitch and speed are independent. EQ uses smooth per-pad processing with peak protection.',
+                    style: _type(11, color: _muted, height: 1.4)),
+                ]),
+              )),
+              const SizedBox(height: 10),
+              const Divider(height: 1, color: _border),
+              const SizedBox(height: 10),
+              _actions(),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+// Painted as a horizontal slider thumb, then rotated with the native
+// Slider. The finished handle resembles a compact brushed-metal mixer fader.
+class _EffectsFaderThumb extends SliderComponentShape {
+  const _EffectsFaderThumb();
+
+  @override Size getPreferredSize(bool isEnabled, bool isDiscrete) => const Size(20, 30);
+
+  @override
+  void paint(PaintingContext context, Offset center, {
+    required Animation<double> activationAnimation,
+    required Animation<double> enableAnimation,
+    required bool isDiscrete,
+    required TextPainter labelPainter,
+    required RenderBox parentBox,
+    required SliderThemeData sliderTheme,
+    required TextDirection textDirection,
+    required double value,
+    required double textScaleFactor,
+    required Size sizeWithOverflow,
+  }) {
+    final canvas = context.canvas;
+    final rect = Rect.fromCenter(center: center, width: 19, height: 30);
+    final cap = RRect.fromRectAndRadius(rect, const Radius.circular(4));
+    canvas.drawRRect(cap.shift(const Offset(1.5, 1)), Paint()..color = const Color(0xaa000000));
+    final enabled = enableAnimation.value;
+    final metal = LinearGradient(
+      begin: Alignment.centerLeft, end: Alignment.centerRight,
+      colors: [
+        Color.lerp(const Color(0xff414246), const Color(0xff73767a), enabled)!,
+        Color.lerp(const Color(0xff737478), const Color(0xffe9e8e3), enabled)!,
+        Color.lerp(const Color(0xff48494e), const Color(0xff939497), enabled)!,
+      ],
+      stops: const [0, .46, 1],
+    );
+    canvas.drawRRect(cap, Paint()..shader = metal.createShader(rect));
+    canvas.drawRRect(cap, Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1
+      ..color = const Color(0xff111214));
+    // The gold reference stripe marks the exact gain value.
+    canvas.drawLine(Offset(center.dx, rect.top + 4), Offset(center.dx, rect.bottom - 4),
+      Paint()
+        ..strokeWidth = 1.6
+        ..strokeCap = StrokeCap.round
+        ..color = Color.lerp(const Color(0xff8b8c90), const Color(0xff9a6d00), enabled)!);
+  }
 }
