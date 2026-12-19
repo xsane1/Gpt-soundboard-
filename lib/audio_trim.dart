@@ -107,8 +107,8 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
   bool playRequested = false;
   int total = 0, start = 0, end = 0, position = 0;
   // The marking cursor is independent of the moving native playback clock.
-  // Only an explicit user seek/drag, full-song Pause or Reset changes it.
-  // Trimming/preview controls must never write to this timestamp.
+  // Only an explicit seek/drag, Mark current or Reset changes it.
+  // Playback controls and trim-range edits must never write this timestamp.
   int markerPosition = 0;
   int clipOffset = 0, clipEnd = 0;
   bool get rangePending => clipped && (clipOffset != start || clipEnd != end);
@@ -240,10 +240,10 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
         markerPosition = position;
       });
       await player.seek(Duration(milliseconds: position)).timeout(const Duration(seconds: 20));
-      if (mounted) setState(() => markerPosition = position = absolutePlayerPosition);
+      if (mounted) setState(() => position = absolutePlayerPosition);
     } catch (_) {
       if (mounted) setState(() {
-        if (total > 0) markerPosition = position = absolutePlayerPosition;
+        if (total > 0) position = absolutePlayerPosition;
         error = 'Could not read or seek audio. Try Play or Reset.';
       });
     } finally {
@@ -270,13 +270,9 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
     try {
       await player.pause().timeout(const Duration(seconds: 4));
       if (stopOnly) {
-        if (mounted) setState(() {
-          position = absolutePlayerPosition;
-          // Explicit full-song Pause may mark the audible time. Stopping
-          // the selected clip (including after end-point edits) never moves
-          // the independently positioned cutting marker.
-          if (!selection) markerPosition = position;
-        });
+        // Pausing only updates the audible playback position. Keep the
+        // independently positioned cutting marker exactly where the user put it.
+        if (mounted) setState(() => position = absolutePlayerPosition);
         return;
       }
       if (selection) {
@@ -324,7 +320,11 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
       await player.seek(Duration(milliseconds: requested - clipOffset))
           .timeout(const Duration(seconds: 20));
       if (!mounted) return;
-      setState(() => markerPosition = position = absolutePlayerPosition);
+      setState(() {
+        // Decoder seek rounding must not move the user's exact trim marker.
+        markerPosition = requested;
+        position = absolutePlayerPosition;
+      });
       if (wasPlaying && position < (clipped ? clipEnd : total)) {
         playRequested = true;
         startPlayback();
@@ -504,17 +504,36 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
     if (player.processingState == ProcessingState.completed) handleCompletion();
   }
 
+  void markCurrentPosition() {
+    if (!canEdit || draggingCursor || dragTarget != null) return;
+    setState(() {
+      markerPosition = absolutePlayerPosition;
+    });
+  }
+
   Widget waveformView(double height) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      SizedBox(height: 24, child: Row(children: [
-        Expanded(child: Text('Marker · ${trimTime(markerPosition)}',
-          maxLines: 1, overflow: TextOverflow.ellipsis,
-          style: TextStyle(fontSize: 12, color: dark ? const Color(0xfffff176) : const Color(0xff7139c6)))),
-        if (waveformLoading) const Text('Loading…', style: TextStyle(fontSize: 10))
-        else if (waveform.isEmpty) const Text('Unavailable', style: TextStyle(fontSize: 10))
-        else if (total > 120000) const Text('Overview', style: TextStyle(fontSize: 10)),
-      ])),
+      Row(children: [
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Marker · ${trimTime(markerPosition)}',
+            maxLines: 1, overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 12, color: dark ? const Color(0xfffff176) : const Color(0xff7139c6))),
+          if (waveformLoading) const Text('Loading…', style: TextStyle(fontSize: 10))
+          else if (waveform.isEmpty) const Text('Unavailable', style: TextStyle(fontSize: 10))
+          else if (total > 120000) const Text('Overview', style: TextStyle(fontSize: 10)),
+        ])),
+        TextButton.icon(
+          onPressed: canEdit ? markCurrentPosition : null,
+          style: TextButton.styleFrom(
+            minimumSize: const Size(0, 44),
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            visualDensity: VisualDensity.compact,
+          ),
+          icon: const Icon(Icons.my_location, size: 15),
+          label: const Text('Mark current', style: TextStyle(fontSize: 11)),
+        ),
+      ]),
       LayoutBuilder(builder: (context, constraints) {
         final width = constraints.maxWidth;
         return GestureDetector(
@@ -627,7 +646,8 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
       await player.seek(Duration(milliseconds: total ~/ 2)).timeout(const Duration(seconds: 20));
       if (mounted) setState(() {
         start = 0; end = total;
-        markerPosition = position = absolutePlayerPosition;
+        markerPosition = total ~/ 2;
+        position = absolutePlayerPosition;
         loop = false; error = null;
       });
     } catch (_) {
@@ -747,7 +767,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
             const SizedBox(height: 5),
             pointCard(false),
             const SizedBox(height: 3),
-            Text('Pause full song to mark · Use marker for exact cut\nTap time to edit · −/+ adjusts 10 ms',
+            Text('Drag marker or tap Mark current · Use marker for exact cut\nTap time to edit · −/+ adjusts 10 ms',
               textAlign: TextAlign.center, style: const TextStyle(fontSize: 10)),
           ],
           if (error != null) Padding(padding: const EdgeInsets.only(top: 4),

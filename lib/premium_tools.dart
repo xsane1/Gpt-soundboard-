@@ -197,13 +197,18 @@ class PremiumReward {
     } catch (_) { _lastFailure = DateTime.now(); }
   }
 
-  static Future<bool> watch(bool Function() canShow) async {
+  static Future<bool> watch(bool Function() canShow, {Future<bool> Function()? beforeShow}) async {
     if (!available || !canShow() || _showing || !_foreground()) return false;
     RewardedAd? ad;
     try {
       if (!await ConsentInformation.instance.canRequestAds()) return false;
       await preload(canShow, explicit: true);
       if (!_fresh || _showing || !canShow() || !_foreground()) return false;
+      if (!await ConsentInformation.instance.canRequestAds() || !canShow() || !_fresh || _showing || !_foreground()) return false;
+      // The caller may safely stop confirmed live playback now, rather than
+      // interrupting a performance before we know whether an ad loaded.
+      if (beforeShow != null && !await beforeShow()) return false;
+      if (!canShow() || !_fresh || _showing || !_foreground()) return false;
       if (!await ConsentInformation.instance.canRequestAds() || !canShow() || !_fresh || _showing || !_foreground()) return false;
       ad = _cached;
       _cached = null;

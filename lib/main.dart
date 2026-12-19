@@ -543,19 +543,46 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     } catch (_) { return false; }
   }
 
+  // Playback is not an ad-availability gate. Confirm the user's choice
+  // first, then stop sounds only once a rewarded ad is actually ready to show.
+  Future<bool?> _watchPremiumReward(bool Function() allowed) async {
+    if (!mounted || !allowed()) return false;
+    if (!audioIdle) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Song is playing'),
+          content: const Text('A song is currently playing. Watching an ad will stop all playing sounds. Do you want to watch the ad?'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Watch ad')),
+          ],
+        ),
+      );
+      if (confirmed != true) return null;
+    }
+    if (!mounted || !allowed()) return false;
+    return PremiumReward.watch(allowed, beforeShow: () async {
+      if (!mounted || !allowed()) return false;
+      if (!audioIdle) await stopAll();
+      return mounted && audioIdle && allowed();
+    });
+  }
+
   Future<DateTime?> extendPremium(int hours) async {
     if (subscription.adFree || !await PremiumClock.sync() || !mounted || premiumRewardBusy || !rewardTimeValid || premiumExtended) return null;
-    if (!audioIdle) { message('Stop all sounds before watching an extension ad.'); return null; }
     if (!rewardedEnabled || !adsAllowed || !PremiumReward.available) {
       message('Rewarded ads are unavailable. Your existing access remains.'); return null;
     }
     premiumRewardBusy = true;
     final previousUntil = premiumUntil;
     try {
-      bool allowed() => mounted && editing && audioIdle &&
+      bool allowed() => mounted && editing && !stopping &&
           rewardedEnabled && adsAllowed && !subscription.adFree && !premiumExtended && premiumUntil == previousUntil;
-      final earned = await PremiumReward.watch(allowed);
-      if (!mounted) return null;
+      final earned = await _watchPremiumReward(allowed);
+      if (!mounted || earned == null) return null;
       if (!earned) { message('Extension not earned. Your existing access remains.'); return null; }
       if (!await PremiumClock.sync() || !mounted) return null;
       final until = math.max(previousUntil, PremiumClock.nowMs) +
@@ -570,6 +597,10 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
 
   Future<void> openSubscriptionPlans() async {
     if (!mounted || stopping) return;
+    if (!subscription.active) {
+      await openPremium();
+      return;
+    }
     final entry = await showDialog<PremiumEntry>(context: context, builder: (_) => SubscriptionPlansDialog(
       subscription: subscription, rewardedActive: rewardTimeValid,
       rewardedAvailable: false, hours: premiumHours,
@@ -590,18 +621,16 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
 
   Future<void> openPremium({bool skipPlanChooser = false}) async {
     if (!mounted || stopping) return;
-    if (!subscription.active && !skipPlanChooser) {
+    while (!subscription.active && !skipPlanChooser) {
       // Purchase/restore does not depend on the local rewarded timer or ad consent.
       final entry = await showDialog<PremiumEntry>(context: context, builder: (_) => SubscriptionPlansDialog(
         subscription: subscription, rewardedActive: rewardTimeValid,
-        rewardedAvailable: audioIdle && rewardedEnabled && adsAllowed && PremiumReward.available,
+        rewardedAvailable: rewardedEnabled && adsAllowed && !subscription.adFree && PremiumReward.available,
         hours: premiumHours, onManage: () => unawaited(openSupportLink('manage-subscription')),
         onPrivacy: () => unawaited(showPrivacyPolicy())));
       if (!mounted || entry == null) return;
       if (entry == PremiumEntry.rewarded && !subscription.active && !rewardTimeValid) {
-        if (!audioIdle || subscription.adFree) {
-          message('Stop all sounds before watching a rewarded ad.'); return;
-        }
+        if (premiumRewardBusy || subscription.adFree) return;
         if (!rewardedEnabled || !adsAllowed || !PremiumReward.available) {
           message('Rewarded ads are unavailable. Free tools remain available.'); return;
         }
@@ -611,10 +640,18 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         }
         // The user explicitly chose the optional reward. No subscription
         // server request or purchase verification blocks this ad.
-        bool allowed() => mounted && editing && audioIdle &&
+        bool allowed() => mounted && editing && !stopping &&
             rewardedEnabled && adsAllowed && !subscription.adFree;
-        final earned = await PremiumReward.watch(allowed);
+        premiumRewardBusy = true;
+        bool? earned;
+        try {
+          earned = await _watchPremiumReward(allowed);
+        } finally {
+          premiumRewardBusy = false;
+        }
         if (!mounted) return;
+        // Cancel/back returns to the same premium offer without touching audio.
+        if (earned == null) continue;
         if (!subscription.active) {
           if (!earned) { message('Reward not earned or ad unavailable. Free tools remain available.'); return; }
           if (!await PremiumClock.sync() || !mounted) {
@@ -628,6 +665,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
           }
         }
       }
+      break;
     }
     await playbackQueue.catchError((Object _) {});
     if (!mounted || !premiumTimeValid || stopping) return;
@@ -1013,7 +1051,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     );
   }
 
-  bool _canPreloadPremium() => mounted && editing && audioIdle && rewardedEnabled && adsAllowed && !subscription.adFree &&
+  bool _canPreloadPremium() => mounted && editing && !stopping && rewardedEnabled && adsAllowed && !subscription.adFree &&
       (!premiumTimeValid || !premiumExtended) && WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
 
   Future<void> openSetup() async {
