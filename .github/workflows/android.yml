@@ -136,6 +136,7 @@ jobs:
           PLAY_KEY_ALIAS: ${{ secrets.PLAY_KEY_ALIAS }}
           PLAY_KEY_PASSWORD: ${{ secrets.PLAY_KEY_PASSWORD }}
           ADMOB_APP_ID: ${{ vars.ADMOB_APP_ID || 'ca-app-pub-2773244009790944~6205847392' }}
+          SOUNDBOARD_TEST_REAL_ADS: '1'
           FIREBASE_GOOGLE_SERVICES_JSON: ${{ secrets.FIREBASE_GOOGLE_SERVICES_JSON }}
         run: |
           cp lib/main.dart /tmp/soundpad-main.dart
@@ -187,7 +188,9 @@ jobs:
         if: inputs.build_type != 'play-aab'
         env:
           LINT_PRINT_STACKTRACE: 'true'
-        run: flutter build apk --release --no-pub --obfuscate --split-debug-info="$RUNNER_TEMP/soundboard-dart-symbols" --dart-define=USE_NEXT_GEN_SDK=true --dart-define=ADMOB_REWARDED_ID=ca-app-pub-3940256099942544/5224354917
+          # Use this APK only on a registered AdMob test device.
+          ADMOB_BANNER_ID: ${{ vars.ADMOB_BANNER_ID || 'ca-app-pub-2773244009790944/4701194033' }}
+        run: flutter build apk --release --no-pub --obfuscate --split-debug-info="$RUNNER_TEMP/soundboard-dart-symbols" --dart-define=USE_NEXT_GEN_SDK=true --dart-define="ADMOB_BANNER_ID=$ADMOB_BANNER_ID" --dart-define=ADMOB_REWARDED_ID=ca-app-pub-3940256099942544/5224354917
       - name: Verify test APK native alignment and manifest
         if: inputs.build_type != 'play-aab'
         run: |

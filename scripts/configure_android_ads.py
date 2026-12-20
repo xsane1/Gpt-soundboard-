@@ -1,4 +1,4 @@
-"""Configure the generated Android Flutter project for AdMob test banners."""
+"""Configure the generated Android Flutter project for AdMob."""
 from pathlib import Path
 import os
 import re
@@ -52,9 +52,10 @@ if meta is None:
     meta = ET.SubElement(app, "meta-data")
 meta.set(attr("name"), "com.google.android.gms.ads.APPLICATION_ID")
 play_build = os.environ.get("SOUNDBOARD_PLAY_BUILD") == "1"
-app_id = os.environ.get("ADMOB_APP_ID", "") if play_build else "ca-app-pub-3940256099942544~3347511713"
-if not re.fullmatch(r"ca-app-pub-\d{16}~\d{10}", app_id) or (play_build and app_id.startswith("ca-app-pub-3940256099942544~")):
-    raise RuntimeError("Configure the production AdMob app ID before building for Play.")
+use_real_app_id = play_build or os.environ.get("SOUNDBOARD_TEST_REAL_ADS") == "1"
+app_id = os.environ.get("ADMOB_APP_ID", "") if use_real_app_id else "ca-app-pub-3940256099942544~3347511713"
+if not re.fullmatch(r"ca-app-pub-\d{16}~\d{10}", app_id) or (use_real_app_id and app_id.startswith("ca-app-pub-3940256099942544~")):
+    raise RuntimeError("Configure the production AdMob app ID for this build.")
 meta.set(attr("value"), app_id)
 # Audio import and playback do not need these sensitive permissions, including
 # if an optional transitive SDK tries to contribute them.
