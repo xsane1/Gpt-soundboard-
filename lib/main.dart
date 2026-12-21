@@ -76,9 +76,9 @@ final _percussionChassisTheme = ThemeData(
   colorScheme: ColorScheme.fromSeed(
     seedColor: const Color(0xffb29be7),
     brightness: Brightness.dark,
-    surface: const Color(0xff252a29),
+    surface: const Color(0xff202122),
   ),
-  scaffoldBackgroundColor: const Color(0xff151819),
+  scaffoldBackgroundColor: const Color(0xff151617),
 );
 
 class SoundPadApp extends StatelessWidget {
@@ -3727,7 +3727,10 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                 ),
               );
             })),
-            if (percussion) bankPanel(percussion: true),
+            if (percussion) ...[
+              const PercussionDeckLip(),
+              bankPanel(percussion: true),
+            ],
             if (premiumSession || subscription.active)
               PremiumAccessStatus(expires: DateTime.fromMillisecondsSinceEpoch(premiumUntil),
                 metal: metal || flight || studio || percussion, subscribed: subscription.active),
@@ -4218,13 +4221,13 @@ class _FrostPadState extends State<FrostPad> with TickerProviderStateMixin {
   bool get percussion => widget.skin == PremiumAppearance.percussionSkin;
 
   void syncPulse() {
-    final duration = Duration(milliseconds: studio ? 750 : metal ? 500 : 625);
+    final duration = Duration(milliseconds: percussion ? 340 : studio ? 750 : metal ? 500 : 625);
     if (pulse.duration != duration) {
       pulse.stop();
       pulse.duration = duration;
       pulse.value = 1;
     }
-    if (!percussion && widget.playing && !reduceMotion) {
+    if (widget.playing && !reduceMotion) {
       if (!pulse.isAnimating) pulse.repeat(reverse: true);
     } else {
       pulse.stop();
@@ -4299,7 +4302,8 @@ class _FrostPadState extends State<FrostPad> with TickerProviderStateMixin {
               if (percussion) {
                 return PercussionPadFace(number: widget.number, assigned: pad.file != null,
                   playing: widget.playing, travel: travel, light: colors[pad.colorIndex],
-                  label: songLabel, loop: pad.loop);
+                  label: songLabel, loop: pad.loop,
+                  pulse: widget.playing && !reduceMotion ? pulse : null);
               }
               if (studio) {
                 return StudioPadFace(number: widget.number, assigned: pad.file != null,

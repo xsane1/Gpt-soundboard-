@@ -322,7 +322,7 @@ class PremiumAppearance {
     1 => const [Color(0xffaa1922), Color(0xffd62d36), Color(0xff8e1218)],
     2 => const [Color(0xffa2a6a9), Color(0xff62676c), Color(0xff42474b), Color(0xff565b60), Color(0xff888d91)],
     3 => const [Color(0xff254988), Color(0xff254988)],
-    4 => const [Color(0xff333638), Color(0xff1d2021), Color(0xff2d3131)],
+    4 => const [Color(0xff252627), Color(0xff101112), Color(0xff1d1e1f)],
     _ => dark ? const [Color(0xff292929), Color(0xff101010), Color(0xff242424)] : const [Color(0xffb4b8be), Color(0xff818892), Color(0xffc6c9cf)],
   };
   static Color padLight(int skin, Color original) => skin == 2 ? Color.lerp(original, Colors.white, .15)! : original;
@@ -427,7 +427,7 @@ class _PremiumThemeThumbnail extends StatelessWidget {
     }
     if (skin == PremiumAppearance.percussionSkin) {
       return Container(width: 83, height: 51, padding: const EdgeInsets.all(4),
-        decoration: BoxDecoration(color: const Color(0xff303433),
+        decoration: BoxDecoration(color: const Color(0xff171819),
           border: Border.all(color: const Color(0xff111615)), borderRadius: BorderRadius.circular(6)),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           const Text('SOUNDBOARD X', maxLines: 1, textAlign: TextAlign.left,
@@ -453,12 +453,23 @@ class _PremiumThemeThumbnail extends StatelessWidget {
             ]))),
           const SizedBox(height: 2),
           Row(children: [
-            Expanded(flex: 3, child: Container(height: 9, alignment: Alignment.centerLeft,
-              padding: const EdgeInsets.symmetric(horizontal: 2),
-              decoration: BoxDecoration(color: const Color(0xffaebb72),
-                border: Border.all(color: const Color(0xff101615)), borderRadius: BorderRadius.circular(1)),
-              child: const Text('BANK 02', maxLines: 1, textScaler: TextScaler.noScaling,
-                style: TextStyle(color: Color(0xff354321), fontFamily: 'monospace', fontSize: 5, height: 1)))),
+            Expanded(flex: 3, child: Column(children: [
+              Container(height: 7, width: double.infinity, alignment: Alignment.centerLeft,
+                padding: const EdgeInsets.symmetric(horizontal: 2),
+                decoration: BoxDecoration(color: const Color(0xffaebb72),
+                  border: Border.all(color: const Color(0xff101615)), borderRadius: BorderRadius.circular(1)),
+                child: const Text('BANK 02', maxLines: 1, textScaler: TextScaler.noScaling,
+                  style: TextStyle(color: Color(0xff354321), fontFamily: 'monospace', fontSize: 5, height: 1))),
+              const SizedBox(height: 1),
+              Container(height: 2, color: const Color(0xff090c09),
+                child: Row(children: [
+                  for (var i = 0; i < 12; i++) Expanded(child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: .3),
+                    child: ColoredBox(color: i < 7 ? const Color(0xff91d75b)
+                      : i < 10 ? const Color(0xff19351f) : const Color(0xff342d19)),
+                  )),
+                ])),
+            ])),
             const SizedBox(width: 2),
             Expanded(flex: 2, child: Column(children: [
               for (var i = 0; i < 2; i++) ...[

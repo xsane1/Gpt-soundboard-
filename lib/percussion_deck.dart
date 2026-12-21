@@ -1,5 +1,4 @@
 import 'dart:math' as math;
-import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 
@@ -10,14 +9,35 @@ class PercussionDeckLogo extends StatelessWidget {
   @override
   Widget build(BuildContext context) => const Padding(
     padding: EdgeInsets.fromLTRB(8, 9, 8, 8),
-    child: Align(alignment: Alignment.centerLeft, child: FittedBox(
-      fit: BoxFit.scaleDown,
-      child: Text.rich(TextSpan(text: 'SOUNDBOARD ', style: TextStyle(
-        color: Color(0xffe8eae6), fontFamily: 'Roboto', fontSize: 17,
-        fontWeight: FontWeight.w900, fontStyle: FontStyle.italic,
-        height: 1.1, letterSpacing: .4),
-        children: [TextSpan(text: 'X', style: TextStyle(color: Color(0xffe0563d)))]),
-        maxLines: 1, textScaler: TextScaler.noScaling),
+    child: Row(children: [
+      Expanded(flex: 3, child: Align(alignment: Alignment.centerLeft, child: FittedBox(
+        fit: BoxFit.scaleDown, alignment: Alignment.centerLeft,
+        child: Text.rich(TextSpan(text: 'SOUNDBOARD ', style: TextStyle(
+          color: Color(0xffe8eae6), fontFamily: 'Roboto', fontSize: 17,
+          fontWeight: FontWeight.w900, fontStyle: FontStyle.italic,
+          height: 1.1, letterSpacing: .4),
+          children: [TextSpan(text: 'X', style: TextStyle(color: Color(0xffe0563d)))]),
+          maxLines: 1, textScaler: TextScaler.noScaling),
+      ))),
+      SizedBox(width: 8),
+      Expanded(flex: 2, child: FittedBox(fit: BoxFit.scaleDown,
+        alignment: Alignment.centerRight,
+        child: Text('PERCUSSION PRO', maxLines: 1, textScaler: TextScaler.noScaling,
+          style: TextStyle(color: Color(0xffa5aaa7), fontSize: 9, letterSpacing: 1.1)))),
+    ]),
+  );
+}
+
+/// A shallow moulded step between the raised pads and lower LCD module.
+class PercussionDeckLip extends StatelessWidget {
+  const PercussionDeckLip({super.key});
+
+  @override
+  Widget build(BuildContext context) => const SizedBox(height: 5, width: double.infinity,
+    child: DecoratedBox(decoration: BoxDecoration(
+      gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
+        colors: [Color(0xff383a39), Color(0xff202221), Color(0xff0c0d0e)]),
+      borderRadius: BorderRadius.vertical(bottom: Radius.circular(2)),
     )),
   );
 }
@@ -78,9 +98,12 @@ class PercussionDeckControls extends StatelessWidget {
               fontWeight: FontWeight.w800, letterSpacing: .7)))),
     ]);
     return Container(
-      padding: const EdgeInsets.fromLTRB(3, 9, 3, 2),
+      padding: const EdgeInsets.fromLTRB(6, 8, 6, 6),
       decoration: const BoxDecoration(
-        border: Border(top: BorderSide(color: Color(0xff0d1110))),
+        gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
+          colors: [Color(0xff101112), Color(0xff1a1b1c)]),
+        border: Border.fromBorderSide(BorderSide(color: Color(0xff272827))),
+        borderRadius: BorderRadius.vertical(bottom: Radius.circular(7)),
       ),
       child: LayoutBuilder(builder: (context, constraints) {
         // Keep the five transport keys tappable on narrow split-screen windows.
@@ -124,7 +147,8 @@ class _PercussionLcd extends StatelessWidget {
           borderRadius: BorderRadius.circular(5),
           border: Border.all(color: const Color(0xff111715)),
           boxShadow: const [BoxShadow(color: Color(0xff515754), offset: Offset(0, 1))]),
-        child: ClipRRect(borderRadius: BorderRadius.circular(2),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Expanded(child: ClipRRect(borderRadius: BorderRadius.circular(2),
           child: DecoratedBox(
             decoration: const BoxDecoration(gradient: LinearGradient(
               begin: Alignment.topCenter, end: Alignment.bottomCenter,
@@ -147,15 +171,21 @@ class _PercussionLcd extends StatelessWidget {
                     textScaler: TextScaler.noScaling,
                     style: const TextStyle(fontFamily: 'Roboto', fontSize: 11,
                       height: 1.1, fontWeight: FontWeight.w500, color: Color(0xff354321))),
-                  const SizedBox(height: 7),
-                  SizedBox(height: 7, width: double.infinity, child: RepaintBoundary(
-                    child: CustomPaint(painter: _LcdSignalPainter(
-                      bankId: bankId, playing: playing, signal: signal)))),
                 ]),
               );
             }),
           ),
+        )),
+        const SizedBox(height: 5),
+        Container(
+          height: 15, width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+          decoration: BoxDecoration(color: const Color(0xff080c08),
+            borderRadius: BorderRadius.circular(3)),
+          child: RepaintBoundary(child: CustomPaint(painter: _LcdSignalPainter(
+            bankId: bankId, playing: playing, signal: signal))),
         ),
+        ]),
       ),
     ),
   );
@@ -181,7 +211,10 @@ class _LcdSignalPainter extends CustomPainter {
     final width = (size.width - 11 * gap) / 12;
     final p = Paint();
     for (var i = 0; i < 12; i++) {
-      p.color = db >= _thresholds[i] ? const Color(0xff35471f) : const Color(0xff7d8a48);
+      final lit = playing && db >= _thresholds[i];
+      p.color = i < 10
+          ? (lit ? const Color(0xff91d75b) : const Color(0xff19351f))
+          : (lit ? const Color(0xffd7b34f) : const Color(0xff342d19));
       canvas.drawRect(Rect.fromLTWH(i * (width + gap), 0, width, size.height), p);
     }
   }
@@ -256,21 +289,22 @@ class _PercussionKeyState extends State<_PercussionKey> {
 class PercussionPadFace extends StatelessWidget {
   const PercussionPadFace({super.key, required this.number, required this.assigned,
     required this.playing, required this.travel, required this.light,
-    required this.label, required this.loop});
+    required this.label, required this.loop, this.pulse});
 
   final int number;
   final bool assigned, playing, loop;
   final double travel;
   final Color light;
   final Widget label;
+  final Animation<double>? pulse;
 
   @override
   Widget build(BuildContext context) => RepaintBoundary(child: ClipRRect(
     borderRadius: BorderRadius.circular(3),
     child: CustomPaint(
       painter: _RubberPadPainter(assigned: assigned, playing: playing,
-        travel: travel, light: light),
-      child: Padding(padding: EdgeInsets.fromLTRB(9, 8 + 2 * travel, 9, 10),
+        travel: travel, light: light, pulse: pulse),
+      child: Padding(padding: EdgeInsets.fromLTRB(9, 8 + travel, 9, 10),
         child: MediaQuery.withNoTextScaling(child: Stack(fit: StackFit.expand, children: [
           Align(alignment: Alignment.topLeft, child: Text('P${number.toString().padLeft(2, '0')}',
             maxLines: 1, textScaler: TextScaler.noScaling,
@@ -288,11 +322,12 @@ class PercussionPadFace extends StatelessWidget {
 }
 
 class _RubberPadPainter extends CustomPainter {
-  const _RubberPadPainter({required this.assigned, required this.playing,
-    required this.travel, required this.light});
+  _RubberPadPainter({required this.assigned, required this.playing,
+    required this.travel, required this.light, this.pulse}) : super(repaint: pulse);
   final bool assigned, playing;
   final double travel;
   final Color light;
+  final Animation<double>? pulse;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -301,31 +336,17 @@ class _RubberPadPainter extends CustomPainter {
     final bounds = Offset.zero & size;
     final base = RRect.fromRectAndRadius(bounds, const Radius.circular(3));
     canvas.drawRRect(base, paint..color = const Color(0xff111615));
-    final cap = Rect.fromLTRB(1, 1 + travel * 2, size.width - 1, size.height - 3 + travel * 2);
+    final cap = Rect.fromLTRB(2, 2 + travel, size.width - 2, size.height - 3 + travel);
     final face = RRect.fromRectAndRadius(cap, const Radius.circular(3));
-    final upper = playing ? const Color(0xff444b45) : assigned
-        ? const Color(0xff383a39) : const Color(0xff2e3130);
-    final lower = playing ? const Color(0xff343937) : assigned
-        ? const Color(0xff2c2f2e) : const Color(0xff232625);
+    // The smooth rubber cap stays the same colour during playback and presses.
+    final upper = assigned ? const Color(0xff3d403e) : const Color(0xff303331);
+    final lower = assigned ? const Color(0xff2c302d) : const Color(0xff232625);
     paint.shader = LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
       colors: [upper, lower]).createShader(cap);
     canvas.drawRRect(face, paint);
     paint.shader = null;
     canvas.save();
     canvas.clipRRect(face);
-    // Tiny, deterministic rubber grain; one draw call and no bitmap assets.
-    final dots = <Offset>[];
-    for (double y = cap.top + 2.5; y < cap.bottom - 2; y += 3.8) {
-      for (double x = cap.left + 2.5; x < cap.right - 2; x += 3.8) {
-        final jitter = ((x.toInt() * 13 + y.toInt() * 17) % 9) * .11;
-        dots.add(Offset(x + jitter, y + jitter * .6));
-      }
-    }
-    paint
-      ..strokeWidth = .8
-      ..strokeCap = StrokeCap.round
-      ..color = const Color(0x12e4e7df);
-    canvas.drawPoints(ui.PointMode.points, dots, paint);
     paint
       ..strokeWidth = 1
       ..color = const Color(0x55797b74);
@@ -339,19 +360,18 @@ class _RubberPadPainter extends CustomPainter {
     final lens = RRect.fromRectAndRadius(lamp, const Radius.circular(1));
     canvas.drawRRect(lens, paint..color = const Color(0xff111814));
     final inner = RRect.fromRectAndRadius(lamp.deflate(.75), const Radius.circular(.65));
-    paint.color = playing ? light : assigned
-        ? Color.lerp(const Color(0xff131b18), light, .4)! : const Color(0xff141a16);
+    // A 340 ms half-cycle gives a 680 ms smooth pulse, strictly inside
+    // the LED lens. No colour wash, halo, or playback movement on the cap.
+    final intensity = playing
+        ? .43 + .57 * Curves.easeInOut.transform(pulse?.value ?? 1.0)
+        : assigned ? .32 : 0.0;
+    paint.color = Color.lerp(const Color(0xff131b18), light, intensity)!;
     canvas.drawRRect(inner, paint);
-    if (playing) {
-      paint
-        ..strokeWidth = .6
-        ..color = const Color(0x88ffffff);
-      canvas.drawLine(lamp.topLeft.translate(1.5, 1), lamp.topRight.translate(-1.5, 1), paint);
-    }
   }
 
   @override
   bool shouldRepaint(covariant _RubberPadPainter oldDelegate) =>
     oldDelegate.assigned != assigned || oldDelegate.playing != playing ||
-    oldDelegate.travel != travel || oldDelegate.light != light;
+    oldDelegate.travel != travel || oldDelegate.light != light ||
+    oldDelegate.pulse != pulse;
 }
