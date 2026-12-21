@@ -238,6 +238,16 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       WidgetsBinding.instance.lifecycleState == null);
 
   int currentBankId = 0;
+  (int, double?)? _flightBankSignal;
+
+  double? flightBankSignal() {
+    final signal = _flightBankSignal;
+    return signal != null && signal.$1 == currentBankId ? signal.$2 : null;
+  }
+
+  void updateFlightBankSignal(int bankId, double? amplitude) {
+    _flightBankSignal = (bankId, amplitude);
+  }
   int nextBankId = 1;
   bool factorySoundsInstalled = false;
   int get bankIndex => banks.indexWhere((bank) => bank.id == currentBankId);
@@ -3330,6 +3340,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
           !player.playing || player.processingState != ProcessingState.ready ||
           (!mix && soloPad != index)) continue;
       tracks.add((path: pathFor(file),
+        bankId: index ~/ padsPerBank,
         positionMs: player.position.inMilliseconds + pad.trimStartMs,
         // Meter the intended pad gain before the phone's media-mute guard.
         volume: (pad.volume * premiumAudio.scaleFor(player)).clamp(0.0, 1.0).toDouble()));
@@ -3378,21 +3389,17 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
           onTap: enabled ? manageBanks : null,
           onLongPress: enabled ? manageBanks : null,
           wide: true,
+          bankSignal: flight ? flightBankSignal : null,
           content: flight ? Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Row(children: [
-              Expanded(child: Text('BANK ${(bankIndex + 1).toString().padLeft(2, '0')}/${banks.length.toString().padLeft(2, '0')} · 50 PADS',
-                maxLines: 1, overflow: TextOverflow.ellipsis, textScaler: TextScaler.noScaling,
-                style: const TextStyle(fontFamily: 'monospace', fontSize: 8, height: 1.1, fontWeight: FontWeight.w400, color: Color(0xffb47a74)))),
-              if (playingHere) Padding(padding: const EdgeInsets.only(left: 3), child: DecoratedBox(
-                decoration: BoxDecoration(color: const Color(0xff75241e), borderRadius: BorderRadius.circular(2)),
-                child: const Padding(padding: EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                  child: Text('▶ PLAYING', maxLines: 1, textScaler: TextScaler.noScaling,
-                    style: TextStyle(fontFamily: 'monospace', fontSize: 8, height: 1.1,
-                      fontWeight: FontWeight.w700, letterSpacing: .7, color: Color(0xffff9d8a))))),),
-            ]),
+            Text('BANK ${(bankIndex + 1).toString().padLeft(2, '0')}/${banks.length.toString().padLeft(2, '0')} · 50 PADS',
+              maxLines: 1, overflow: TextOverflow.ellipsis, textScaler: TextScaler.noScaling,
+              textAlign: TextAlign.center,
+              style: TextStyle(fontFamily: 'monospace', fontSize: 8, height: 1.1,
+                fontWeight: FontWeight.w400, letterSpacing: .4,
+                color: playingHere ? const Color(0xffb4c8d8) : const Color(0xffa5a1a6))),
             const SizedBox(height: 5),
             Text(currentBank.name.toUpperCase(), maxLines: 1, overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.left, textScaler: TextScaler.noScaling,
+              textAlign: TextAlign.center, textScaler: TextScaler.noScaling,
               style: const TextStyle(fontFamily: 'Roboto', fontSize: 15, height: 1.1, fontWeight: FontWeight.w800, fontStyle: FontStyle.italic, letterSpacing: .9, color: Colors.white)),
           ]) : Column(mainAxisAlignment: MainAxisAlignment.center, children: [
             Text('BANK ${(bankIndex + 1).toString().padLeft(2, '0')} / ${banks.length.toString().padLeft(2, '0')}  ·  50 PADS',
@@ -3488,7 +3495,8 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
             painter: flight ? const FlightChassisPainter() : metal ? const MetalChassisPainter() : null,
             child: Padding(padding: flight ? const EdgeInsets.fromLTRB(12, 15, 12, 15) : EdgeInsets.zero, child: Column(children: [
             if (flight) Padding(padding: const EdgeInsets.fromLTRB(20, 6, 12, 12), child: Row(children: [
-              FlightMeterMount(child: MetalLevelMeter(running: !stopping && active.isNotEmpty, tracks: metalMeterTracks, flight: true)),
+              FlightMeterMount(child: MetalLevelMeter(running: !stopping && active.isNotEmpty, tracks: metalMeterTracks,
+                flight: true, bankId: currentBankId, onBankSignal: updateFlightBankSignal)),
               const SizedBox(width: 10),
               Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 const FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text.rich(TextSpan(text: 'SOUNDBOARD', style: TextStyle(color: Color(0xffeeeeee), fontSize: 17, fontWeight: FontWeight.w800, letterSpacing: .4), children: [TextSpan(text: ' X', style: TextStyle(color: Color(0xffff5145)))]), maxLines: 1, textScaler: TextScaler.noScaling)),
@@ -4603,8 +4611,9 @@ class _RunningKeyBorder extends CustomPainter {
 
 class _PhysicalBankKey extends StatefulWidget {
   const _PhysicalBankKey({this.icon, this.content, required this.label,
-    this.onTap, this.onLongPress, this.wide = false, this.running = false, this.metal = false, this.flight = false, this.retainEnabledAppearance = false});
+    this.onTap, this.onLongPress, this.wide = false, this.running = false, this.metal = false, this.flight = false, this.retainEnabledAppearance = false, this.bankSignal});
   final bool metal, flight;
+  final double? Function()? bankSignal;
   final bool retainEnabledAppearance;
   final IconData? icon;
   final Widget? content;
@@ -4719,7 +4728,7 @@ class _PhysicalBankKeyState extends State<_PhysicalBankKey>
             builder: (context, travel, _) {
               if (widget.flight) {
                 final ink = widget.wide ? (widget.running ? const Color(0xffffb6a6) : const Color(0xffe68e82)) : visualEnabled ? const Color(0xffeeeeee) : const Color(0xff888888);
-                return FlightKeyFace(travel: travel, lcd: widget.wide, playing: widget.running, child: DefaultTextStyle(style: TextStyle(color: ink), maxLines: 1, overflow: TextOverflow.ellipsis, child: widget.content ?? Icon(widget.icon, size: 19, color: ink)));
+                return FlightKeyFace(travel: travel, lcd: widget.wide, playing: widget.running, bankSignal: widget.bankSignal, child: DefaultTextStyle(style: TextStyle(color: ink), maxLines: 1, overflow: TextOverflow.ellipsis, child: widget.content ?? Icon(widget.icon, size: 19, color: ink)));
               }
               if (widget.metal) {
                 final ink = visualEnabled ? (widget.wide ? (widget.running ? const Color(0xffe0ffc6) : const Color(0xffc8ffb0)) : const Color(0xffe0e3e5)) : const Color(0xff829097);

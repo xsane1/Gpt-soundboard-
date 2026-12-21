@@ -177,11 +177,224 @@ class FlightFacePainter extends CustomPainter {
 }
 
 class FlightKeyFace extends StatelessWidget {
-  const FlightKeyFace({super.key,required this.child,this.travel=0,this.playing=false,this.lcd=false,this.mount=false});
+  const FlightKeyFace({super.key, required this.child, this.travel=0, this.playing=false,
+    this.lcd=false, this.mount=false, this.bankSignal});
   final Widget child;
   final double travel;
   final bool playing,lcd,mount;
-  @override Widget build(BuildContext context)=>CustomPaint(painter:FlightFacePainter(travel:travel,playing:playing,lcd:lcd,mount:mount),child:Padding(padding:EdgeInsets.fromLTRB(mount?9:6,5+travel*1.5,mount?9:6,5),child:Center(child:child)));
+  final double? Function()? bankSignal;
+
+  @override
+  Widget build(BuildContext context) {
+    // Only the central Flight Case bank screen gets Twin Pulse Chambers.
+    // The physical frame, pad faces, arrow caps and utility keys stay intact.
+    if (lcd) {
+      return CustomPaint(
+        painter: FlightFacePainter(travel: travel, lcd: true, mount: mount),
+        child: Stack(fit: StackFit.expand, children: [
+          Positioned.fill(child: RepaintBoundary(child: _FlightBankLights(
+            playing: playing, travel: travel, mount: mount, bankSignal: bankSignal))),
+          Padding(padding: EdgeInsets.fromLTRB(17, 5 + travel * 1.5, 17, 5),
+            child: Center(child: child)),
+        ]),
+      );
+    }
+    return CustomPaint(
+      painter: FlightFacePainter(travel: travel, playing: playing, mount: mount),
+      child: Padding(padding: EdgeInsets.fromLTRB(mount ? 9 : 6, 5 + travel * 1.5, mount ? 9 : 6, 5),
+        child: Center(child: child)),
+    );
+  }
+}
+
+class _FlightBankLights extends StatefulWidget {
+  const _FlightBankLights({required this.playing, required this.travel, required this.mount, this.bankSignal});
+  final bool playing, mount;
+  final double travel;
+  final double? Function()? bankSignal;
+
+  @override
+  State<_FlightBankLights> createState() => _FlightBankLightsState();
+}
+
+class _FlightBankLightsState extends State<_FlightBankLights>
+    with TickerProviderStateMixin, WidgetsBindingObserver {
+  late final AnimationController _phase;
+  late final AnimationController _reveal;
+  bool _reduceMotion = false;
+  bool _foreground = true;
+
+  @override
+  void initState() {
+    super.initState();
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    _foreground = lifecycle == null || lifecycle == AppLifecycleState.resumed;
+    WidgetsBinding.instance.addObserver(this);
+    _phase = AnimationController(vsync: this, duration: const Duration(milliseconds: 1800));
+    _reveal = AnimationController(vsync: this, duration: const Duration(milliseconds: 200))
+      ..addStatusListener(_onRevealStatus);
+  }
+
+  void _onRevealStatus(AnimationStatus status) {
+    if (status == AnimationStatus.dismissed && !widget.playing) {
+      _phase.stop();
+      _phase.value = 0;
+    }
+  }
+
+  void _sync() {
+    if (!_foreground || _reduceMotion) {
+      _phase.stop();
+      _phase.value = .25;
+      _reveal.stop();
+      _reveal.value = widget.playing ? 1 : 0;
+      return;
+    }
+    if (widget.playing) {
+      if (!_phase.isAnimating) _phase.repeat();
+      if (_reveal.status != AnimationStatus.completed &&
+          _reveal.status != AnimationStatus.forward) {
+        _reveal.forward();
+      }
+    } else if (_reveal.status != AnimationStatus.dismissed) {
+      if (_reveal.status != AnimationStatus.reverse) _reveal.reverse();
+    } else {
+      _phase.stop();
+      _phase.value = 0;
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reduceMotion = MediaQuery.disableAnimationsOf(context);
+    _sync();
+  }
+
+  @override
+  void didUpdateWidget(covariant _FlightBankLights oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.playing != widget.playing) _sync();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    _sync();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _reveal.removeStatusListener(_onRevealStatus);
+    _reveal.dispose();
+    _phase.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => CustomPaint(
+    painter: _TwinPulseBankPainter(travel: widget.travel, mount: widget.mount,
+      phase: _phase, reveal: _reveal, bankSignal: widget.bankSignal),
+  );
+}
+
+/// Twin Pulse Chambers: red standby lenses, smoked blue playing display,
+/// and three inward-moving light waves per side with a 600 ms stagger.
+/// Repaints only the inset screen; no layout or audio work on animation frames.
+class _TwinPulseBankPainter extends CustomPainter {
+  _TwinPulseBankPainter({required this.travel, required this.mount,
+    required this.phase, required this.reveal, this.bankSignal})
+      : super(repaint: Listenable.merge([phase, reveal]));
+
+  final double travel;
+  final bool mount;
+  final Animation<double> phase, reveal;
+  final double? Function()? bankSignal;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final inset = mount ? 5.0 : 4.0;
+    final face = Rect.fromLTRB(inset + (mount ? 3 : 0), inset + travel * 1.5,
+      size.width - inset - (mount ? 3 : 0), size.height - inset);
+    if (face.width < 20 || face.height < 12) return;
+    final active = Curves.easeInOut.transform(reveal.value);
+    final colors = [
+      Color.lerp(const Color(0xff242125), const Color(0xff192532), active)!,
+      Color.lerp(const Color(0xff130e11), const Color(0xff101a25), active)!,
+      Color.lerp(const Color(0xff201619), const Color(0xff0a121c), active)!,
+    ];
+    final clip = RRect.fromRectAndRadius(face, const Radius.circular(3));
+    canvas.save();
+    canvas.clipRRect(clip);
+    _fill(canvas, face, 3, colors, begin: Alignment.topLeft, end: Alignment.bottomRight);
+    final chamberWidth = math.min(50.0, face.width * .27);
+    // Exact same mirrored geometry and phase on both sides.
+    final signal = bankSignal?.call();
+    // Subtle source-level brightness only; retain the approved pulse rhythm.
+    final modulation = signal == null ? 1.0 : .78 + .22 * math.sqrt(signal.clamp(0.0, 1.0));
+    final corePulse = .55 + .45 * (.5 - .5 * math.cos(phase.value * 2 * math.pi));
+    for (final mirror in [false, true]) {
+      canvas.save();
+      canvas.translate(mirror ? face.right : face.left, face.top);
+      if (mirror) canvas.scale(-1, 1);
+      final h = face.height;
+      if (active < 1) {
+        final lens = Rect.fromLTWH(7, h * .20, 2.5, h * .60);
+        canvas.drawRRect(RRect.fromRectAndRadius(lens, const Radius.circular(1.5)),
+          Paint()..color = const Color(0xffa52e34).withValues(alpha: .23 * (1 - active))
+            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3));
+        canvas.drawRRect(RRect.fromRectAndRadius(lens, const Radius.circular(1.5)),
+          Paint()..color = const Color(0xff83343c).withValues(alpha: 1 - active));
+      }
+      if (active > 0) {
+        final field = Rect.fromLTWH(0, 0, math.min(face.width * .48, 105.0), h);
+        canvas.drawRect(field, Paint()..shader = RadialGradient(
+          center: Alignment.centerLeft, radius: 1.0,
+          colors: [const Color(0xff245174).withValues(alpha: .95 * active),
+            const Color(0xff15334b).withValues(alpha: .55 * active), const Color(0x0015334b)],
+          stops: const [0, .40, 1],
+        ).createShader(field));
+        canvas.clipRect(Rect.fromLTWH(0, 3, chamberWidth, h - 6));
+        final brightness = active * modulation * corePulse;
+        final lens = Rect.fromLTWH(6, h * .16, 4, h * .68);
+        final capsule = RRect.fromRectAndRadius(lens, const Radius.circular(2));
+        canvas.drawRRect(capsule, Paint()
+          ..color = const Color(0xff36a6e1).withValues(alpha: .68 * brightness)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8));
+        canvas.drawRRect(capsule, Paint()
+          ..color = const Color(0xff7ce5ff).withValues(alpha: .85 * brightness)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.5));
+        canvas.drawRRect(capsule, Paint()
+          ..color = const Color(0xffd2f9ff).withValues(alpha: brightness));
+        for (var i = 0; i < 3; i++) {
+          final t = (phase.value + 1 - i / 3) % 1;
+          final waveAlpha = (t < .25 ? t / .25 : (1 - t) / .75) * .9 * active * modulation;
+          final distance = 8 + (chamberWidth - 17) * Curves.easeOut.transform(t);
+          final span = h * (.28 + .38 * t);
+          final wave = Path()
+            ..moveTo(distance, (h - span) / 2)
+            ..quadraticBezierTo(distance + 9, h / 2, distance, (h + span) / 2);
+          canvas.drawPath(wave, Paint()..style = PaintingStyle.stroke..strokeWidth = 2.2
+            ..strokeCap = StrokeCap.round
+            ..color = const Color(0xff3ab6ec).withValues(alpha: waveAlpha * .7)
+            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2));
+          canvas.drawPath(wave, Paint()..style = PaintingStyle.stroke..strokeWidth = 1.2
+            ..strokeCap = StrokeCap.round
+            ..color = const Color(0xffa5e9ff).withValues(alpha: waveAlpha));
+        }
+      }
+      canvas.restore();
+    }
+    _outline(canvas, face, 3, const Color(0xff0b0c0c));
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _TwinPulseBankPainter oldDelegate) =>
+      oldDelegate.travel != travel || oldDelegate.mount != mount ||
+      oldDelegate.phase != phase || oldDelegate.reveal != reveal ||
+      oldDelegate.bankSignal != bankSignal;
 }
 
 class FlightMeterMount extends StatelessWidget {

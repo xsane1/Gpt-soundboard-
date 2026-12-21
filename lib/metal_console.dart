@@ -202,15 +202,17 @@ class _MetalKeyPainter extends CustomPainter {
 }
 
 
-typedef MeterTrack = ({String path, int positionMs, double volume});
+typedef MeterTrack = ({String path, int positionMs, double volume, int bankId});
 
 /// Local source-level indicator. No microphone, audio output capture or
 /// random animation; the playback clock indexes actual decoded PCM windows.
 class MetalLevelMeter extends StatefulWidget {
-  const MetalLevelMeter({super.key, required this.running, required this.tracks, this.flight = false});
+  const MetalLevelMeter({super.key, required this.running, required this.tracks, this.flight = false, this.bankId, this.onBankSignal});
   final bool flight;
   final bool running;
   final List<MeterTrack> Function() tracks;
+  final int? bankId;
+  final void Function(int bankId, double? amplitude)? onBankSignal;
   @override
   State<MetalLevelMeter> createState() => _MetalLevelMeterState();
 }
@@ -228,6 +230,7 @@ class _MetalLevelMeterState extends State<MetalLevelMeter> with WidgetsBindingOb
   Duration _lastFrame = Duration.zero;
   double _flightTarget = 0;
   double _flightEnvelope = 0;
+  double? _bankEnvelope;
   static const _flightThresholds = [-40.0, -32.0, -26.0, -21.0, -17.0, -14.0, -11.0, -8.5, -6.0, -4.0, -2.0, -.5];
   Timer? _timer;
   bool _busy = false;
@@ -251,6 +254,7 @@ class _MetalLevelMeterState extends State<MetalLevelMeter> with WidgetsBindingOb
       _windows.clear(); _failed.clear(); _envelope = 0; _source = null; _level.value = 0;
       _resetFlight();
     }
+    if (oldWidget.bankId != widget.bankId) _publishBankSignal(null);
     _sync();
   }
   @override
@@ -269,6 +273,22 @@ class _MetalLevelMeterState extends State<MetalLevelMeter> with WidgetsBindingOb
     _flightTarget = 0;
     _flightEnvelope = 0;
     _flightLevel.value = 0;
+    _publishBankSignal(null);
+  }
+
+  // Reuse the same decoded PCM windows as the L/R meter; no extra decoder.
+  // Keep the displayed bank separate even when other banks play in MIX mode.
+  void _publishBankSignal(double? amplitude) {
+    final id = widget.bankId;
+    if (!widget.flight || id == null) return;
+    if (amplitude == null) {
+      _bankEnvelope = null;
+    } else {
+      final previous = _bankEnvelope ?? amplitude;
+      _bankEnvelope = previous + (amplitude - previous) *
+          (amplitude >= previous ? .65 : .27);
+    }
+    widget.onBankSignal?.call(id, _bankEnvelope);
   }
 
   // Follow decoded source PCM, interpolating LED brightness at display refresh
@@ -354,6 +374,7 @@ class _MetalLevelMeterState extends State<MetalLevelMeter> with WidgetsBindingOb
       _flightTarget = 0;
       _flightEnvelope = 0;
       _flightLevel.value = 0;
+      _publishBankSignal(null);
       return;
     }
     // Use the strongest available source in mix mode, not a fabricated
@@ -363,6 +384,7 @@ class _MetalLevelMeterState extends State<MetalLevelMeter> with WidgetsBindingOb
       _envelope = 0;
     }
     double amplitude = 0;
+    double? bankAmplitude;
     (String, int)? missing;
     (String, int)? ahead;
     for (final track in tracks) {
@@ -374,7 +396,11 @@ class _MetalLevelMeterState extends State<MetalLevelMeter> with WidgetsBindingOb
         if (retry == null || DateTime.now().difference(retry).inMilliseconds >= _retryMs) missing ??= key;
       } else {
         final index = ((track.positionMs - start) ~/ _binMs).clamp(0, 159).toInt();
-        amplitude = math.max(amplitude, samples[index] * track.volume);
+        final sample = samples[index] * track.volume;
+        amplitude = math.max(amplitude, sample);
+        if (widget.flight && track.bankId == widget.bankId) {
+          bankAmplitude = math.max(bankAmplitude ?? 0.0, sample);
+        }
         if (track.positionMs - start >= (widget.flight ? 1750 : 5500) && !_windows.containsKey((track.path, start + _windowMs))) {
           final next = (track.path, start + _windowMs);
           final retry = _failed[next];
@@ -386,6 +412,7 @@ class _MetalLevelMeterState extends State<MetalLevelMeter> with WidgetsBindingOb
     if (request != null && !_busy) unawaited(_load(request));
     if (widget.flight) {
       _flightTarget = amplitude.clamp(0.0, 1.0).toDouble();
+      _publishBankSignal(bankAmplitude);
       return;
     }
     // Keep the original Analog Pro response unchanged.
