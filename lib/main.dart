@@ -2782,8 +2782,29 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
           final reserve = reserveEditorBanner && keyboard == 0 &&
               viewport.maxWidth >= _PadEditorBannerHeader.minWidth &&
               viewport.maxHeight >= _PadEditorBannerHeader.minHeight;
-          Widget title() => Text('Pad ${(index % padsPerBank + 1).toString().padLeft(2, '0')}',
-            style: Theme.of(context).textTheme.titleLarge);
+          Widget title() {
+            final palette = OrchidPalette.of(context);
+            return Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                gradient: palette.panelGradient,
+                border: Border.all(color: palette.line),
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Row(children: [
+                Container(width: 36, height: 36,
+                  decoration: BoxDecoration(
+                    gradient: palette.actionGradient,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Icon(Icons.grid_view_rounded, size: 21, color: palette.onPrimary)),
+                const SizedBox(width: 12),
+                Expanded(child: Text('Pad ${(index % padsPerBank + 1).toString().padLeft(2, '0')}',
+                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                    color: palette.ink, fontWeight: FontWeight.w800, letterSpacing: .3))),
+              ]),
+            );
+          }
           return Padding(
             padding: EdgeInsets.only(top: 8, bottom: 24 + keyboard),
             child: Column(mainAxisSize: MainAxisSize.min,

@@ -5,7 +5,7 @@ import java.nio.ByteOrder;
 import java.util.Arrays;
 
 // In-place-time PCM equalization: three biquads, independent channel history,
-// no FFT, lookahead, resampling, or change to the number of audio frames.
+// no FFT, added audio delay, resampling, or change to the number of frames.
 final class SoundboardEqDsp {
     static final class Target {
         final double bass, mid, treble;
@@ -31,9 +31,26 @@ final class SoundboardEqDsp {
     private int rate, channels;
     private Target target = FLAT;
 
+    // Leave 1 dB of peak margin for the downstream playback-speed/pitch
+    // processor and Android's audio output. Quiet EQ boosts are unchanged.
+    static final double PEAK_CEILING = Math.pow(10, -1.0 / 20);
+    private static final int MAX_BLOCK_FRAMES = 2048;
+    private double[] filtered, requiredGain;
+    private double headroomGain = 1, attackStep, releaseStep;
+    private int holdFrames, holdRemaining;
+
+
     void configure(int sampleRate, int channelCount, Target settings) {
         rate = sampleRate;
         channels = channelCount;
+        // Reuse scratch storage; never queue extra samples or add start latency.
+        filtered = new double[MAX_BLOCK_FRAMES * channelCount];
+        requiredGain = new double[MAX_BLOCK_FRAMES];
+        headroomGain = 1;
+        holdRemaining = 0;
+        attackStep = 1.0 / Math.max(1, sampleRate / 200); // up to 5 ms
+        holdFrames = Math.max(1, sampleRate * 35 / 1000);
+        releaseStep = -Math.expm1(-1.0 / Math.max(1.0, sampleRate * 0.12));
         for (Filter filter : filters) filter.reset(channelCount);
         target = settings;
         filters[0].update(coefficients(0, BASS_HZ, settings.bass), 0, settings.bass != 0);
@@ -102,21 +119,62 @@ final class SoundboardEqDsp {
         setTarget(requested);
         input.order(ByteOrder.nativeOrder());
         output.order(ByteOrder.nativeOrder());
-        if (bypass()) {
+        if (bypass() && headroomGain == 1) {
             output.put(input); // bit-exact bypass: no volume change whatsoever
             return;
         }
         int frameBytes = channels * 2;
         while (input.remaining() >= frameBytes) {
-            for (Filter f : filters) f.advance();
-            if (bypass()) {
+            final int frames = Math.min(MAX_BLOCK_FRAMES, input.remaining() / frameBytes);
+            // Keep the EQ result in full precision until peak headroom has
+            // been calculated. Clipping individual samples here flattens
+            // loud bass, vocals and highs and creates audible harmonics.
+            for (int i = 0; i < frames; i++) {
+                for (Filter f : filters) f.advance();
+                boolean equalizing = !bypass();
+                double peak = 0;
+                int offset = i * channels;
+                for (int ch = 0; ch < channels; ch++) {
+                    double v = input.getShort() / 32768.0;
+                    for (Filter f : filters) if (f.active) v = f.sample(v, ch);
+                    filtered[offset + ch] = v;
+                    peak = Math.max(peak, Math.abs(v));
+                }
+                requiredGain[i] = equalizing && peak > PEAK_CEILING
+                    ? PEAK_CEILING / peak : 1;
+            }
+            // Anticipate peaks already present in this PCM block. The
+            // backward pass gives gain time to fall before a peak, without
+            // withholding audio across blocks or changing any timestamps.
+            double next = 1;
+            for (int i = frames - 1; i >= 0; i--) {
+                next = Math.min(requiredGain[i], next + attackStep);
+                requiredGain[i] = next;
+            }
+            // Stereo-linked gain, with hold and gradual recovery. In contrast
+            // to a per-sample soft clip, sustained loud notes retain their
+            // waveform shape rather than being flattened every half-cycle.
+            for (int i = 0; i < frames; i++) {
+                double needed = requiredGain[i];
+                if (needed < headroomGain) {
+                    headroomGain = needed;
+                    holdRemaining = holdFrames;
+                } else if (needed < 1 && needed <= headroomGain + 0.001) {
+                    holdRemaining = holdFrames;
+                } else if (holdRemaining > 0) {
+                    holdRemaining--;
+                } else {
+                    headroomGain += (needed - headroomGain) * releaseStep;
+                    if (needed == 1 && headroomGain > 0.99999) headroomGain = 1;
+                }
+                int offset = i * channels;
+                for (int ch = 0; ch < channels; ch++) {
+                    output.putShort(toPcm(filtered[offset + ch] * headroomGain));
+                }
+            }
+            if (bypass() && headroomGain == 1) {
                 output.put(input);
                 return;
-            }
-            for (int channel = 0; channel < channels; channel++) {
-                double v = input.getShort() / 32768.0;
-                for (Filter f : filters) if (f.active) v = f.sample(v, channel);
-                output.putShort(toPcm(v));
             }
         }
         // Media3 normally supplies complete sample frames; never drop bytes.
@@ -124,14 +182,8 @@ final class SoundboardEqDsp {
     }
 
     private static short toPcm(double v) {
-        // Peak-only soft knee above 98% full scale. No envelope, gain pumping,
-        // global attenuation or limiter attack/release.
-        double magnitude = Math.abs(v);
-        if (magnitude > 0.98) {
-            double excess = magnitude - 0.98;
-            magnitude = 0.98 + 0.02 * excess / (0.02 + excess);
-            v = Math.copySign(magnitude, v);
-        }
+        // A final numerical guard only; active EQ peaks were made safe by
+        // smooth gain adjustment before this integer conversion.
         return (short) Math.max(-32768, Math.min(32767, Math.round(v * 32768)));
     }
 
