@@ -19,6 +19,7 @@ import 'subscription_access.dart';
 import 'metal_console.dart';
 import 'flight_case.dart';
 import 'studio_console.dart';
+import 'percussion_deck.dart';
 import 'orchid_ui.dart';
 import 'ad_delivery.dart';
 
@@ -42,7 +43,7 @@ const _systemBars = SystemUiOverlayStyle(
   systemNavigationBarContrastEnforced: false,
 );
 
-const _carbonSystemBars = SystemUiOverlayStyle(
+const _percussionSystemBars = SystemUiOverlayStyle(
   statusBarIconBrightness: Brightness.light,
   statusBarBrightness: Brightness.dark,
   systemNavigationBarIconBrightness: Brightness.light,
@@ -68,17 +69,16 @@ const padsPerBank = 50;
 const legacyPadsPerBank = 24;
 const padPalette = [0,1,2,3,4,2,1,0,6,4,0,1,3,1,6,4,2,0,0,1,4,3,2,6];
 
-// Keep the original hardware finishes. Carbon Black uses its existing
-// dark chassis variant, not an application-wide appearance setting.
-final _carbonChassisTheme = ThemeData(
+// Percussion Pro uses its fixed hardware finish, not an app-wide appearance setting.
+final _percussionChassisTheme = ThemeData(
   useMaterial3: true,
   fontFamily: 'Roboto',
   colorScheme: ColorScheme.fromSeed(
     seedColor: const Color(0xffb29be7),
     brightness: Brightness.dark,
-    surface: const Color(0xff252330),
+    surface: const Color(0xff252a29),
   ),
-  scaffoldBackgroundColor: const Color(0xff111014),
+  scaffoldBackgroundColor: const Color(0xff151819),
 );
 
 class SoundPadApp extends StatelessWidget {
@@ -3356,13 +3356,14 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     return _PhysicalBankKey(icon: icon, label: label, onTap: onTap, running: running, metal: metal, flight: flight, retainEnabledAppearance: retainEnabledAppearance);
   }
 
-  Widget bankPanel({bool metal = false, bool flight = false, bool studio = false}) {
+  Widget bankPanel({bool metal = false, bool flight = false, bool studio = false, bool percussion = false}) {
     final enabled = ready && !editing && !stopping;
     // STOP temporarily blocks navigation, but must not dim the arrow caps.
     final retainArrowAppearance = stopping && ready && !editing && banks.length > 1;
     // Use real playback state, not pending taps or the MIX toggle. Bank IDs
     // are persistent and do not necessarily follow the displayed bank order.
     final playingBanks = <int>{};
+    var currentSong = 'Ready';
     if (!stopping) {
       for (final index in active) {
         final player = players[index];
@@ -3370,6 +3371,10 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
             player?.playing == true &&
             player?.processingState == ProcessingState.ready) {
           playingBanks.add(index ~/ padsPerBank);
+          if (percussion && index ~/ padsPerBank == currentBankId) {
+            final name = pads[index]?.name ?? '';
+            currentSong = 'P${(index % padsPerBank + 1).toString().padLeft(2, '0')}  ${name.isEmpty ? 'Audio' : name}';
+          }
         }
       }
     }
@@ -3377,6 +3382,24 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     final playingHere = playingBanks.contains(currentBankId);
     final playingBefore = banks.take(position).any((bank) => playingBanks.contains(bank.id));
     final playingAfter = banks.skip(position + 1).any((bank) => playingBanks.contains(bank.id));
+    if (percussion) {
+      return Column(mainAxisSize: MainAxisSize.min, children: [
+        // Reuse the existing fast PCM envelope; no extra decoder or fake meter.
+        MetalLevelMeter(running: !stopping && playingHere, tracks: studioMeterTracks,
+          flight: true, signalOnly: true, bankId: currentBankId, onBankSignal: updateFlightBankSignal),
+        PercussionDeckControls(bankName: currentBank.name, bankPosition: position + 1,
+          bankCount: banks.length, bankId: currentBankId, signal: _flightBankSignal,
+          currentSong: currentSong, playingHere: playingHere, playingBefore: playingBefore,
+          playingAfter: playingAfter, playingAny: playingBanks.isNotEmpty,
+          keepFaceEnabled: stopping && ready && !editing,
+          onBank: enabled ? manageBanks : null,
+          onPrevious: enabled && banks.length > 1 ? () => stepBank(-1) : null,
+          onNext: enabled && banks.length > 1 ? () => stepBank(1) : null,
+          onFind: enabled ? searchBoard : null,
+          onStop: ready && !stopping ? stopAll : null,
+          onSettings: enabled ? openSetup : null),
+      ]);
+    }
     if (studio) {
       return Column(mainAxisSize: MainAxisSize.min, children: [
         // Use the fast PCM meter engine without a duplicate master display.
@@ -3471,13 +3494,14 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     final metal = skin == PremiumAppearance.metalSkin;
     final flight = skin == PremiumAppearance.flightSkin;
     final studio = skin == PremiumAppearance.studioSkin;
+    final percussion = skin == PremiumAppearance.percussionSkin;
     return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: dark ? _carbonSystemBars : _systemBars,
-      child: Theme(data: dark ? _carbonChassisTheme : Theme.of(context),
+      value: dark ? _percussionSystemBars : _systemBars,
+      child: Theme(data: dark ? _percussionChassisTheme : Theme.of(context),
         child: Scaffold(
       // Keep the physical Flight Case chassis at its full viewport size.
       // Search and other modal editors handle their own keyboard insets.
-      resizeToAvoidBottomInset: !flight && !studio,
+      resizeToAvoidBottomInset: !flight && !studio && !percussion,
       body: SafeArea(
         top: true,
         bottom: true,
@@ -3486,7 +3510,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         child: LayoutBuilder(builder: (context, viewport) {
           // Keep the existing board proportions on normal phones. In very
           // short split-screen windows allow vertical scrolling of the frame.
-          final minBoardHeight = studio ? 410.0 : flight ? 360.0 : 300.0;
+          final minBoardHeight = percussion ? (viewport.maxWidth < 250 ? 520.0 : 440.0) : studio ? 410.0 : flight ? 360.0 : 300.0;
           final shortWindow = viewport.maxHeight < minBoardHeight;
           final boardWidth = viewport.maxWidth.clamp(0.0, 620.0).toDouble();
           // The performance surface has no banner or reserved ad footer.
@@ -3497,17 +3521,19 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
             child: Padding(
           padding: const EdgeInsets.only(bottom: 4),
           child: Container(
-          padding: flight ? EdgeInsets.zero : studio ? const EdgeInsets.fromLTRB(8, 4, 8, 8) : const EdgeInsets.fromLTRB(7, 4, 7, 8),
+          padding: flight ? EdgeInsets.zero : percussion ? const EdgeInsets.fromLTRB(9, 7, 9, 5) : studio ? const EdgeInsets.fromLTRB(8, 4, 8, 8) : const EdgeInsets.fromLTRB(7, 4, 7, 8),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(flight ? 20 : studio ? 17 : metal ? 17 : 24),
+            borderRadius: BorderRadius.circular(flight || percussion ? 20 : studio ? 17 : metal ? 17 : 24),
             gradient: LinearGradient(
               begin: Alignment.topLeft, end: Alignment.bottomRight,
               stops: metal ? const [0.0, .15, .48, .85, 1.0] : null,
               colors: skin != 0 ? PremiumAppearance.chassis(skin, dark) : dark
                   ? const [Color(0xff34323c), Color(0xff1c1b22), Color(0xff25232c)]
                   : const [Color(0xfff7f8fc), Color(0xffdce1ec), Color(0xfff0f2f8)]),
-            border: Border.all(color: flight ? const Color(0xffaa1922) : studio ? const Color(0xff1c3460) : metal ? const Color(0xffb6babe) : dark ? const Color(0xff494653) : Colors.white, width: flight ? 0 : studio ? 1 : 1.8),
-            boxShadow: studio ? const [
+            border: Border.all(color: percussion ? const Color(0xff0b0e0e) : flight ? const Color(0xffaa1922) : studio ? const Color(0xff1c3460) : metal ? const Color(0xffb6babe) : dark ? const Color(0xff494653) : Colors.white, width: flight ? 0 : studio ? 1 : 1.8),
+            boxShadow: percussion ? const [
+               BoxShadow(color: Color(0xff101313), offset: Offset(0, 4), blurRadius: 10),
+             ] : studio ? const [
               BoxShadow(color: Color(0x661c3460), offset: Offset(0, 4), blurRadius: 9),
             ] : dark ? const [
               BoxShadow(color: Color(0xff09090c), offset: Offset(0, 4), blurRadius: 12),
@@ -3520,7 +3546,8 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
           child: CustomPaint(
             painter: flight ? const FlightChassisPainter() : metal ? const MetalChassisPainter() : null,
             child: Padding(padding: flight ? const EdgeInsets.fromLTRB(12, 15, 12, 15) : EdgeInsets.zero, child: Column(children: [
-            if (studio) bankPanel(studio: true) else ...[
+            if (percussion) const PercussionDeckLogo()
+            else if (studio) bankPanel(studio: true) else ...[
             if (flight) Padding(padding: const EdgeInsets.fromLTRB(20, 6, 12, 12), child: Row(children: [
               FlightMeterMount(child: MetalLevelMeter(running: !stopping && active.isNotEmpty, tracks: metalMeterTracks,
                 flight: true, bankId: currentBankId, onBankSignal: updateFlightBankSignal)),
@@ -3615,9 +3642,9 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
             bankPanel(metal: metal, flight: flight),
             ],
             Expanded(child: LayoutBuilder(builder: (context, size) {
-              final gap = studio ? 9.0 : flight ? 7.0 : 4.0;
-              final inset = studio ? 3.0 : flight ? 15.0 : 5.0;
-              final border = flight || studio ? 0.0 : 1.4;
+              final gap = percussion ? 3.0 : studio ? 9.0 : flight ? 7.0 : 4.0;
+              final inset = percussion || studio ? 3.0 : flight ? 15.0 : 5.0;
+              final border = percussion ? 1.0 : flight || studio ? 0.0 : 1.4;
               final frameSpace = 2 * (inset + border);
               // Larger square pads without reducing the stored 50-pad bank.
               final columns = size.maxWidth >= 500 ? 4 :
@@ -3627,7 +3654,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
               final gridWidth = columns * side + (columns - 1) * gap;
               final gridHeight = math.max(0.0, size.maxHeight - frameSpace);
               _gridColumns = columns;
-              final padRatio = studio ? .86 : flight ? 1.08 : 1.0;
+              final padRatio = percussion ? 1.06 : studio ? .86 : flight ? 1.08 : 1.0;
               _gridStride = side / padRatio + gap;
               // Keep every inter-pad gap identical, regardless of screen ratio.
               return Align(
@@ -3639,7 +3666,11 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                   width: gridWidth + frameSpace,
                   height: gridHeight + frameSpace,
                   padding: EdgeInsets.all(inset),
-                  decoration: flight || studio ? null : BoxDecoration(
+                  decoration: percussion ? BoxDecoration(
+                    color: ready ? const Color(0xffa9382c) : const Color(0xff151819),
+                    borderRadius: BorderRadius.circular(4),
+                    border: Border.all(color: const Color(0xff141719), width: border),
+                  ) : flight || studio ? null : BoxDecoration(
                     borderRadius: BorderRadius.circular(metal ? 8 : 19),
                     gradient: LinearGradient(
                       begin: Alignment.topLeft, end: Alignment.bottomRight,
@@ -3670,12 +3701,14 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                       primary: false,
                       padding: EdgeInsets.zero,
                       physics: const ClampingScrollPhysics(),
-                      itemCount: padsPerBank,
+                      // Fill the final visual row without creating additional audio pads.
+                      itemCount: percussion ? ((padsPerBank + columns - 1) ~/ columns) * columns : padsPerBank,
                       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                         crossAxisCount: columns, crossAxisSpacing: gap,
                         mainAxisSpacing: gap, childAspectRatio: padRatio,
                       ),
                       itemBuilder: (context, i) {
+                        if (i >= padsPerBank) return const ColoredBox(color: Color(0xff151819));
                         final index = currentBank.padKey(i);
                         return FrostPad(
                           key: ValueKey(index),
@@ -3694,9 +3727,10 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                 ),
               );
             })),
+            if (percussion) bankPanel(percussion: true),
             if (premiumSession || subscription.active)
               PremiumAccessStatus(expires: DateTime.fromMillisecondsSinceEpoch(premiumUntil),
-                metal: metal || flight || studio, subscribed: subscription.active),
+                metal: metal || flight || studio || percussion, subscribed: subscription.active),
           ])),
           ),
         ),
@@ -4181,6 +4215,7 @@ class _FrostPadState extends State<FrostPad> with TickerProviderStateMixin {
   bool get metal => widget.skin == PremiumAppearance.metalSkin;
   bool get flight => widget.skin == PremiumAppearance.flightSkin;
   bool get studio => widget.skin == PremiumAppearance.studioSkin;
+  bool get percussion => widget.skin == PremiumAppearance.percussionSkin;
 
   void syncPulse() {
     final duration = Duration(milliseconds: studio ? 750 : metal ? 500 : 625);
@@ -4189,13 +4224,13 @@ class _FrostPadState extends State<FrostPad> with TickerProviderStateMixin {
       pulse.duration = duration;
       pulse.value = 1;
     }
-    if (widget.playing && !reduceMotion) {
+    if (!percussion && widget.playing && !reduceMotion) {
       if (!pulse.isAnimating) pulse.repeat(reverse: true);
     } else {
       pulse.stop();
       pulse.value = 1;
     }
-    if (!metal && !flight && charcoal && widget.playing && !reduceMotion) {
+    if (!percussion && !metal && !flight && charcoal && widget.playing && !reduceMotion) {
       if (!runningLight.isAnimating) runningLight.repeat();
     } else {
       runningLight.stop();
@@ -4233,12 +4268,12 @@ class _FrostPadState extends State<FrostPad> with TickerProviderStateMixin {
     final pad = widget.pad;
     final lit = widget.lit || pressed;
     final dark = _isCharcoal(context);
-    final labelColor = studio ? const Color(0xffecf2fb) : flight ? const Color(0xfff3f6fa) : metal ? const Color(0xffe0e3e5) : dark
+    final labelColor = percussion ? const Color(0xfff0f0e8) : studio ? const Color(0xffecf2fb) : flight ? const Color(0xfff3f6fa) : metal ? const Color(0xffe0e3e5) : dark
         ? const Color(0xffd9c7ff)
         : const Color(0xff29313e);
     final songLabel = _SlidingPadLabel(
-      text: studio ? (pad.name.isEmpty ? 'Audio' : pad.name) : (pad.name.isEmpty ? 'Audio' : pad.name).toUpperCase(),
-      style: TextStyle(fontFamily: studio ? 'Roboto' : 'monospace', fontSize: studio ? 12 : 13,
+      text: studio || percussion ? (pad.name.isEmpty ? 'Audio' : pad.name) : (pad.name.isEmpty ? 'Audio' : pad.name).toUpperCase(),
+      style: TextStyle(fontFamily: studio || percussion ? 'Roboto' : 'monospace', fontSize: percussion ? 14 : studio ? 12 : 13,
         height: 1.1, color: labelColor,
         fontWeight: FontWeight.w700, fontStyle: FontStyle.normal),
     );
@@ -4261,6 +4296,11 @@ class _FrostPadState extends State<FrostPad> with TickerProviderStateMixin {
             duration: Duration(milliseconds: pressed ? 32 : 85),
             curve: Curves.easeOut,
             builder: (context, travel, _) {
+              if (percussion) {
+                return PercussionPadFace(number: widget.number, assigned: pad.file != null,
+                  playing: widget.playing, travel: travel, light: colors[pad.colorIndex],
+                  label: songLabel, loop: pad.loop);
+              }
               if (studio) {
                 return StudioPadFace(number: widget.number, assigned: pad.file != null,
                   playing: widget.playing, travel: travel, light: colors[pad.colorIndex],
