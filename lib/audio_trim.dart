@@ -950,16 +950,17 @@ class _TrimWaveformPainter extends CustomPainter {
     marker(end, centers[1], red);
     final cursor = x(position);
     if (cursor >= 0 && cursor <= width) {
-      // A contrasting outline keeps the cursor legible over dense peaks.
+      // A fine, high-contrast marker reveals the exact waveform position.
+      // Only its paint changes: the waveform's touch area stays the same.
       final cursorColor = dark ? const Color(0xffe0c7ff) : const Color(0xff63359e);
       final outline = Paint()..color = (dark ? const Color(0xff10131a) : Colors.white)
-        ..strokeWidth = 6..strokeCap = StrokeCap.round;
-      final paint = Paint()..color = cursorColor..strokeWidth = 3.5..strokeCap = StrokeCap.round;
+        ..strokeWidth = 3..strokeCap = StrokeCap.round;
+      final paint = Paint()..color = cursorColor..strokeWidth = 1.5..strokeCap = StrokeCap.round;
       canvas.drawLine(Offset(cursor, top), Offset(cursor, bottom + 3), outline);
       canvas.drawLine(Offset(cursor, top), Offset(cursor, bottom + 3), paint);
-      final pointer = Path()..moveTo(cursor - 6, bottom + 5)
-        ..lineTo(cursor + 6, bottom + 5)..lineTo(cursor, bottom - 3)..close();
-      canvas.drawPath(pointer, outline..style = PaintingStyle.stroke..strokeWidth = 2);
+      final pointer = Path()..moveTo(cursor - 4, bottom + 5)
+        ..lineTo(cursor + 4, bottom + 5)..lineTo(cursor, bottom - 2)..close();
+      canvas.drawPath(pointer, outline..style = PaintingStyle.stroke..strokeWidth = 1.2);
       canvas.drawPath(pointer, paint..style = PaintingStyle.fill);
     }
     for (var i = 0; i <= 4; i++) {
