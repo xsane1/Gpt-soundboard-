@@ -43,6 +43,9 @@ const _systemBars = SystemUiOverlayStyle(
   systemNavigationBarContrastEnforced: false,
 );
 
+// Read the preference saved by existing free users on the Play Store.
+const _legacyCharcoalThemeKey = 'soundboard_charcoal_theme';
+
 const _percussionSystemBars = SystemUiOverlayStyle(
   statusBarIconBrightness: Brightness.light,
   statusBarBrightness: Brightness.dark,
@@ -68,6 +71,19 @@ const _headerInk = Color(0xff45435b);
 const padsPerBank = 50;
 const legacyPadsPerBank = 24;
 const padPalette = [0,1,2,3,4,2,1,0,6,4,0,1,3,1,6,4,2,0,0,1,4,3,2,6];
+
+// Restore the original free Charcoal hardware only. Modal routes continue
+// to use the fixed light Royal Orchid palette.
+final _originalCharcoalBoardTheme = ThemeData(
+  useMaterial3: true,
+  fontFamily: 'Roboto',
+  colorScheme: ColorScheme.fromSeed(
+    seedColor: const Color(0xffb29be7),
+    brightness: Brightness.dark,
+    surface: const Color(0xff252330),
+  ),
+  scaffoldBackgroundColor: const Color(0xff111014),
+);
 
 // Percussion Pro uses its fixed hardware finish, not an app-wide appearance setting.
 final _percussionChassisTheme = ThemeData(
@@ -429,6 +445,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   int _premiumRestoreAfter = 0;
   bool premiumSession = false;
   int premiumSkin = 0;
+  bool freeCharcoal = false;
   Timer? premiumTimer;
   final premiumAudio = PremiumAudio();
   final subscription = SubscriptionAccess();
@@ -768,6 +785,40 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     }
   }
 
+  // Free board themes must be available without any entitlement or ad.
+  Future<void> chooseFreeTheme() async {
+    if (!mounted || stopping || !ready) return;
+    final selected = await showOrchidDialog<bool>(context: context,
+      builder: (dialogContext) => SimpleDialog(
+        title: const Text('Free themes'),
+        children: [
+          for (final option in [false, true])
+            ListTile(
+              leading: Icon(option ? Icons.dark_mode_outlined : Icons.light_mode_outlined),
+              title: Text(option ? 'Original Charcoal' : 'Original Light'),
+              subtitle: const Text('Free'),
+              selected: (!premiumSession || premiumSkin == 0) && freeCharcoal == option,
+              trailing: Icon((!premiumSession || premiumSkin == 0) && freeCharcoal == option
+                  ? Icons.radio_button_checked : Icons.radio_button_unchecked),
+              onTap: () => Navigator.pop(dialogContext, option),
+            ),
+          const SizedBox(height: 8),
+        ],
+      ));
+    if (!mounted || selected == null || stopping) return;
+    if (freeCharcoal == selected && premiumSkin == 0) return;
+    setState(() {
+      freeCharcoal = selected;
+      premiumSkin = 0;
+    });
+    try {
+      await save();
+    } catch (_) {
+      _rollbackBoard();
+      message('Could not save theme preference.');
+    }
+  }
+
   // An already unlocked user goes straight to the tools page.
   Future<void> openPremium() async {
     if (!mounted || stopping) return;
@@ -835,6 +886,9 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     factorySoundsInstalled = data['factorySoundsInstalled'] == true;
     mix = (data['mix'] as bool?) ?? prefs?.getBool('mix') ?? false;
     premiumSkin = PremiumAppearance.readSkin(data['premiumSkin']);
+    freeCharcoal = data['freeCharcoal'] is bool
+        ? data['freeCharcoal'] as bool
+        : (prefs?.getBool(_legacyCharcoalThemeKey) ?? false);
   }
 
   Future<void> _atomicWrite(File target, String encoded) async {
@@ -1213,6 +1267,12 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                       ],
                     )),
                   ),
+                  setupHeading('THEMES'),
+                  setupRow(sheetContext, Icons.palette_outlined, const Color(0xff8051d2),
+                    'Free themes', premiumSession && premiumSkin != 0
+                        ? 'Original Light · Original Charcoal'
+                        : (freeCharcoal ? 'Original Charcoal' : 'Original Light'),
+                    'free-theme'),
                   setupHeading('PERFORMANCE'),
                   SwitchListTile(
                     contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -1270,7 +1330,9 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         break;
       }
       if (!mounted || stopping) return;
-      if (action == 'premium-tools') {
+      if (action == 'free-theme') {
+        await chooseFreeTheme();
+      } else if (action == 'premium-tools') {
         await openPremium();
       } else if (action == 'subscription') {
         await openMembershipDetails();
@@ -1324,6 +1386,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   Future<void> initialize() async {
     try {
       prefs = await SharedPreferences.getInstance();
+      freeCharcoal = prefs!.getBool(_legacyCharcoalThemeKey) ?? false;
       premiumUntil = 0;
       premiumRewardCount = 0;
       await restorePremiumTimer(force: true);
@@ -1530,6 +1593,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       'factorySoundsInstalled': factorySoundsInstalled,
       'mix': mix,
       'premiumSkin': premiumSkin,
+      'freeCharcoal': freeCharcoal,
       'banks': banks.map((bank) => {
         'id': bank.id,
         'name': bank.name,
@@ -1805,6 +1869,8 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       var resultNextId = nextId;
       final resultSelected = merge ? currentBankId : selected;
       final resultMix = merge ? mix : board['mix'] as bool;
+      final resultFreeCharcoal = !merge && board['freeCharcoal'] is bool
+          ? board['freeCharcoal'] as bool : freeCharcoal;
       final resultFactoryInstalled = merge
           ? factorySoundsInstalled || (board['factorySoundsInstalled'] as bool)
           : board['factorySoundsInstalled'] as bool;
@@ -1892,6 +1958,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         'factorySoundsInstalled': resultFactoryInstalled,
         'mix': resultMix,
         'premiumSkin': merge ? premiumSkin : PremiumAppearance.readSkin(board['premiumSkin']),
+        'freeCharcoal': resultFreeCharcoal,
         'banks': resultBanks.map((bank) => {
           'id': bank.id,
           'name': bank.name,
@@ -1910,6 +1977,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
           currentBankId = resultSelected;
           nextBankId = resultNextId;
           mix = resultMix;
+          freeCharcoal = resultFreeCharcoal;
           if (!merge) {
             premiumSkin = PremiumAppearance.readSkin(board['premiumSkin']);
           }
@@ -3490,14 +3558,15 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final skin = premiumSession ? premiumSkin : 0;
-    final dark = PremiumAppearance.usesDarkBoard(skin);
+    final dark = skin == 0 ? freeCharcoal : PremiumAppearance.usesDarkBoard(skin);
     final metal = skin == PremiumAppearance.metalSkin;
     final flight = skin == PremiumAppearance.flightSkin;
     final studio = skin == PremiumAppearance.studioSkin;
     final percussion = skin == PremiumAppearance.percussionSkin;
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: dark ? _percussionSystemBars : _systemBars,
-      child: Theme(data: dark ? _percussionChassisTheme : Theme.of(context),
+      child: Theme(data: skin == 0 && freeCharcoal ? _originalCharcoalBoardTheme
+          : dark ? _percussionChassisTheme : Theme.of(context),
         child: Scaffold(
       // Keep the physical Flight Case chassis at its full viewport size.
       // Search and other modal editors handle their own keyboard insets.
