@@ -20,8 +20,8 @@ class SubscriptionLease {
     // On a cold start, demand a recent response, not an old persisted flag.
     if (age < -maxInitialCacheAgeMs ||
         (old == null && age > maxInitialCacheAgeMs)) return false;
-    final duration = expiresMs == null ? 0 :
-        math.max(0, math.min(expiresMs - requestMs, maxOfflineMs) - math.max(age, 0));
+    final int duration = expiresMs == null ? 0 :
+        math.max(0, math.min(expiresMs - requestMs, maxOfflineMs) - math.max(age, 0)).toInt();
     final nextDeadline = elapsedMs + duration;
     _deadline = old == requestMs ? math.min(_deadline, nextDeadline) : nextDeadline;
     _lastRequest = requestMs;
