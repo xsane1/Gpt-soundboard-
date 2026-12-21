@@ -3679,8 +3679,20 @@ class _BoardSearchDialog extends StatefulWidget {
 
 class _BoardSearchDialogState extends State<_BoardSearchDialog> {
   Timer? _searchTimer;
-  late List<_BoardSearchHit> results = widget.hits.where((hit) => hit.slot == null).toList();
+  // Start with every bank and every assigned pad. The same empty-query
+  // behavior applies when the user clears the search field.
+  late List<_BoardSearchHit> results = _resultsFor(const <String>[]);
   final _wordBreak = RegExp(r'\s+');
+
+  List<_BoardSearchHit> _resultsFor(List<String> terms) {
+    final bankHits = <_BoardSearchHit>[];
+    final songHits = <_BoardSearchHit>[];
+    for (final hit in widget.hits) {
+      if (!hit.matches(terms)) continue;
+      (hit.slot == null ? bankHits : songHits).add(hit);
+    }
+    return [...bankHits, ...songHits];
+  }
 
   void _search(String query) {
     _searchTimer?.cancel();
@@ -3688,13 +3700,7 @@ class _BoardSearchDialogState extends State<_BoardSearchDialog> {
       if (!mounted) return;
       final terms = query.trim().toLowerCase().split(_wordBreak)
           .where((s) => s.isNotEmpty).toList();
-      final bankHits = <_BoardSearchHit>[];
-      final songHits = <_BoardSearchHit>[];
-      for (final hit in widget.hits) {
-        if (terms.isEmpty ? hit.slot != null : !hit.matches(terms)) continue;
-        (hit.slot == null ? bankHits : songHits).add(hit);
-      }
-      setState(() => results = [...bankHits, ...songHits]);
+      setState(() => results = _resultsFor(terms));
     });
   }
 
@@ -3724,7 +3730,9 @@ class _BoardSearchDialogState extends State<_BoardSearchDialog> {
                 ]),
                 TextField(
                   key: const ValueKey('board-search-input'),
-                  autofocus: true,
+                  // Browse assigned sounds immediately; open the keyboard
+                  // only when the user actually taps the search field.
+                  autofocus: false,
                   textInputAction: TextInputAction.search,
                   onChanged: _search,
                   decoration: const InputDecoration(
