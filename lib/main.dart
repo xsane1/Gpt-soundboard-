@@ -3740,46 +3740,38 @@ class _PadBanksSheet extends StatelessWidget {
   Widget _actions(BuildContext context) {
     final p = OrchidPalette.of(context);
     const danger = Color(0xff963039);
-    Widget action({required String label, required IconData icon, required Color color,
-        required VoidCallback? onPressed}) => OutlinedButton.icon(
-      style: OutlinedButton.styleFrom(
-        foregroundColor: color, backgroundColor: p.panel,
-        disabledForegroundColor: p.line, side: BorderSide(color: onPressed == null ? p.line.withAlpha(120) : color.withAlpha(155)),
-        minimumSize: const Size(0, 46),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
-        textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
-      onPressed: onPressed, icon: Icon(icon, size: 18), label: Text(label));
-    final rename = action(label: 'Rename', icon: Icons.edit_outlined,
-      color: p.primary, onPressed: () => Navigator.pop(context, 'rename'));
-    final delete = action(label: 'Delete', icon: Icons.delete_outline,
-      color: danger, onPressed: banks.length > 1 ? () => Navigator.pop(context, 'delete') : null);
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    Widget primaryAction(String label, IconData icon, String action) =>
       DecoratedBox(decoration: BoxDecoration(gradient: p.actionGradient,
         borderRadius: BorderRadius.circular(12),
         boxShadow: [BoxShadow(color: p.shadow, blurRadius: 8, offset: const Offset(0, 3))]),
         child: FilledButton.icon(
-          onPressed: () => Navigator.pop(context, 'add'),
+          onPressed: () => Navigator.pop(context, action),
           style: FilledButton.styleFrom(backgroundColor: Colors.transparent,
             foregroundColor: p.onPrimary, elevation: 0, shadowColor: Colors.transparent,
             minimumSize: const Size(0, 50),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
-          icon: const Icon(Icons.add_rounded, size: 22),
-          label: const Text('Create New Bank', style: TextStyle(fontWeight: FontWeight.w800)))),
+          icon: Icon(icon, size: 22),
+          label: Text(label, textAlign: TextAlign.center,
+            style: const TextStyle(fontWeight: FontWeight.w800))));
+    final canDelete = banks.length > 1;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      primaryAction('Create New Bank', Icons.add_rounded, 'add'),
       const SizedBox(height: 9),
-      Text('Current bank', style: TextStyle(color: p.muted, fontSize: 12,
-        fontWeight: FontWeight.w600)),
-      const SizedBox(height: 5),
-      LayoutBuilder(builder: (context, limits) {
-        if (limits.maxWidth < 250 || MediaQuery.textScalerOf(context).scale(1) > 1.4) {
-          return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            rename, const SizedBox(height: 6), delete,
-          ]);
-        }
-        return Row(children: [
-          Expanded(child: rename), const SizedBox(width: 9), Expanded(child: delete),
-        ]);
-      }),
+      primaryAction('Rename current bank', Icons.edit_outlined, 'rename'),
+      const SizedBox(height: 9),
+      OutlinedButton.icon(
+        style: OutlinedButton.styleFrom(
+          foregroundColor: danger, backgroundColor: p.panel,
+          disabledForegroundColor: p.line,
+          side: BorderSide(color: canDelete ? danger.withAlpha(155) : p.line.withAlpha(120)),
+          minimumSize: const Size(0, 46),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
+          textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+        onPressed: canDelete ? () => Navigator.pop(context, 'delete') : null,
+        icon: const Icon(Icons.delete_outline, size: 18),
+        label: const Text('Delete current bank')),
     ]);
   }
 
@@ -3803,7 +3795,7 @@ class _PadBanksSheet extends StatelessWidget {
           final actions = _actions(context);
           // Keep both the list and controls accessible in small viewports
           // or large accessibility text sizes, without compressing labels.
-          if (bounds.maxHeight < MediaQuery.textScalerOf(context).scale(300)) {
+          if (bounds.maxHeight < MediaQuery.textScalerOf(context).scale(350)) {
             return ListView.builder(shrinkWrap: true, padding: EdgeInsets.zero,
               itemCount: banks.length + 2, itemBuilder: (context, index) =>
                 index == 0 ? header : index == banks.length + 1
