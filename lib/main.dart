@@ -1413,7 +1413,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       // Rename the original starter bank without changing custom bank names.
       for (final bank in banks) {
         if (bank.name != 'Factory Sounds') continue;
-        final originalBank = List.generate(16, (slot) =>
+        final originalBank = List.generate(factorySoundNames.length + retiredFactorySoundNames.length, (slot) =>
           pads[bank.padKey(slot)]?.file == 'factory_v1_${bank.id}_$slot.wav').any((match) => match);
         if (!originalBank) continue;
         var name = 'Default Sounds';
@@ -1424,20 +1424,21 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         }
         bank.name = name;
       }
-      // Remove only the original factory assignments retired from P13–P16.
-      // User-imported replacements and all other slots remain unchanged.
+      // Retire unused, unmodified factory assignments from P07–P16 only.
+      // Preserve user-imported audio, copied sounds, and starter sounds that
+      // the user renamed, recolored, trimmed, looped or adjusted.
       final retired = <String>[];
       for (final bank in banks) {
-        for (var slot = 12; slot < 16; slot++) {
-          final pad = pads[bank.padKey(slot)]!;
+        for (var i = 0; i < retiredFactorySoundNames.length; i++) {
+          final slot = factorySoundNames.length + i;
+          final key = bank.padKey(slot);
+          final pad = pads[key]!;
           final original = 'factory_v1_${bank.id}_$slot.wav';
-          if (pad.file != original) continue;
-          pad.file = null;
-          pad.name = '';
-          pad.loop = false;
-          pad.volume = 1.0;
-          pad.trimStartMs = 0;
-          pad.trimEndMs = null;
+          if (pad.file != original || pad.name != retiredFactorySoundNames[i] ||
+              pad.colorIndex != padPalette[slot % padPalette.length] ||
+              (pad.volume - .8).abs() > .000001 || pad.loop ||
+              pad.trimStartMs != 0 || pad.trimEndMs != null || !pad.effects.isDefault) continue;
+          pads[key] = Pad(padPalette[slot % padPalette.length]);
           retired.add(original);
         }
       }
@@ -1480,7 +1481,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     try {
       for (var slot = 0; slot < padsPerBank; slot++) {
         final pad = Pad(padPalette[slot % padPalette.length]);
-        if (slot < 12 && slot < factorySoundNames.length) {
+        if (slot < factorySoundNames.length) {
           final filename = 'factory_v1_${id}_$slot.wav';
           if (await File(pathFor(filename)).exists()) {
             // Never overwrite an existing file from an interrupted migration.
