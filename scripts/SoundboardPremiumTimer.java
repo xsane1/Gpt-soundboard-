@@ -2,6 +2,9 @@ package com.soundboardx;
 
 // Pure time arithmetic; never uses the adjustable device wall clock.
 final class SoundboardPremiumTimer {
+    static final int MAX_REWARD_ADS = 4;
+    static final long REWARD_MS = 2L * 60 * 60 * 1000;
+    // Keep the wider legacy restore bound; only new rewards use the 8h cap.
     static final long MAX_DURATION_MS = 48L * 60 * 60 * 1000;
     private static final long MIN_EPOCH_MS = 1577836800000L; // 2020
     private static final long MAX_EPOCH_MS = 4102444800000L; // 2100
@@ -15,6 +18,18 @@ final class SoundboardPremiumTimer {
 
     static boolean validRemaining(long value) {
         return value > 0 && value <= MAX_DURATION_MS;
+    }
+
+    static boolean validRewardGrant(long remaining, int count) {
+        return count >= 1 && count <= MAX_REWARD_ADS && remaining > 0 &&
+                remaining <= count * REWARD_MS + SMALL_CLOCK_SKEW_MS;
+    }
+
+    // Old default: one ad = 2h; the first extension added 4h, consuming
+    // three of the new 2h slots. Grandfather any longer legacy durations.
+    static int legacyRewardCount(boolean extended, long remaining) {
+        long slots = remaining <= 0 ? 1 : 1 + (remaining - 1) / REWARD_MS;
+        return (int) Math.min(MAX_REWARD_ADS, Math.max(extended ? 3 : 1, slots));
     }
 
     static long trustedExpiry(long utcNow, long elapsedNow, long elapsedUntil) {

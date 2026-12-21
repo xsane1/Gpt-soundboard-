@@ -64,10 +64,10 @@ class PremiumAccessStore {
     } catch (_) { return false; }
   }
 
-  static Future<bool> save(int until, bool extended, int boot) async {
+  static Future<bool> save(int until, int rewardCount, int boot) async {
     try {
       return await _channel.invokeMethod<bool>('savePremiumAccess', {
-        'until': until, 'extended': extended, 'boot': boot,
+        'until': until, 'rewardCount': rewardCount, 'boot': boot,
       }).timeout(const Duration(seconds: 2)) == true;
     } catch (_) { return false; }
   }
@@ -142,6 +142,9 @@ class PremiumAudio {
 }
 
 class PremiumReward {
+  static const int hoursPerAd = 2;
+  static const int maxAds = 4;
+  static const int maxHours = hoursPerAd * maxAds;
   static const id = String.fromEnvironment('ADMOB_REWARDED_ID');
   static bool get available => Platform.isAndroid && id.isNotEmpty;
   static RewardedAd? _cached;
@@ -384,14 +387,13 @@ class _PremiumThemeThumbnail extends StatelessWidget {
 
 class PremiumAppearanceDialog extends StatefulWidget {
   const PremiumAppearanceDialog({super.key, required this.initial, required this.expires,
-    required this.extensionHours, required this.extended, required this.onExtend,
-    required this.initialHours, this.subscribed = false, this.paidActive, this.paidPlan,
+    required this.rewardCount, required this.onExtend,
+    this.subscribed = false, this.paidActive, this.paidPlan,
     this.paidExpiry, this.onManage});
   final PremiumAppearance initial;
   final DateTime expires;
-  final int initialHours, extensionHours;
-  final bool extended;
-  final Future<DateTime?> Function(int hours) onExtend;
+  final int rewardCount;
+  final Future<DateTime?> Function() onExtend;
   final bool subscribed;
   final bool Function()? paidActive;
   final String? Function()? paidPlan;
@@ -402,7 +404,8 @@ class PremiumAppearanceDialog extends StatefulWidget {
 class _PremiumAppearanceDialogState extends State<PremiumAppearanceDialog> {
   late int skin = widget.initial.skin;
   late DateTime expires = widget.expires;
-  late bool extended = widget.extended;
+  late int rewardCount = widget.rewardCount;
+  bool get limitReached => rewardCount >= PremiumReward.maxAds;
   bool loading = false;
   Timer? timer;
   static const _ink = Color(0xfff4f6ff);
@@ -421,11 +424,11 @@ class _PremiumAppearanceDialogState extends State<PremiumAppearanceDialog> {
   @override void dispose() { timer?.cancel(); super.dispose(); }
 
   Future<void> extend() async {
-    if (loading || extended || !expires.isAfter(PremiumClock.now())) return;
+    if (loading || limitReached || !expires.isAfter(PremiumClock.now())) return;
     setState(() => loading = true);
     try {
-      final until = await widget.onExtend(widget.extensionHours);
-      if (mounted && until != null) setState(() { expires = until; extended = true; });
+      final until = await widget.onExtend();
+      if (mounted && until != null) setState(() { expires = until; rewardCount++; });
     } finally {
       if (mounted) setState(() => loading = false);
     }
@@ -462,7 +465,7 @@ class _PremiumAppearanceDialogState extends State<PremiumAppearanceDialog> {
     final active = widget.subscribed ? paid : expires.isAfter(PremiumClock.now());
     final dark = Theme.of(context).brightness == Brightness.dark;
     final remaining = expires.difference(PremiumClock.now());
-    final fraction = (remaining.inSeconds / ((widget.initialHours + widget.extensionHours) * 3600))
+    final fraction = (remaining.inSeconds / (PremiumReward.maxHours * 3600))
       .clamp(0.0, 1.0).toDouble();
     final remainingLabel = paid ? 'Premium Member' : active ? premiumRemaining(expires).replaceFirst(' remaining', '') : 'Expired';
     final periodEnd = widget.paidExpiry?.call();
@@ -507,27 +510,27 @@ class _PremiumAppearanceDialogState extends State<PremiumAppearanceDialog> {
                         const Text('EXTEND ACCESS', style: TextStyle(color: Color(0xffb2a4f2),
                           fontSize: 10, letterSpacing: 1, fontWeight: FontWeight.w700)),
                         const SizedBox(height: 4),
-                        Text(extended ? 'Extension added' : '+${widget.extensionHours} Hours',
+                        Text(limitReached ? 'Extension limit reached' : '+${PremiumReward.hoursPerAd} Hours',
                           style: const TextStyle(color: _ink, fontSize: 22, fontWeight: FontWeight.w800)),
                       ])),
-                      Icon(extended ? Icons.check_circle_outline : Icons.schedule,
+                      Icon(limitReached ? Icons.check_circle_outline : Icons.schedule,
                         size: 28, color: const Color(0xffb6b5ed)),
                     ]),
                     const SizedBox(height: 7),
-                    Text(extended ? 'Enjoy your remaining premium access.'
-                      : 'Watch one optional rewarded ad to add ${widget.extensionHours} hours to your remaining access. Banner ads remain.',
+                    Text(limitReached ? 'All extensions used. Enjoy your remaining access. A new cycle starts after expiry.'
+                      : 'Watch one optional rewarded ad to add ${PremiumReward.hoursPerAd} hours. ${PremiumReward.maxAds - rewardCount} extensions left. Up to ${PremiumReward.maxHours} hours per access period. Banner ads remain.',
                       style: const TextStyle(color: Color(0xffc3c9dc), fontSize: 12, height: 1.4)),
                     const SizedBox(height: 10),
                     FilledButton.icon(
                       style: FilledButton.styleFrom(backgroundColor: const Color(0xff6153a8),
                         foregroundColor: Colors.white, minimumSize: const Size(0, 44),
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9))),
-                      onPressed: loading || extended ? null : extend,
+                      onPressed: loading || limitReached ? null : extend,
                       icon: loading ? const SizedBox(width: 16, height: 16,
                         child: CircularProgressIndicator(strokeWidth: 2)) :
-                        Icon(extended ? Icons.check : Icons.play_circle_outline, size: 18),
-                      label: Text(loading ? 'Loading ad…' : extended ? 'Extension redeemed' :
-                        'Watch Ad · +${widget.extensionHours} Hours')),
+                        Icon(limitReached ? Icons.check : Icons.play_circle_outline, size: 18),
+                      label: Text(loading ? 'Loading ad…' : limitReached ? 'All rewards used' :
+                        'Watch Ad · +${PremiumReward.hoursPerAd} Hours')),
                   ]),
                 ),
                 ClipRRect(borderRadius: BorderRadius.circular(14), child: DecoratedBox(

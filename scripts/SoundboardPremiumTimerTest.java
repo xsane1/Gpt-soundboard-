@@ -29,6 +29,29 @@ public final class SoundboardPremiumTimerTest {
             "initial reward remains 2h");
         long extended = SoundboardPremiumTimer.trustedExpiry(UTC + HOUR, elapsed + HOUR, elapsed + 6 * HOUR);
         check(extended == UTC + 6 * HOUR, "extension preserves original earned expiry");
-        System.out.println("Premium timer tests passed: reboot, repeat reboot, expiry, pending verification, clock rollback, and duration bounds.");
+        // Four separate 2h grants; consumed time is never refunded.
+        long deadline = elapsed;
+        for (int count = 1; count <= SoundboardPremiumTimer.MAX_REWARD_ADS; count++) {
+            deadline += SoundboardPremiumTimer.REWARD_MS;
+            check(deadline - elapsed == count * 2 * HOUR, "reward " + count + " adds exactly 2h");
+            check(SoundboardPremiumTimer.validRewardGrant(deadline - elapsed, count),
+                "grant must fit its reward count");
+        }
+        check(deadline == elapsed + 8 * HOUR, "four rewards yield 8h");
+        check(!SoundboardPremiumTimer.validRewardGrant(10 * HOUR, 5), "fifth reward rejected");
+        check(!SoundboardPremiumTimer.validRewardGrant(9 * HOUR, 4), "8h cap enforced");
+        check(!SoundboardPremiumTimer.validRewardGrant(4 * HOUR, 1), "one ad cannot grant 4h");
+        check(!SoundboardPremiumTimer.validRewardGrant(2 * HOUR, 0), "invalid count");
+        check(SoundboardPremiumTimer.validRewardGrant(3 * HOUR, 2),
+            "one hour used plus another ad leaves 3h");
+        check(SoundboardPremiumTimer.legacyRewardCount(false, 2 * HOUR) == 1, "legacy first ad");
+        check(SoundboardPremiumTimer.legacyRewardCount(true, 6 * HOUR) == 3, "legacy 2+4h uses three slots");
+        check(SoundboardPremiumTimer.legacyRewardCount(true, HOUR) == 3, "consumed legacy time cannot reset slots");
+        check(SoundboardPremiumTimer.legacyRewardCount(false, 7 * HOUR) == 4, "grandfather long legacy grant");
+        check(SoundboardPremiumTimer.legacyRewardCount(true, 24 * HOUR) == 4, "legacy duration is not revoked");
+        long eightHourExpiry = SoundboardPremiumTimer.trustedExpiry(UTC, elapsed, deadline);
+        check(SoundboardPremiumTimer.restore(eightHourExpiry, UTC + 3 * HOUR, reboot, 8 * HOUR) ==
+            reboot + 5 * HOUR, "8h reward after reboot retains 5h");
+        System.out.println("Premium timer and four-reward cycle arithmetic tests passed.");
     }
 }

@@ -352,11 +352,11 @@ class MainActivity : FlutterActivity() {
                     }
                     "savePremiumAccess" -> {
                         val until = call.argument<Number>("until")?.toLong()
-                        val extended = call.argument<Boolean>("extended")
+                        val rewardCount = call.argument<Number>("rewardCount")?.toInt()
                         val boot = call.argument<Number>("boot")?.toInt()
-                        if (until == null || extended == null || boot == null) result.success(false)
+                        if (until == null || rewardCount == null || boot == null) result.success(false)
                         else Thread {
-                            val saved = premiumAccess.save(until, extended, boot)
+                            val saved = premiumAccess.save(until, rewardCount, boot)
                             runOnUiThread { result.success(saved) }
                         }.start()
                     }

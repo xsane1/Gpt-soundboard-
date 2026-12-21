@@ -22,7 +22,7 @@ internal class SoundboardPremiumAccess(private val context: Context) {
     private var anchor: Anchor? = null
 
     private data class Anchor(val boot: Int, val elapsed: Long, val utc: Long)
-    private data class Snapshot(val boot: Int, val until: Long, val extended: Boolean,
+    private data class Snapshot(val boot: Int, val until: Long, val rewardCount: Int,
         val utcUntil: Long, val maxRemaining: Long)
 
     private fun bootCount(): Int = Settings.Global.getInt(context.contentResolver, "boot_count", -1)
@@ -52,13 +52,23 @@ internal class SoundboardPremiumAccess(private val context: Context) {
         if (bytes.size !in 1..2048) return null
         return try {
             val data = JSONObject(String(bytes, Charsets.UTF_8))
-            Snapshot(data.getInt("boot"), data.getLong("until"), data.getBoolean("extended"),
-                data.optLong("utcUntil", 0), data.optLong("maxRemaining", 0))
+            val boot = data.getInt("boot")
+            val until = data.getLong("until")
+            val maxRemaining = data.optLong("maxRemaining", 0)
+            val legacyRemaining = if (boot == bootCount())
+                maxOf(maxRemaining, until - SystemClock.elapsedRealtime()) else maxRemaining
+            val count = if (data.has("rewardCount")) {
+                val stored = data.optInt("rewardCount", -1)
+                if (stored in 1..SoundboardPremiumTimer.MAX_REWARD_ADS) stored
+                else SoundboardPremiumTimer.MAX_REWARD_ADS
+            } else SoundboardPremiumTimer.legacyRewardCount(data.optBoolean("extended", false), legacyRemaining)
+            Snapshot(boot, until, count, data.optLong("utcUntil", 0), maxRemaining)
         } catch (_: Exception) { null }
     }
 
     private fun writeRecord(value: Snapshot): Boolean {
-        val bytes = JSONObject().put("until", value.until).put("extended", value.extended)
+        val bytes = JSONObject().put("until", value.until).put("rewardCount", value.rewardCount)
+            .put("extended", value.rewardCount > 1) // older test APK compatibility
             .put("boot", value.boot).put("utcUntil", value.utcUntil)
             .put("maxRemaining", value.maxRemaining).toString().toByteArray(Charsets.UTF_8)
         return try {
@@ -75,7 +85,7 @@ internal class SoundboardPremiumAccess(private val context: Context) {
     }
 
     private fun active(value: Snapshot, needsAnchor: Boolean = false): Map<String, Any> =
-        mapOf("status" to "active", "until" to value.until, "extended" to value.extended,
+        mapOf("status" to "active", "until" to value.until, "rewardCount" to value.rewardCount,
             "boot" to value.boot, "needsAnchor" to needsAnchor)
 
     private fun pending(): Map<String, Any> = mapOf("status" to "pending")
@@ -113,7 +123,7 @@ internal class SoundboardPremiumAccess(private val context: Context) {
                 return none()
             }
             val restored = saved.copy(boot = boot, until = until, maxRemaining = until - time.elapsed)
-            // Preserve the original UTC deadline and extension flag.
+            // Preserve the original UTC deadline and reward count.
             if (!writeRecord(restored)) return pending()
             active(restored)
         } catch (_: Exception) { pending() }
@@ -144,17 +154,17 @@ internal class SoundboardPremiumAccess(private val context: Context) {
     }
 
     @Synchronized
-    fun save(until: Long, extended: Boolean, expectedBoot: Int): Boolean {
+    fun save(until: Long, rewardCount: Int, expectedBoot: Int): Boolean {
         return try {
             val boot = bootCount()
             val now = SystemClock.elapsedRealtime()
             val remaining = until - now
-            if (boot < 0 || boot != expectedBoot || !SoundboardPremiumTimer.validRemaining(remaining)) return false
+            if (boot < 0 || boot != expectedBoot || !SoundboardPremiumTimer.validRewardGrant(remaining, rewardCount)) return false
             val time = anchor?.takeIf { it.boot == boot && now >= it.elapsed } ?: return false
             val utcNow = time.utc + (now - time.elapsed)
             val utcUntil = SoundboardPremiumTimer.trustedExpiry(utcNow, now, until)
             if (utcUntil == 0L) return false
-            writeRecord(Snapshot(boot, until, extended, utcUntil, remaining))
+            writeRecord(Snapshot(boot, until, rewardCount, utcUntil, remaining))
         } catch (_: Exception) { false }
     }
 
