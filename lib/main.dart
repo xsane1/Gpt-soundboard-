@@ -1187,12 +1187,9 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 18),
                 child: Column(mainAxisSize: MainAxisSize.min, children: [
                   Padding(padding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
-                    child: Row(children: [
-                      Expanded(child: Text('Settings',
-                        style: TextStyle(fontSize: 23, fontWeight: FontWeight.w800,
-                          color: const OrchidPalette().ink))),
-                      Icon(Icons.settings_outlined, color: const OrchidPalette().primary),
-                    ])),
+                    child: Align(alignment: Alignment.centerLeft, child: Text('Settings',
+                      style: TextStyle(fontSize: 23, fontWeight: FontWeight.w800,
+                        color: const OrchidPalette().ink)))),
                   StreamBuilder<int>(stream: premiumTicks, builder: (_, __) =>
                     AnimatedBuilder(animation: subscription, builder: (_, __) => Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch, children: [
