@@ -664,28 +664,57 @@ class _SettingsSubscriptionPlansState extends State<SettingsSubscriptionPlans> {
     final plan = s.plans[id];
     final enabled = s.configured && plan != null && !s.active &&
         !s.loadingPlans && !s.checkingOwned && !s.purchasing;
+    final yearly = id == SubscriptionAccess.yearly;
+    final accent = yearly ? const Color(0xff66348b) : const Color(0xff294b83);
+    final border = yearly ? const Color(0xffb49bcf) : const Color(0xff97add0);
+    final tint = yearly ? const Color(0xffe7d5f4) : const Color(0xffdce7fa);
+    final disabled = yearly ? const Color(0xffe0d0eb) : const Color(0xffd2dff2);
+    final buttonGradient = LinearGradient(
+      begin: Alignment.topLeft, end: Alignment.bottomRight,
+      colors: [yearly ? const Color(0xff8253a7) : const Color(0xff456eae), accent],
+    );
     return Container(
       padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(color: _palette.panel,
-        borderRadius: BorderRadius.circular(11), border: Border.all(color: _line)),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
+          colors: [yearly ? const Color(0xfffcf8ff) : const Color(0xfff9fbff), tint]),
+        borderRadius: BorderRadius.circular(14), border: Border.all(color: border)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Text(label, style: TextStyle(color: _ink, fontSize: 13, fontWeight: FontWeight.w700)),
+        Align(alignment: Alignment.centerLeft,
+          child: Container(width: 40, height: 40,
+            decoration: BoxDecoration(
+              gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
+                colors: yearly
+                  ? const [Color(0xff8d61b4), Color(0xff63378d)]
+                  : const [Color(0xff5079b8), Color(0xff315a9e)]),
+              borderRadius: BorderRadius.circular(11),
+              boxShadow: const [BoxShadow(color: Color(0x18000000),
+                offset: Offset(0, 2), blurRadius: 5)]),
+            child: Icon(yearly ? Icons.workspace_premium_rounded : Icons.calendar_month_rounded,
+              color: Colors.white, size: 24))),
+        const SizedBox(height: 9),
+        Text(label, style: TextStyle(color: accent, fontSize: 15, fontWeight: FontWeight.w800)),
         const SizedBox(height: 6),
         FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft,
           child: Text(plan?.price ?? '—', maxLines: 1,
-            style: TextStyle(color: _accent, fontSize: 25, fontWeight: FontWeight.w800))),
+            style: TextStyle(color: accent, fontSize: 25, fontWeight: FontWeight.w800))),
         Text('per $period', style: TextStyle(color: _muted, fontSize: 11)),
         const SizedBox(height: 9),
-        FilledButton(
-          style: FilledButton.styleFrom(
-            backgroundColor: _accent, foregroundColor: _palette.onPrimary,
-            disabledBackgroundColor: _palette.panelAlt, disabledForegroundColor: _muted,
-            minimumSize: const Size(0, 42), padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 8),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-            textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
-          onPressed: enabled ? () => unawaited(s.buy(id)) : null,
-          child: Text(s.loadingPlans ? 'Loading…' : plan == null ? 'Unavailable' : 'Subscribe',
-            textAlign: TextAlign.center)),
+        DecoratedBox(decoration: BoxDecoration(
+          gradient: enabled ? buttonGradient : null,
+          color: enabled ? null : disabled,
+          borderRadius: BorderRadius.circular(9)),
+          child: FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Colors.transparent, foregroundColor: Colors.white,
+              disabledBackgroundColor: Colors.transparent, disabledForegroundColor: accent,
+              shadowColor: Colors.transparent, elevation: 0,
+              minimumSize: const Size(0, 42), padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 8),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
+              textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+            onPressed: enabled ? () => unawaited(s.buy(id)) : null,
+            child: Text(s.loadingPlans ? 'Loading…' : plan == null ? 'Unavailable' : 'Subscribe',
+              textAlign: TextAlign.center))),
       ]),
     );
   }

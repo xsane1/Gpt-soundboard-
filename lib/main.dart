@@ -1042,6 +1042,13 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     final p = OrchidPalette.of(sheetContext);
     final ink = p.ink;
     final muted = p.muted;
+    const teal = Color(0xff075f56);
+    const tealTint = Color(0xffd5eae6);
+    const rewardGradient = LinearGradient(
+      begin: Alignment.topLeft, end: Alignment.bottomRight,
+      colors: [Color(0xff0f796e), teal],
+    );
+    final actionEnabled = restoring ? !_premiumRestoreInFlight : unlocked || available;
     return Container(
       padding: const EdgeInsets.all(13),
       decoration: BoxDecoration(
@@ -1051,13 +1058,15 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Container(width: 38, height: 38,
-            decoration: BoxDecoration(color: p.panelAlt,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: p.line)),
-            child: Icon(unlocked ? Icons.check_circle_outline_rounded : restoring
-              ? Icons.restore_rounded : Icons.play_circle_outline_rounded,
-              color: p.primary, size: 22)),
+          Container(width: 44, height: 44,
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
+                colors: [Color(0xff11887b), Color(0xff08675c)]),
+              borderRadius: BorderRadius.circular(12),
+              boxShadow: const [BoxShadow(color: Color(0x18000000),
+                offset: Offset(0, 2), blurRadius: 5)]),
+            child: Icon(restoring ? Icons.restore_rounded : Icons.timer_outlined,
+              color: Colors.white, size: 25)),
           const SizedBox(width: 10),
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(unlocked ? 'Temporary Premium Active' : restoring
@@ -1082,12 +1091,12 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         const SizedBox(height: 10),
         Container(
           decoration: BoxDecoration(borderRadius: BorderRadius.circular(10),
-            gradient: unlocked || available || restoring ? p.actionGradient : null,
-            color: unlocked || available || restoring ? null : p.panelAlt),
+            gradient: actionEnabled ? rewardGradient : null,
+            color: actionEnabled ? null : tealTint),
           child: FilledButton.icon(
             style: FilledButton.styleFrom(backgroundColor: Colors.transparent,
               disabledBackgroundColor: Colors.transparent,
-              foregroundColor: p.onPrimary, disabledForegroundColor: muted,
+              foregroundColor: p.onPrimary, disabledForegroundColor: teal,
               shadowColor: Colors.transparent, elevation: 0,
               minimumSize: const Size(0, 48), padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 9),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))),
