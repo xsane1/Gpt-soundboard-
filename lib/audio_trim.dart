@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -82,9 +83,10 @@ String? _trimTouchTarget(double x, double y, double width, double height,
     }
     return null;
   }
-  if ((x - markerX).abs() <= 9) return 'cursor';
-  final leftDistance = (x - startX).abs();
-  final rightDistance = (x - endX).abs();
+  bool visible(double dx) => dx >= 0 && dx <= width;
+  if (visible(markerX) && (x - markerX).abs() <= 9) return 'cursor';
+  final leftDistance = visible(startX) ? (x - startX).abs() : double.infinity;
+  final rightDistance = visible(endX) ? (x - endX).abs() : double.infinity;
   if (leftDistance <= _trimCutLineTouchWidth || rightDistance <= _trimCutLineTouchWidth) {
     return leftDistance <= rightDistance ? 'start' : 'end';
   }
@@ -129,6 +131,23 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
   int handleDragOriginMs = 0;
   String? error;
   List<double> waveform = const [];
+  int waveformBinMs = 10;
+  List<_QuietRange> quietRanges = const [];
+  int zoomMs = 10000, detailStart = 0;
+  int get detailSpan => math.min(zoomMs, math.max(1, total));
+  int get maximumDetailStart => math.max(0, total - detailSpan);
+  void centerDetail(int time) {
+    detailStart = (time - detailSpan ~/ 2).clamp(0, maximumDetailStart).toInt();
+  }
+  void changeZoom(int value) {
+    if (!canEdit || dragTarget != null) return;
+    setState(() { zoomMs = value; centerDetail(markerPosition); });
+  }
+  void panDetail(bool forward) {
+    if (!canEdit || dragTarget != null) return;
+    setState(() => detailStart = (detailStart + (forward ? detailSpan : -detailSpan))
+        .clamp(0, maximumDetailStart).toInt());
+  }
   int get minimum => total < 100 ? total : 100;
   double get span => total.toDouble();
   bool get canEdit => !busy && total > 0;
@@ -168,7 +187,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
       });
     });
     unawaited(load());
-    // One lightweight waveform read per editor opening. No retry or zoom analysis.
+    // One native decode per editor opening, reused at every zoom level.
     unawaited(loadWaveform());
   }
 
@@ -216,11 +235,19 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
   Future<void> loadWaveform() async {
     try {
       final values = await const MethodChannel('audioxpert/soundboard_support')
-          .invokeListMethod<num>('readWaveform', {'path': widget.path})
-          .timeout(const Duration(seconds: 30));
+          .invokeMapMethod<String, dynamic>('readWaveform', {'path': widget.path})
+          .timeout(const Duration(seconds: 70));
       if (!mounted) return;
-      setState(() => waveform = (values ?? []).map((v) =>
-        v.toDouble().clamp(0.0, 1.0).toDouble()).toList());
+      final interval = values?['binMs'];
+      final raw = values?['peaks'];
+      if (interval is! int || interval <= 0 || raw is! List<num> || raw.isEmpty) return;
+      final peaks = raw.map((v) => v.isFinite && v >= 0
+          ? v.toDouble().clamp(0.0, 1.0).toDouble() : -1.0).toList(growable: false);
+      setState(() {
+        waveformBinMs = interval;
+        waveform = peaks;
+        quietRanges = _findQuietRanges(peaks, interval);
+      });
     } catch (e) {
       debugPrint('Soundboard waveform: $e');
       // One attempt only. Timing and playback stay available.
@@ -246,6 +273,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
         // independent of any previously saved cutting points.
         position = total ~/ 2;
         markerPosition = position;
+        centerDetail(markerPosition);
       });
       await player.seek(Duration(milliseconds: position)).timeout(const Duration(seconds: 20));
       if (mounted) setState(() => position = absolutePlayerPosition);
@@ -332,6 +360,9 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
       setState(() {
         // Decoder seek rounding must not move the user's exact trim marker.
         markerPosition = requested;
+        if (requested < detailStart || requested > detailStart + detailSpan) {
+          centerDetail(requested);
+        }
         position = absolutePlayerPosition;
       });
       if (wasPlaying && position < (clipped ? clipEnd : total)) {
@@ -344,6 +375,30 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
         // A failed seek must not unexpectedly replace the chosen marker.
         error = 'Could not seek audio.';
       });
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  // Audition the original one second before the marker; do not move it
+  // or alter the selected cutting points.
+  Future<void> listenNearMarker() async {
+    if (!canEdit) return;
+    playRequested = false;
+    setState(() { busy = true; error = null; });
+    try {
+      await player.pause().timeout(const Duration(seconds: 4));
+      await reopenFull();
+      await player.setLoopMode(LoopMode.off);
+      await player.seek(Duration(milliseconds: math.max(0, markerPosition - 1000)))
+          .timeout(const Duration(seconds: 20));
+      await player.setVolume(widget.volume);
+      if (!mounted) return;
+      setState(() { position = absolutePlayerPosition; auditionSelection = false; });
+      playRequested = true;
+      startPlayback();
+    } catch (_) {
+      if (mounted) setState(() { error = 'Could not audition marker.'; });
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -458,13 +513,16 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
     if (mounted && value != null) setPoint(first, value);
   }
 
-  void dragWave(double x, double y, double width, double height, {bool begin = false}) {
-    if (busy || total == 0 || width <= 0) return;
-    final value = ((x / width).clamp(0.0, 1.0) * span).round()
-        .clamp(0, total).toInt();
+  void dragWave(double x, double y, double width, double height,
+      double viewStart, double viewSpan, {bool begin = false}) {
+    if (busy || total == 0 || width <= 0 || viewSpan <= 0) return;
+    double timeX(num time) => (time - viewStart) / viewSpan * width;
+    int xTime(double dx) => (viewStart + (dx / width).clamp(0.0, 1.0) * viewSpan)
+        .round().clamp(0, total).toInt();
+    final value = xTime(x);
     if (begin) {
-      final sx = start / span * width;
-      final ex = end / span * width;
+      final sx = timeX(start);
+      final ex = timeX(end);
       markerBeforeDrag = markerPosition;
       startBeforeDrag = start;
       endBeforeDrag = end;
@@ -472,7 +530,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
       // Lock the target for the whole gesture. Crossing the cursor, the
       // other handle, or the waveform/ruler boundary cannot change it.
       dragTarget = _trimTouchTarget(x, y, width, height, sx, ex,
-        markerPosition / span * width);
+        timeX(markerPosition));
       if (dragTarget == 'start' || dragTarget == 'end') {
         final first = dragTarget == 'start';
         handleDragOriginX = x;
@@ -491,17 +549,17 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
       final first = dragTarget == 'start';
       final delta = x - handleDragOriginX;
       final gripX = handleDragVisualOriginX + delta;
-      final cutOriginX = handleDragOriginMs / span * width;
+      final cutOriginX = timeX(handleDragOriginMs);
       // Start without a jump. As the grip leaves its inset, smoothly remove
       // the initial displacement so it follows the visible position.
       final release = (delta.abs() / 28).clamp(0.0, 1.0).toDouble();
       final cutX = gripX + (cutOriginX - handleDragVisualOriginX) * (1 - release);
-      final raw = ((cutX / width).clamp(0.0, 1.0) * span).round();
-      final markerX = markerPosition / span * width;
+      final raw = xTime(cutX);
+      final markerX = timeX(markerPosition);
       // Either the visible grip OR its exact cut line can snap. This fixes
       // the several-second error when dragging a displaced edge grip.
-      final nearMarker = (gripX - markerX).abs() <= 6 ||
-          (cutX - markerX).abs() <= 6;
+      final nearMarker = markerX >= 0 && markerX <= width &&
+          ((gripX - markerX).abs() <= 6 || (cutX - markerX).abs() <= 6);
       final target = delta != 0 && nearMarker && validMarker(first)
           ? markerPosition : raw;
       setPoint(first, target);
@@ -510,12 +568,13 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
     }
   }
 
-  void finishDrag() {
+  void finishDrag({required bool overview}) {
     final seek = draggingCursor;
     final editingRange = dragTarget == 'start' || dragTarget == 'end';
     draggingCursor = false;
     dragTarget = null;
     if (seek) {
+      if (overview) setState(() => centerDetail(markerPosition));
       unawaited(seekTo(markerPosition));
     } else if (editingRange && playRequested && rangePending &&
         (start != startBeforeDrag || end != endBeforeDrag)) {
@@ -551,6 +610,54 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
     if (!canEdit || draggingCursor || dragTarget != null) return;
     setState(() {
       markerPosition = absolutePlayerPosition;
+      centerDetail(markerPosition);
+    });
+  }
+
+  Widget waveformCanvas(double height, {required bool overview}) {
+    final viewStart = overview ? 0.0 : detailStart.toDouble();
+    final viewSpan = overview ? span : detailSpan.toDouble();
+    return LayoutBuilder(builder: (context, constraints) {
+      final width = constraints.maxWidth;
+      return GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        dragStartBehavior: DragStartBehavior.down,
+        onTapDown: busy ? null : (event) => waveTapDown = event.localPosition,
+        onTapUp: busy ? null : (event) {
+          final offset = waveTapDown;
+          waveTapDown = null;
+          if (offset == null) return;
+          // A tap in the waveform always marks time, even next to a cut.
+          // Only a drag or lower grip can adjust a cut.
+          if (offset.dy < height - _trimHandleTouchInset && width > 0) {
+            final target = (viewStart + (offset.dx / width).clamp(0.0, 1.0) * viewSpan)
+                .round().clamp(0, total).toInt();
+            setState(() {
+              markerPosition = target;
+              if (overview) centerDetail(target);
+            });
+            unawaited(seekTo(target));
+          } else {
+            dragWave(offset.dx, offset.dy, width, height, viewStart, viewSpan, begin: true);
+            finishDrag(overview: overview);
+          }
+        },
+        onTapCancel: () => waveTapDown = null,
+        onHorizontalDragStart: busy ? null : (event) {
+          waveTapDown = null;
+          dragWave(event.localPosition.dx, event.localPosition.dy, width, height,
+              viewStart, viewSpan, begin: true);
+        },
+        onHorizontalDragUpdate: busy ? null : (event) =>
+          dragWave(event.localPosition.dx, event.localPosition.dy, width, height, viewStart, viewSpan),
+        onHorizontalDragEnd: (_) => finishDrag(overview: overview),
+        onHorizontalDragCancel: cancelDrag,
+        child: SizedBox(height: height, width: width, child: CustomPaint(
+          painter: _TrimWaveformPainter(waveform, waveformBinMs, quietRanges,
+            total, start, end, markerPosition, viewStart, viewSpan, dark, blue, green, red,
+            detail: !overview, detailStart: detailStart, detailSpan: detailSpan),
+        )),
+      );
     });
   }
 
@@ -559,54 +666,57 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
     children: [
       Row(children: [
         Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('Marker · ${trimTime(markerPosition)}',
-            maxLines: 1, overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 12, color: dark ? const Color(0xffe0c7ff) : const Color(0xff63359e))),
-          if (waveformLoading) const Text('Loading…', style: TextStyle(fontSize: 10))
-          else if (waveform.isEmpty) const Text('Unavailable', style: TextStyle(fontSize: 10))
-          else if (total > 120000) const Text('Overview', style: TextStyle(fontSize: 10)),
+          Text('Marker · ${trimTime(markerPosition)}', maxLines: 1,
+            overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12,
+              color: dark ? const Color(0xffe0c7ff) : const Color(0xff63359e))),
+          Text(waveformLoading ? 'Analyzing actual audio…'
+              : waveform.isEmpty ? 'Waveform unavailable' : 'Overview · tap to zoom here',
+            style: const TextStyle(fontSize: 10)),
         ])),
         TextButton.icon(
           onPressed: canEdit ? markCurrentPosition : null,
-          style: TextButton.styleFrom(
-            minimumSize: const Size(0, 44),
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            visualDensity: VisualDensity.compact,
-          ),
+          style: TextButton.styleFrom(minimumSize: const Size(0, 44),
+            padding: const EdgeInsets.symmetric(horizontal: 8), visualDensity: VisualDensity.compact),
           icon: const Icon(Icons.my_location, size: 15),
           label: const Text('Mark current', style: TextStyle(fontSize: 11)),
         ),
       ]),
-      LayoutBuilder(builder: (context, constraints) {
-        final width = constraints.maxWidth;
-        return GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          dragStartBehavior: DragStartBehavior.down,
-          onTapDown: busy ? null : (event) => waveTapDown = event.localPosition,
-          onTapUp: busy ? null : (event) {
-            // Flutter's up position can drift into a different lane. Use
-            // the original down position; a handle tap never seeks.
-            final offset = waveTapDown;
-            waveTapDown = null;
-            if (offset == null) return;
-            dragWave(offset.dx, offset.dy, width, height, begin: true);
-            finishDrag();
-          },
-          onTapCancel: () => waveTapDown = null,
-          onHorizontalDragStart: busy ? null : (event) {
-            waveTapDown = null;
-            dragWave(event.localPosition.dx, event.localPosition.dy, width, height, begin: true);
-          },
-          onHorizontalDragUpdate: busy ? null : (event) =>
-            dragWave(event.localPosition.dx, event.localPosition.dy, width, height),
-          onHorizontalDragEnd: (_) => finishDrag(),
-          onHorizontalDragCancel: cancelDrag,
-          child: SizedBox(height: height, width: width, child: CustomPaint(
-            painter: _TrimWaveformPainter(waveform, total, start, end, markerPosition,
-              0.0, span, dark, blue, green, red),
+      waveformCanvas(height, overview: true),
+      const SizedBox(height: 4),
+      Row(children: [
+        Expanded(child: Text('Detail', style: Theme.of(context).textTheme.titleSmall)),
+        for (final seconds in [30, 10, 5, 1])
+          Flexible(child: Padding(padding: const EdgeInsets.only(left: 3),
+            child: OutlinedButton(
+              style: OutlinedButton.styleFrom(
+                backgroundColor: zoomMs == seconds * 1000
+                    ? Theme.of(context).colorScheme.primaryContainer : null,
+                minimumSize: const Size(0, 40),
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+              onPressed: canEdit ? () => changeZoom(seconds * 1000) : null,
+              child: FittedBox(fit: BoxFit.scaleDown, child: Text('${seconds}s',
+                style: const TextStyle(fontSize: 11))),
+            ),
           )),
-        );
-      }),
+      ]),
+      waveformCanvas(118, overview: false),
+      Row(children: [
+        IconButton(tooltip: 'Earlier detail window',
+          onPressed: canEdit && detailStart > 0 ? () => panDetail(false) : null,
+          icon: const Icon(Icons.chevron_left)),
+        Expanded(child: TextButton.icon(
+          onPressed: canEdit ? listenNearMarker : null,
+          icon: const Icon(Icons.headphones, size: 16),
+          label: const FittedBox(fit: BoxFit.scaleDown, child: Text('Listen near marker')),
+        )),
+        IconButton(tooltip: 'Later detail window',
+          onPressed: canEdit && detailStart < maximumDetailStart ? () => panDetail(true) : null,
+          icon: const Icon(Icons.chevron_right)),
+      ]),
+      if (waveform.isNotEmpty) Text(
+        'Grey sections = quiet / silence · waveform = sound\n${waveformBinMs} ms audio detail · tap to position the marker',
+        textAlign: TextAlign.center, style: const TextStyle(fontSize: 10)),
     ],
   );
 
@@ -690,6 +800,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
       if (mounted) setState(() {
         start = 0; end = total;
         markerPosition = total ~/ 2;
+        centerDetail(markerPosition);
         position = absolutePlayerPosition;
         loop = false; auditionSelection = false; error = null;
       });
@@ -812,7 +923,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
             const SizedBox(height: 5),
             pointCard(false),
             const SizedBox(height: 3),
-            Text('Drag a cut grip onto the marker to snap exactly\nUse marker or tap a time · −/+ adjusts 10 ms',
+            Text('Choose the sound boundary in Detail, then Use marker\nTap a time · −/+ adjusts 10 ms',
               textAlign: TextAlign.center, style: const TextStyle(fontSize: 10)),
           ],
           if (error != null) Padding(padding: const EdgeInsets.only(top: 4),
@@ -915,13 +1026,39 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
   );
 }
 
+// Sustained low-level PCM, not speech recognition or automatic trimming.
+class _QuietRange {
+  const _QuietRange(this.start, this.end);
+  final int start, end;
+}
+
+List<_QuietRange> _findQuietRanges(List<double> peaks, int binMs) {
+  final ranges = <_QuietRange>[];
+  int? first;
+  for (var i = 0; i <= peaks.length; i++) {
+    final quiet = i < peaks.length && peaks[i] >= 0 && peaks[i] < 0.006;
+    if (quiet) {
+      first ??= i;
+    } else if (first != null) {
+      if ((i - first) * binMs >= 150) {
+        ranges.add(_QuietRange(first * binMs, i * binMs));
+      }
+      first = null;
+    }
+  }
+  return ranges;
+}
+
 class _TrimWaveformPainter extends CustomPainter {
-  const _TrimWaveformPainter(this.peaks, this.total, this.start, this.end,
-    this.position, this.windowStart, this.span, this.dark, this.blue, this.green, this.red);
+  const _TrimWaveformPainter(this.peaks, this.binMs, this.quietRanges,
+    this.total, this.start, this.end, this.position, this.windowStart,
+    this.span, this.dark, this.blue, this.green, this.red,
+    {required this.detail, required this.detailStart, required this.detailSpan});
   final List<double> peaks;
-  final int total, start, end, position;
+  final List<_QuietRange> quietRanges;
+  final int binMs, total, start, end, position, detailStart, detailSpan;
   final double windowStart, span;
-  final bool dark;
+  final bool dark, detail;
   final Color blue, green, red;
 
   @override
@@ -952,24 +1089,58 @@ class _TrimWaveformPainter extends CustomPainter {
     canvas.drawRect(area, Paint()..color = dark ? const Color(0xff272d39) : const Color(0xffe7ebf1));
     if (right > left) canvas.drawRect(Rect.fromLTRB(left, top, right, bottom),
       Paint()..color = blue.withAlpha(dark ? 55 : 32));
+    for (final range in quietRanges) {
+      if (range.end <= windowStart) continue;
+      if (range.start >= windowStart + span) break;
+      final l = safe(x(range.start)), r = safe(x(range.end));
+      canvas.drawRect(Rect.fromLTRB(l, top, r, bottom),
+        Paint()..color = muted.withAlpha(dark ? 50 : 38));
+      if (detail && r - l >= 52) {
+        label('Quiet', (l + r) / 2, top + 3, muted, font: 9);
+      }
+    }
     final grid = Paint()..color = muted.withAlpha(50)..strokeWidth = 1;
-    for (var i = 0; i <= 4; i++) {
-      final dx = width * i / 4;
+    final tickCount = detail ? 2 : 4;
+    for (var i = 0; i <= tickCount; i++) {
+      final dx = width * i / tickCount;
       canvas.drawLine(Offset(dx, top), Offset(dx, bottom), grid);
     }
-    canvas.drawLine(Offset(0, center), Offset(width, center), grid);
+    // Keep true quiet audio flat. Never paint minimum-height fake bars.
     if (peaks.isNotEmpty) {
-      final first = (windowStart / total * peaks.length).floor().clamp(0, peaks.length - 1).toInt();
-      final last = ((windowStart + span) / total * peaks.length).ceil().clamp(first + 1, peaks.length).toInt();
-      final step = total / peaks.length / span * width;
-      final paint = Paint()..strokeWidth = step.clamp(0.8, 3.0).toDouble()..strokeCap = StrokeCap.round;
-      for (var i = first; i < last; i++) {
-        final t = (i + .5) * total / peaks.length;
+      canvas.drawLine(Offset(0, center), Offset(width, center),
+        Paint()..color = muted.withAlpha(100)..strokeWidth = .7);
+      final first = (windowStart / binMs).floor().clamp(0, peaks.length).toInt();
+      final last = ((windowStart + span) / binMs).ceil().clamp(first, peaks.length).toInt();
+      final maxBars = math.max(1, (width / 2).floor());
+      final group = math.max(1, ((last - first) / maxBars).ceil());
+      final step = binMs * group / span * width;
+      final paint = Paint()
+        ..strokeWidth = (step * .70).clamp(.8, 3.0).toDouble()
+        ..strokeCap = StrokeCap.butt;
+      for (var i = first; i < last; i += group) {
+        final stop = math.min(last, i + group);
+        var peak = -1.0;
+        for (var j = i; j < stop; j++) peak = math.max(peak, peaks[j]);
+        // Each bar occupies only its actual original-time bin(s).
+        final t = (math.max(windowStart, i * binMs.toDouble()) +
+          math.min(windowStart + span, stop * binMs.toDouble())) / 2;
         final dx = safe(x(t));
-        final h = (peaks[i] * amplitude).clamp(0.5, amplitude).toDouble();
-        paint.color = t >= start && t <= end ? blue : muted.withAlpha(135);
+        if (peak < 0) {
+          // Missing samples: no false waveform and no quiet shading.
+          continue;
+        }
+        if (peak == 0) continue;
+        // A gentle visual expansion makes quiet voice easier to see;
+        // this never changes the audio gain or the quiet threshold.
+        final h = math.sqrt(peak) * amplitude;
+        paint.color = t >= start && t <= end ? blue : muted.withAlpha(165);
         canvas.drawLine(Offset(dx, center - h), Offset(dx, center + h), paint);
       }
+    }
+    if (!detail && detailSpan < total) {
+      final l = safe(x(detailStart)), r = safe(x(detailStart + detailSpan));
+      canvas.drawRect(Rect.fromLTRB(l, top, r, bottom),
+        Paint()..color = const Color(0xff7856ac)..style = PaintingStyle.stroke..strokeWidth = 1.4);
     }
     canvas.restore();
     final centers = _trimHandleCenters(x(start), x(end), width);
@@ -1007,15 +1178,18 @@ class _TrimWaveformPainter extends CustomPainter {
       canvas.drawPath(pointer, outline..style = PaintingStyle.stroke..strokeWidth = 1.2);
       canvas.drawPath(pointer, paint..style = PaintingStyle.fill);
     }
-    for (var i = 0; i <= 4; i++) {
-      label(trimTime((windowStart + span * i / 4).round()).split('.').first,
-        width * i / 4, bottom + 8, muted, font: 9);
+    for (var i = 0; i <= tickCount; i++) {
+      final time = trimTime((windowStart + span * i / tickCount).round());
+      label(detail ? time : time.split('.').first,
+        width * i / tickCount, bottom + 8, muted, font: 9);
     }
   }
 
   @override
   bool shouldRepaint(covariant _TrimWaveformPainter old) =>
-    old.peaks != peaks || old.total != total || old.start != start || old.end != end ||
+    old.peaks != peaks || old.binMs != binMs || old.quietRanges != quietRanges ||
+    old.detail != detail || old.detailStart != detailStart || old.detailSpan != detailSpan ||
+    old.total != total || old.start != start || old.end != end ||
     old.position != position || old.windowStart != windowStart || old.span != span ||
     old.dark != dark || old.blue != blue || old.green != green || old.red != red;
 }
