@@ -455,6 +455,12 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   Timer? _mediaMuteTimer;
   bool _mediaMuteChecking = false;
   final _mediaGuarded = <AudioPlayer>{};
+  // An unsaved Pad Settings gain is audible only for the edited pad.
+  (int, double)? _padVolumeDraft;
+  double _padGain(int index, Pad pad) {
+    final draft = _padVolumeDraft;
+    return draft != null && draft.$1 == index ? draft.$2 : pad.volume;
+  }
 
   Future<bool> _readMediaMuted() async {
     if (!Platform.isAndroid) return false;
@@ -518,7 +524,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
           if (p == null || pad == null || !p.playing) continue;
           if (currentMute ? !_mediaGuarded.contains(p) || p.volume != 0
               : _mediaGuarded.contains(p)) {
-            await _applyMediaGain(p, pad.volume * premiumAudio.scaleFor(p), currentMute);
+            await _applyMediaGain(p, _padGain(index, pad) * premiumAudio.scaleFor(p), currentMute);
           }
         }
       });
@@ -2707,7 +2713,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         final applied = await premiumAudio.apply(player,
           previewEffects ?? (usePremium ? pad.effects : const PadEffects()));
         if (!applied.ok && mounted) message('Some audio effects are unavailable on this device; playing with safe settings.');
-        final gain = pad.volume * applied.volumeScale;
+        final gain = _padGain(index, pad) * applied.volumeScale;
         // Retain mute through source loading, effect setup and seek.
         if (mutedAtRestart || _mediaMuted) await _applyMediaGain(player, gain, true);
         await player.seek(Duration.zero).timeout(const Duration(seconds: 4));
@@ -2717,7 +2723,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
           return;
         }
         // Restore the exact saved pad gain only before starting playback.
-        await _applyMediaGain(player, gain, mutedAtPlay);
+        await _applyMediaGain(player, _padGain(index, pad) * applied.volumeScale, mutedAtPlay);
         if (!isCurrent()) {
           await halt(index);
           return;
@@ -2787,6 +2793,54 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     var selected = pad.colorIndex;
     var loop = pad.loop;
     var volume = pad.volume;
+    // Coalesce native volume writes without a debounce: first change goes
+    // straight to the playback queue, later drag values replace stale ones.
+    bool volumeTouched = false, volumeDirty = false, volumeEditorClosed = false;
+    bool volumeWarned = false;
+    Future<void>? volumeWork;
+    Future<void> applyLiveVolume() async {
+      final player = players[index];
+      final ticket = playTickets[index];
+      final epoch = stopEpoch;
+      bool stillPlaying() => mounted && editing && !stopping &&
+          stopEpoch == epoch && identical(players[index], player) &&
+          ticket != null && playTickets[index] == ticket &&
+          !pending.containsKey(index) && active.contains(index) &&
+          (mix || soloPad == index) && player?.playing == true &&
+          (player?.processingState == ProcessingState.ready ||
+              player?.processingState == ProcessingState.buffering);
+      if (player == null || !stillPlaying()) return;
+      try {
+        final muted = await _readMediaMuted();
+        if (!stillPlaying()) return;
+        await _applyMediaGain(player, _padGain(index, pad) * premiumAudio.scaleFor(player), muted);
+      } catch (_) {
+        if (mounted && stillPlaying() && !volumeWarned) {
+          volumeWarned = true;
+          message('Live volume could not be updated. Save the change to apply it on the next play.');
+        }
+      }
+    }
+
+    void flushVolume() {
+      if (volumeWork != null || !volumeDirty || volumeEditorClosed) return;
+      volumeDirty = false;
+      final work = enqueuePlayback(applyLiveVolume).catchError((Object _) {});
+      volumeWork = work;
+      unawaited(work.whenComplete(() {
+        volumeWork = null;
+        if (volumeDirty && !volumeEditorClosed) flushVolume();
+      }));
+    }
+
+    void changeVolume(double value) {
+      if (volumeEditorClosed) return;
+      volumeTouched = true;
+      _padVolumeDraft = (index, value);
+      volumeDirty = true;
+      flushVolume();
+    }
+
     var trim = TrimRange(pad.trimStartMs, pad.trimEndMs);
     var effects = pad.effects;
     final originalEffects = pad.effects;
@@ -2829,7 +2883,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         // the player's volume before every slider update.
         final applied = await premiumAudio.apply(player, target, live: true);
         if (!canPreview()) return;
-        final wantedGain = pad.volume * applied.volumeScale;
+        final wantedGain = _padGain(index, pad) * applied.volumeScale;
         final currentlyMuted = await _readMediaMuted();
         if (!canPreview()) return;
         if ((player.volume - (currentlyMuted ? 0 : wantedGain)).abs() > 0.0001 || muted != currentlyMuted) {
@@ -2841,7 +2895,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         previewFailed = true;
         lastPreview = null;
         if (canPreview()) {
-          try { await _applyMediaGain(player, pad.volume * premiumAudio.scaleFor(player), await _readMediaMuted()); } catch (_) {}
+          try { await _applyMediaGain(player, _padGain(index, pad) * premiumAudio.scaleFor(player), await _readMediaMuted()); } catch (_) {}
         }
       }
       if (previewFailed && !previewWarned && mounted) {
@@ -2907,7 +2961,9 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     // Reserve only for a free, consented editor session. A late ad response
     // or permission change must not insert space above a tapped control.
     final reserveEditorBanner = _padBannerPermission.value;
-    final action = await showOrchidSheet<String>(
+    String? action;
+    try {
+      action = await showOrchidSheet<String>(
       context: context,
       useSafeArea: true,
       isScrollControlled: true,
@@ -2986,7 +3042,10 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                     Text('${(volume * 100).round()}%'),
                   ]),
                   Slider(value: volume, min: 0, max: 1,
-                    onChanged: (value) => update(() => volume = value)),
+                    onChanged: (value) {
+                      update(() => volume = value);
+                      changeVolume(value);
+                    }),
                   const Divider(height: 1),
                   SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Loop playback'),
                     value: loop, onChanged: (value) => update(() => loop = value)),
@@ -3114,16 +3173,30 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         }));
       }),
     );
+    } catch (_) {
+      if (mounted) message('Could not open pad settings.');
+    }
     final name = controller.text.trim();
     controller.dispose();
     previewTimer?.cancel();
     pendingEffects = null;
+    volumeEditorClosed = true;
+    volumeDirty = false;
+    // Cancelling the outer editor restores the saved gain; saving retains
+    // the draft until it becomes the persisted pad.volume below.
+    if (action != 'save') _padVolumeDraft = null;
+    final lastVolumeWork = volumeWork;
+    if (lastVolumeWork != null) await lastVolumeWork;
     if (!mounted) return;
     if (previewTouched || previewWork != null) {
       // The outer editor is transactional too: dismissing or replacing the
       // pad must not silently keep temporary effect changes.
       final keep = action == 'save' && premiumTimeValid;
       await settlePreview(keep ? effects : originalEffects, restoring: !keep);
+      if (!mounted) return;
+    }
+    if (volumeTouched && action != 'save' && action != 'remove') {
+      await enqueuePlayback(applyLiveVolume).catchError((Object _) {});
       if (!mounted) return;
     }
     // Show the editor immediately; wait for playback commands only before
@@ -3146,6 +3219,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         pad.colorIndex = selected;
         pad.loop = loop;
         pad.volume = volume;
+        _padVolumeDraft = null;
         pad.trimStartMs = trim.startMs;
         pad.trimEndMs = trim.endMs;
         if (premiumTimeValid) pad.effects = effects;
@@ -3412,7 +3486,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         bankId: index ~/ padsPerBank,
         positionMs: player.position.inMilliseconds + pad.trimStartMs,
         // Meter the intended pad gain before the phone's media-mute guard.
-        volume: (pad.volume * premiumAudio.scaleFor(player)).clamp(0.0, 1.0).toDouble()));
+        volume: (_padGain(index, pad) * premiumAudio.scaleFor(player)).clamp(0.0, 1.0).toDouble()));
     }
     return tracks;
   }
@@ -4098,12 +4172,16 @@ class _PadEditorBannerHeader extends StatelessWidget {
             if (!allowed || blocked || route == null || animation == null) {
               return const SizedBox.shrink();
             }
-            bool canRequest() => permission.value && !blocked &&
-                route.isCurrent && animation.status == AnimationStatus.completed;
-            // Wait for the editor to settle; remove the ad if another route
-            // (trim, EQ, or a prompt) covers it.
+            bool canRequest() => permission.value && !blocked && route.isCurrent &&
+                (animation.status == AnimationStatus.forward ||
+                    animation.status == AnimationStatus.completed);
+            bool canShow() => canRequest() && animation.status == AnimationStatus.completed;
+            // Start one eligible request during the editor's opening animation.
+            // Only attach the loaded ad after the sheet is stable and current.
+            // Nested dialogs, closing routes and keyboards still remove the slot.
             return AnimatedBuilder(animation: animation, builder: (context, child) =>
-              canRequest() ? _PadEditorBanner(allowed: canRequest) : const SizedBox.shrink());
+              canRequest() ? _PadEditorBanner(allowed: canRequest, visible: canShow)
+                  : const SizedBox.shrink());
           },
         )),
         const SizedBox(height: gapBelow),
@@ -4113,8 +4191,8 @@ class _PadEditorBannerHeader extends StatelessWidget {
 }
 
 class _PadEditorBanner extends StatefulWidget {
-  const _PadEditorBanner({required this.allowed});
-  final bool Function() allowed;
+  const _PadEditorBanner({required this.allowed, required this.visible});
+  final bool Function() allowed, visible;
   @override
   State<_PadEditorBanner> createState() => _PadEditorBannerState();
 }
@@ -4247,7 +4325,7 @@ class _PadEditorBannerState extends State<_PadEditorBanner> with WidgetsBindingO
   Widget build(BuildContext context) {
     final banner = _banner;
     return SizedBox(height: _PadEditorBannerHeader.adHeight, child: Center(
-      child: _eligible && _loaded && banner != null
+      child: _eligible && widget.visible() && _loaded && banner != null
         ? SizedBox(width: 320, height: _PadEditorBannerHeader.adHeight, child: AdWidget(ad: banner))
         : const SizedBox.shrink(),
     ));
