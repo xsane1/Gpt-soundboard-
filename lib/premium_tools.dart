@@ -411,11 +411,10 @@ class _PremiumThemeThumbnail extends StatelessWidget {
             child: const Text('SOUNDBOARD X', maxLines: 1, textScaler: TextScaler.noScaling,
               style: TextStyle(color: Color(0xffedf1e9), fontSize: 5, height: 1))),
           const SizedBox(height: 2),
-          Container(height: 8, decoration: BoxDecoration(color: const Color(0xff0c1714), borderRadius: BorderRadius.circular(2)),
-            child: const Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              SizedBox(width: 3, child: ColoredBox(color: Color(0xff50ecad))),
-              Center(child: Text('BANK 02', textScaler: TextScaler.noScaling, style: TextStyle(color: Color(0xffeff6e9), fontSize: 5, height: 1))),
-              SizedBox(width: 3, child: ColoredBox(color: Color(0xff50ecad))),
+          Container(height: 8, width: double.infinity, decoration: BoxDecoration(color: const Color(0xff0b141a), borderRadius: BorderRadius.circular(2)),
+            child: const Stack(children: [
+              Center(child: Text('BANK 02', textScaler: TextScaler.noScaling, style: TextStyle(color: Color(0xffedf5fb), fontSize: 5, height: 1))),
+              Positioned(left: 6, right: 6, bottom: .5, height: 1, child: ColoredBox(color: Color(0xff82ddff))),
             ])),
           const SizedBox(height: 3),
           Expanded(child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [

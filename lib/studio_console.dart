@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
-import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/foundation.dart' show ChangeNotifier, ValueListenable;
+import 'package:flutter/scheduler.dart' show Ticker;
 
 /// Sapphire & Graphite studio console. The physical controls share the existing board
 /// callbacks; this skin does not own playback, banks or premium entitlement.
@@ -41,9 +42,9 @@ class StudioDeckHeader extends StatelessWidget {
           child: SizedBox(height: 66, width: double.infinity,
             child: DecoratedBox(
               decoration: BoxDecoration(
-                color: const Color(0xff121816),
+                color: const Color(0xff131a1d),
                 borderRadius: BorderRadius.circular(7),
-                border: Border.all(color: const Color(0xff69736e), width: .7),
+                border: Border.all(color: const Color(0xff5e6873), width: .7),
                 boxShadow: const [BoxShadow(color: Color(0x6611221a),
                   offset: Offset(0, 2), blurRadius: 3)]),
               child: Padding(padding: const EdgeInsets.all(4),
@@ -51,21 +52,21 @@ class StudioDeckHeader extends StatelessWidget {
                   child: Stack(fit: StackFit.expand, children: [
                     const DecoratedBox(decoration: BoxDecoration(
                       gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
-                        colors: [Color(0xff152c24), Color(0xff0c1714)]))),
-                    Positioned.fill(child: RepaintBoundary(child: CustomPaint(
-                      painter: _StudioBankSignalPainter(bankId: bankId, playing: playingHere, signal: signal)))),
-                    Padding(padding: const EdgeInsets.symmetric(horizontal: 22),
+                        colors: [Color(0xff152129), Color(0xff0b141a)]))),
+                    Positioned.fill(child: RepaintBoundary(child: _StudioSignalTrace(
+                      bankId: bankId, playing: playingHere, signal: signal))),
+                    Padding(padding: const EdgeInsets.fromLTRB(12, 0, 12, 15),
                       child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
                         Text('BANK ${bankPosition.toString().padLeft(2, '0')}/${bankCount.toString().padLeft(2, '0')} · 50 PADS',
                           textAlign: TextAlign.center, maxLines: 1, overflow: TextOverflow.ellipsis,
                           textScaler: TextScaler.noScaling,
                           style: const TextStyle(fontFamily: 'monospace', fontSize: 9, height: 1.1,
-                            color: Color(0xffa5bfa9), letterSpacing: .5)),
+                            color: Color(0xff92a7b8), letterSpacing: .5)),
                         const SizedBox(height: 6),
                         Text(bankName.toUpperCase(), textAlign: TextAlign.center,
                           maxLines: 1, overflow: TextOverflow.ellipsis, textScaler: TextScaler.noScaling,
                           style: const TextStyle(fontFamily: 'Roboto', fontWeight: FontWeight.w800,
-                            letterSpacing: .7, fontSize: 15, height: 1.1, color: Color(0xffeff6e9))),
+                            letterSpacing: .7, fontSize: 15, height: 1.1, color: Color(0xffedf5fb))),
                       ])),
                   ])),
               ),
@@ -162,46 +163,206 @@ class _StudioControlState extends State<_StudioControl> {
   }
 }
 
-/// Match the reserved dual green studio signal columns. Both sides use the
-/// same selected-bank source PCM envelope, never other banks or random levels.
-class _StudioBankSignalPainter extends CustomPainter {
-  _StudioBankSignalPainter({required this.bankId, required this.playing, required this.signal})
-      : super(repaint: signal);
+/// Scroll the actual selected bank's source-level history under the bank name.
+/// The existing PCM meter already measures a 25 ms envelope; no second decoder,
+/// fabricated peaks, microphone access or output processing is required.
+class _StudioSignalTrace extends StatefulWidget {
+  const _StudioSignalTrace({required this.bankId, required this.playing, required this.signal});
   final int bankId;
   final bool playing;
   final ValueListenable<(int, double?)?> signal;
 
   @override
-  void paint(Canvas canvas, Size size) {
-    if (size.width < 32 || size.height <= 26) return;
-    final snapshot = signal.value;
-    final amplitude = snapshot != null && snapshot.$1 == bankId ? snapshot.$2 : null;
-    // The first green segment is a playback indicator; upper segments track
-    // source level. If PCM is unavailable, show playback only, not fake peaks.
-    final db = amplitude != null && amplitude > .0001 ?
-      20 * math.log(amplitude) / math.ln10 : -80.0;
-    final level = playing ? (1 + 6 * ((db + 42) / 42).clamp(0.0, 1.0)).toDouble() : 0.0;
-    final h = (size.height - 14 - 2 * 6) / 7;
-    final paint = Paint();
-    for (final x in [7.0, size.width - 12]) {
-      for (var i = 0; i < 7; i++) {
-        final r = Rect.fromLTWH(x, size.height - 7 - h - i * (h + 2), 5, h);
-        final segment = RRect.fromRectAndRadius(r, const Radius.circular(1));
-        final amount = (level - i).clamp(0.0, 1.0).toDouble();
-        if (amount > 0) {
-          canvas.drawRRect(segment, Paint()
-            ..color = const Color(0xff38eb93).withValues(alpha: .42 * amount)
-            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.0));
-        }
-        canvas.drawRRect(segment, paint
-          ..color = Color.lerp(const Color(0xff304a3c), const Color(0xff5ff0af), amount)!);
+  State<_StudioSignalTrace> createState() => _StudioSignalTraceState();
+}
+
+class _StudioSignalTraceState extends State<_StudioSignalTrace>
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+  late final Ticker _ticker;
+  final _history = _StudioTraceHistory();
+  Duration? _lastFrame;
+  int _sinceSample = 0;
+  bool _foreground = true;
+  bool _reduceMotion = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final state = WidgetsBinding.instance.lifecycleState;
+    _foreground = state == null || state == AppLifecycleState.resumed;
+    WidgetsBinding.instance.addObserver(this);
+    _ticker = createTicker(_tick);
+  }
+
+  double _sourceLevel() {
+    final snapshot = widget.signal.value;
+    final amplitude = snapshot != null && snapshot.$1 == widget.bankId ? snapshot.$2 : null;
+    if (amplitude == null || !amplitude.isFinite) return 0;
+    // Keep quiet passages visible without inventing signal. The trace is a
+    // level envelope, not the instantaneous bipolar PCM waveform.
+    return math.pow(amplitude.clamp(0.0, 1.0), .72).toDouble();
+  }
+
+  void _reset() {
+    _lastFrame = null;
+    _sinceSample = 0;
+    _history.reset();
+  }
+
+  void _sync() {
+    if (widget.playing && _foreground) {
+      if (!_ticker.isActive) {
+        _reset();
+        _ticker.start();
       }
+    } else {
+      _ticker.stop();
+      _reset();
+    }
+  }
+
+  void _tick(Duration elapsed) {
+    if (!widget.playing || !_foreground) return;
+    final previous = _lastFrame;
+    _lastFrame = elapsed;
+    if (previous == null) {
+      _history.update(fraction: 0, sample: _sourceLevel());
+      return;
+    }
+    final delta = (elapsed - previous).inMicroseconds;
+    // TickerMode may suspend frames while an editor covers the board. Never
+    // replay or fake historic peaks on returning to the screen.
+    if (delta < 0 || delta > 180000) {
+      _reset();
+      _lastFrame = elapsed;
+      _history.update(fraction: 0, sample: _sourceLevel());
+      return;
+    }
+    final interval = _reduceMotion ? 80000 : 25000;
+    _sinceSample += delta;
+    if (_sinceSample >= interval) {
+      _sinceSample %= interval;
+      _history.update(fraction: _reduceMotion ? 0 : _sinceSample / interval,
+        sample: _sourceLevel());
+    } else if (!_reduceMotion) {
+      _history.update(fraction: _sinceSample / interval);
     }
   }
 
   @override
-  bool shouldRepaint(covariant _StudioBankSignalPainter oldDelegate) =>
-    oldDelegate.bankId != bankId || oldDelegate.playing != playing || oldDelegate.signal != signal;
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final reduced = MediaQuery.disableAnimationsOf(context);
+    if (_reduceMotion != reduced) {
+      _reduceMotion = reduced;
+      _reset();
+    }
+    _sync();
+  }
+
+  @override
+  void didUpdateWidget(covariant _StudioSignalTrace oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.bankId != widget.bankId || oldWidget.playing != widget.playing ||
+        oldWidget.signal != widget.signal) {
+      _reset();
+      _sync();
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    _sync();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _ticker.dispose();
+    _history.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => CustomPaint(
+    painter: _StudioTracePainter(history: _history, playing: widget.playing),
+  );
+}
+
+class _StudioTraceHistory extends ChangeNotifier {
+  // 100 bounded samples = approximately 2.5 seconds at normal motion.
+  static const capacity = 100;
+  final _samples = List<double>.filled(capacity, 0);
+  int _next = 0;
+  double fraction = 0;
+
+  double at(int index) => _samples[(_next + index) % capacity];
+
+  void update({required double fraction, double? sample}) {
+    if (sample != null) {
+      _samples[_next] = sample;
+      _next = (_next + 1) % capacity;
+    }
+    this.fraction = fraction.clamp(0.0, 1.0).toDouble();
+    notifyListeners();
+  }
+
+  void reset() {
+    _samples.fillRange(0, capacity, 0);
+    _next = 0;
+    fraction = 0;
+    notifyListeners();
+  }
+}
+
+class _StudioTracePainter extends CustomPainter {
+  _StudioTracePainter({required this.history, required this.playing}) : super(repaint: history);
+  final _StudioTraceHistory history;
+  final bool playing;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.width < 30 || size.height < 20) return;
+    final left = size.width * .10;
+    final right = size.width * .90;
+    final bottom = size.height - 4;
+    final height = math.min(13.0, size.height * .23);
+    final band = Rect.fromLTRB(left, bottom - height - 1, right, bottom + 1);
+    canvas.save();
+    canvas.clipRect(band);
+    canvas.drawLine(Offset(left, bottom), Offset(right, bottom),
+      Paint()..color = const Color(0xff425563)..strokeWidth = .8);
+    if (playing) {
+      final count = _StudioTraceHistory.capacity;
+      final step = (right - left) / (count - 2);
+      final path = Path();
+      double y = bottom;
+      for (var i = 0; i < count; i++) {
+        final x = right - (count - 1 - i + history.fraction) * step;
+        y = bottom - height * history.at(i);
+        if (i == 0) {
+          path.moveTo(x, y);
+        } else {
+          path.lineTo(x, y);
+        }
+      }
+      path.lineTo(right, y);
+      canvas.drawPath(path, Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.15
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round
+        ..shader = const LinearGradient(
+          colors: [Color(0x0082ddff), Color(0xff82ddff), Color(0xff82ddff), Color(0x0082ddff)],
+          stops: [0, .08, .92, 1]).createShader(band));
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _StudioTracePainter oldDelegate) =>
+    oldDelegate.history != history || oldDelegate.playing != playing;
 }
 
 String _roman(int value) {
