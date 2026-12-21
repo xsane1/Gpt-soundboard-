@@ -398,8 +398,12 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   }
 
   Future<void> _prepareSource(AudioPlayer player, String file, int start, int? end) async {
-    final duration = await player.setFilePath(pathFor(file)).timeout(const Duration(seconds: 12));
     if (start > 0 || end != null) {
+      // Use the same indexed original-source duration as the trim editor,
+      // including variable-bitrate MP3s; don't validate against a different
+      // fast-seek timeline before loading the selected clip.
+      final duration = await player.setAudioSource(trimOriginalSource(pathFor(file)))
+          .timeout(const Duration(seconds: 12));
       final full = duration?.inMilliseconds;
       if (start < 0 || (end != null && end <= start) ||
           (full != null && (start >= full || (end != null && end > full)))) {
@@ -407,6 +411,8 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       }
       // Use exactly the same source and original-file bounds as the editor.
       await loadTrimClip(player, pathFor(file), start, end);
+    } else {
+      await player.setFilePath(pathFor(file)).timeout(const Duration(seconds: 12));
     }
   }
 

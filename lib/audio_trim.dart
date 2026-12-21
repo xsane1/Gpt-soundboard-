@@ -68,10 +68,10 @@ List<double?> _trimHandleCenters(double startX, double endX, double width) {
   return [a, b];
 }
 
-// Pick a gesture owner once from its original touch-down point. Trim grips
-// and cut lines take priority over the marker, including when they overlap.
+// Lower grips own their separate lane. In the waveform, the thin marker
+// stays draggable even when it is exactly aligned with a cut line.
 String? _trimTouchTarget(double x, double y, double width, double height,
-    double startX, double endX) {
+    double startX, double endX, double markerX) {
   if (y >= height - _trimHandleTouchInset) {
     final centers = _trimHandleCenters(startX, endX, width);
     final a = centers[0], b = centers[1];
@@ -82,6 +82,7 @@ String? _trimTouchTarget(double x, double y, double width, double height,
     }
     return null;
   }
+  if ((x - markerX).abs() <= 9) return 'cursor';
   final leftDistance = (x - startX).abs();
   final rightDistance = (x - endX).abs();
   if (leftDistance <= _trimCutLineTouchWidth || rightDistance <= _trimCutLineTouchWidth) {
@@ -112,14 +113,19 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
   // Playback controls and trim-range edits must never write this timestamp.
   int markerPosition = 0;
   int clipOffset = 0, clipEnd = 0;
-  bool get rangePending => clipped && (clipOffset != start || clipEnd != end);
+  bool get rangePending => clipped
+      ? clipOffset != start || clipEnd != end
+      : start != 0 || end != total;
   bool busy = true, playing = false, clipped = false, loop = false;
+  // An explicit marker seek auditions the original. Editing either cut
+  // selects the trim for the next Play; no audio starts just from editing.
+  bool auditionSelection = false, auditionBeforeDrag = false;
   bool waveformLoading = true;
   bool draggingCursor = false;
   String? dragTarget;
   Offset? waveTapDown;
   int markerBeforeDrag = 0, startBeforeDrag = 0, endBeforeDrag = 0;
-  double handleDragOriginX = 0;
+  double handleDragOriginX = 0, handleDragVisualOriginX = 0;
   int handleDragOriginMs = 0;
   String? error;
   List<double> waveform = const [];
@@ -235,6 +241,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
         total = length;
         start = widget.initial.startMs.clamp(0, total - minimum).toInt();
         end = (widget.initial.endMs ?? total).clamp(start + minimum, total).toInt();
+        auditionSelection = start != 0 || end != total;
         // Open at the midpoint so the seek cursor is immediately visible,
         // independent of any previously saved cutting points.
         position = total ~/ 2;
@@ -276,6 +283,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
         if (mounted) setState(() => position = absolutePlayerPosition);
         return;
       }
+      auditionSelection = selection;
       if (selection) {
         await loadTrimClip(player, widget.path, start, end == total ? null : end);
         clipped = true;
@@ -313,7 +321,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
     final keepSelection = wasPlaying && clipped && loop &&
         requested >= clipOffset && requested < clipEnd;
     playRequested = false;
-    setState(() { busy = true; error = null; });
+    setState(() { busy = true; error = null; auditionSelection = keepSelection; });
     try {
       await player.pause().timeout(const Duration(seconds: 4));
       if (!keepSelection) await reopenFull();
@@ -370,6 +378,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
       await loadTrimClip(player, widget.path, nextStart,
         nextEnd == total ? null : nextEnd);
       if (!mounted) return;
+      clipped = true;
       clipOffset = nextStart;
       clipEnd = nextEnd;
       await player.setLoopMode(loop ? LoopMode.one : LoopMode.off);
@@ -380,6 +389,9 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
     } catch (_) {
       playRequested = false;
       if (mounted) {
+        // A new clip load may have replaced the previous native source.
+        // Force the next explicit audition to reload it instead of reusing it.
+        clipped = true;
         unawaited(player.pause().catchError((Object _) {}));
         setState(() { error = 'Could not update preview. Tap Preview to retry.'; });
       }
@@ -390,12 +402,23 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
 
   void setPoint(bool first, int value) {
     if (!canEdit) return;
+    final next = first
+        ? value.clamp(0, end - minimum).toInt()
+        : value.clamp(start + minimum, total).toInt();
+    if (next == (first ? start : end)) {
+      if (dragTarget == null) {
+        setState(() => auditionSelection = true);
+        unawaited(applyLiveRange());
+      }
+      return;
+    }
     setState(() {
       if (first) {
-        start = value.clamp(0, end - minimum).toInt();
+        start = next;
       } else {
-        end = value.clamp(start + minimum, total).toInt();
+        end = next;
       }
+      auditionSelection = true;
     });
     if (dragTarget != 'start' && dragTarget != 'end') unawaited(applyLiveRange());
   }
@@ -445,24 +468,41 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
       markerBeforeDrag = markerPosition;
       startBeforeDrag = start;
       endBeforeDrag = end;
+      auditionBeforeDrag = auditionSelection;
       // Lock the target for the whole gesture. Crossing the cursor, the
       // other handle, or the waveform/ruler boundary cannot change it.
-      dragTarget = _trimTouchTarget(x, y, width, height, sx, ex);
+      dragTarget = _trimTouchTarget(x, y, width, height, sx, ex,
+        markerPosition / span * width);
       if (dragTarget == 'start' || dragTarget == 'end') {
+        final first = dragTarget == 'start';
         handleDragOriginX = x;
-        handleDragOriginMs = dragTarget == 'start' ? start : end;
+        handleDragOriginMs = first ? start : end;
+        final centers = _trimHandleCenters(sx, ex, width);
+        // At an edge or when grips overlap, the painted grip center is
+        // displaced from its cutting line. Track the visible grip itself.
+        handleDragVisualOriginX = y >= height - _trimHandleTouchInset
+            ? centers[first ? 0 : 1] ?? (first ? sx : ex)
+            : (first ? sx : ex);
       }
       draggingCursor = dragTarget == 'cursor';
     }
     if (dragTarget == 'start' || dragTarget == 'end') {
-      // Preserve the point on touch-down even when its grip was shifted
-      // away from the cutting line at the edge or near the other grip.
+      if (begin) return; // Touching a grip must not change the cut.
       final first = dragTarget == 'start';
-      final raw = handleDragOriginMs + ((x - handleDragOriginX) / width * span).round();
-      // Snap the actual cutting line (not its offset grip) to the precise
-      // marker timestamp when it is visually within five logical pixels.
-      final nearMarker = (raw - markerPosition).abs() / span * width <= 5;
-      final target = x != handleDragOriginX && nearMarker && validMarker(first)
+      final delta = x - handleDragOriginX;
+      final gripX = handleDragVisualOriginX + delta;
+      final cutOriginX = handleDragOriginMs / span * width;
+      // Start without a jump. As the grip leaves its inset, smoothly remove
+      // the initial displacement so it follows the visible position.
+      final release = (delta.abs() / 28).clamp(0.0, 1.0).toDouble();
+      final cutX = gripX + (cutOriginX - handleDragVisualOriginX) * (1 - release);
+      final raw = ((cutX / width).clamp(0.0, 1.0) * span).round();
+      final markerX = markerPosition / span * width;
+      // Either the visible grip OR its exact cut line can snap. This fixes
+      // the several-second error when dragging a displaced edge grip.
+      final nearMarker = (gripX - markerX).abs() <= 6 ||
+          (cutX - markerX).abs() <= 6;
+      final target = delta != 0 && nearMarker && validMarker(first)
           ? markerPosition : raw;
       setPoint(first, target);
     } else if (draggingCursor) {
@@ -477,7 +517,8 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
     dragTarget = null;
     if (seek) {
       unawaited(seekTo(markerPosition));
-    } else if (editingRange && playRequested && rangePending) {
+    } else if (editingRange && playRequested && rangePending &&
+        (start != startBeforeDrag || end != endBeforeDrag)) {
       unawaited(applyLiveRange());
     } else if (player.processingState == ProcessingState.completed) {
       handleCompletion();
@@ -499,6 +540,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
         if (range) {
           start = startBeforeDrag;
           end = endBeforeDrag;
+          auditionSelection = auditionBeforeDrag;
         }
       });
     }
@@ -649,7 +691,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
         start = 0; end = total;
         markerPosition = total ~/ 2;
         position = absolutePlayerPosition;
-        loop = false; error = null;
+        loop = false; auditionSelection = false; error = null;
       });
     } catch (_) {
       if (mounted) setState(() => error = 'Could not reset audio.');
@@ -748,10 +790,12 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
               IconButton(tooltip: 'Back 5 seconds', onPressed: busy ? null : () => seekTo(position - 5000),
                 icon: const Icon(Icons.replay_5)),
               Expanded(child: FilledButton.icon(style: actionStyle,
-                onPressed: busy ? null : () => playMode((playing || playRequested) ? clipped : loop),
+                onPressed: busy ? null : () => playMode((playing || playRequested)
+                    ? clipped : (loop || auditionSelection)),
                 icon: Icon(playing || playRequested ? Icons.pause : Icons.play_arrow),
                 label: FittedBox(fit: BoxFit.scaleDown,
-                  child: Text(playing || playRequested ? 'Pause' : loop ? 'Play Loop' : 'Play')),
+                  child: Text(playing || playRequested ? 'Pause'
+                      : loop ? 'Play Loop' : auditionSelection ? 'Play Trim' : 'Play')),
               )),
               IconButton(tooltip: 'Forward 5 seconds', onPressed: busy ? null : () => seekTo(position + 5000),
                 icon: const Icon(Icons.forward_5)),
@@ -768,7 +812,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
             const SizedBox(height: 5),
             pointCard(false),
             const SizedBox(height: 3),
-            Text('Drag marker or tap Mark current · Use marker for exact cut\nTap time to edit · −/+ adjusts 10 ms',
+            Text('Drag a cut grip onto the marker to snap exactly\nUse marker or tap a time · −/+ adjusts 10 ms',
               textAlign: TextAlign.center, style: const TextStyle(fontSize: 10)),
           ],
           if (error != null) Padding(padding: const EdgeInsets.only(top: 4),
