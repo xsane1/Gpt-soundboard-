@@ -3572,6 +3572,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                   text: 'SET',
                   metal: metal,
                   label: 'Setup',
+                  icon: Icons.settings,
                   onTap: ready && !editing && !stopping ? openSetup : null,
                 ),
                 ]),
