@@ -378,14 +378,17 @@ class _MetalLevelMeterState extends State<MetalLevelMeter> with WidgetsBindingOb
       _publishBankSignal(null);
       return;
     }
-    // Use the strongest available source in mix mode, not a fabricated
-    // master-output reading. Newer pads get decoding priority.
+    // Keep the global meter's established strongest-source response.
+    // The selected bank gets a combined energy estimate from its own
+    // available PCM envelopes, not a claim to measure the master output.
+    // Newer pads retain decoding priority.
     if (_source != tracks.first.path) {
       _source = tracks.first.path;
       _envelope = 0;
     }
     double amplitude = 0;
-    double? bankAmplitude;
+    double bankEnergy = 0;
+    bool hasBankSample = false;
     (String, int)? missing;
     (String, int)? ahead;
     for (final track in tracks) {
@@ -400,7 +403,10 @@ class _MetalLevelMeterState extends State<MetalLevelMeter> with WidgetsBindingOb
         final sample = samples[index] * track.volume;
         amplitude = math.max(amplitude, sample);
         if (widget.flight && track.bankId == widget.bankId) {
-          bankAmplitude = math.max(bankAmplitude ?? 0.0, sample);
+          // Independent source energy: sqrt(sum of squared amplitudes).
+          // Include the current pad gain, exclude every other bank.
+          bankEnergy += sample * sample;
+          hasBankSample = true;
         }
         if (track.positionMs - start >= (widget.flight ? 1750 : 5500) && !_windows.containsKey((track.path, start + _windowMs))) {
           final next = (track.path, start + _windowMs);
@@ -413,6 +419,9 @@ class _MetalLevelMeterState extends State<MetalLevelMeter> with WidgetsBindingOb
     if (request != null && !_busy) unawaited(_load(request));
     if (widget.flight) {
       _flightTarget = amplitude.clamp(0.0, 1.0).toDouble();
+      final bankAmplitude = hasBankSample
+          ? math.sqrt(bankEnergy).clamp(0.0, 1.0).toDouble()
+          : null;
       _publishBankSignal(bankAmplitude);
       return;
     }

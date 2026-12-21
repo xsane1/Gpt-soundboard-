@@ -3506,6 +3506,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     // are persistent and do not necessarily follow the displayed bank order.
     final playingBanks = <int>{};
     var currentSong = 'Ready';
+    var currentBankPlayingCount = 0;
     if (!stopping) {
       for (final index in active) {
         final player = players[index];
@@ -3514,11 +3515,15 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
             player?.processingState == ProcessingState.ready) {
           playingBanks.add(index ~/ padsPerBank);
           if (percussion && index ~/ padsPerBank == currentBankId) {
+            currentBankPlayingCount++;
             final name = pads[index]?.name ?? '';
             currentSong = 'P${(index % padsPerBank + 1).toString().padLeft(2, '0')}  ${name.isEmpty ? 'Audio' : name}';
           }
         }
       }
+    }
+    if (currentBankPlayingCount > 1) {
+      currentSong = '$currentBankPlayingCount SOUNDS ACTIVE';
     }
     final position = bankIndex;
     final playingHere = playingBanks.contains(currentBankId);
