@@ -316,7 +316,7 @@ class PremiumAppearance {
   // shared light editor palette. Carbon Black uses its existing dark finish.
   static bool usesDarkBoard(int skin) => skin == 4;
   static int readSkin(dynamic value) => value is int ? value.clamp(0, 4).toInt() : 0;
-  static const names = ['Standard', 'Flight Case Pro', 'Analog Pro', 'Studio Console', 'Carbon Black'];
+  static const names = ['Standard', 'Flight Case Pro', 'Analog Pro', 'Round Pads Pro', 'Carbon Black'];
   static const exclusiveSkins = [1, 2, 3, 4];
   static List<Color> chassis(int skin, bool dark) => switch (skin) {
     1 => const [Color(0xffaa1922), Color(0xffd62d36), Color(0xff8e1218)],
