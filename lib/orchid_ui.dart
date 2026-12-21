@@ -3,25 +3,23 @@ import 'package:flutter/material.dart';
 // Shared palette for secondary pages only. The board/chassis continues to
 // use its original theme, pad colors, artwork, and layout.
 class OrchidPalette {
-  const OrchidPalette(this.dark);
-  final bool dark;
-  static OrchidPalette of(BuildContext context) =>
-      OrchidPalette(Theme.of(context).brightness == Brightness.dark);
+  const OrchidPalette();
+  // Always use the selected light Orchid palette, even when the current
+  // hardware chassis is Carbon Black or Android uses a dark system setting.
+  static OrchidPalette of(BuildContext context) => const OrchidPalette();
 
-  Color get primary => dark ? const Color(0xffd1bdf6) : const Color(0xff70529c);
-  Color get onPrimary => dark ? const Color(0xff281c40) : Colors.white;
-  Color get ink => dark ? const Color(0xfff5efff) : const Color(0xff3a2b51);
-  Color get muted => dark ? const Color(0xffcfc4e1) : const Color(0xff655776);
-  Color get surface => dark ? const Color(0xff21192c) : const Color(0xfff6eefb);
-  Color get panel => dark ? const Color(0xff2c223e) : const Color(0xfffbf8fd);
-  Color get panelAlt => dark ? const Color(0xff38294d) : const Color(0xffeee5f7);
-  Color get line => dark ? const Color(0xff625271) : const Color(0xffc7b7da);
-  Color get shadow => dark ? const Color(0x50000000) : const Color(0x16634b91);
-  LinearGradient get actionGradient => LinearGradient(
+  Color get primary => const Color(0xff5c4489);
+  Color get onPrimary => Colors.white;
+  Color get ink => const Color(0xff3a2b51);
+  Color get muted => const Color(0xff514360);
+  Color get surface => const Color(0xfff6eefb);
+  Color get panel => const Color(0xfffbf8fd);
+  Color get panelAlt => const Color(0xffeee5f7);
+  Color get line => const Color(0xff8e7caa);
+  Color get shadow => const Color(0x16634b91);
+  LinearGradient get actionGradient => const LinearGradient(
     begin: Alignment.topLeft, end: Alignment.bottomRight,
-    colors: dark
-      ? const [Color(0xffdfcef9), Color(0xffbda4e9)]
-      : const [Color(0xff795ba6), Color(0xff604481)],
+    colors: [Color(0xff795ba6), Color(0xff604481)],
   );
   LinearGradient get panelGradient => LinearGradient(
     begin: Alignment.topLeft, end: Alignment.bottomRight,
@@ -29,8 +27,10 @@ class OrchidPalette {
   );
 
   ThemeData theme(ThemeData base) {
+    final light = base.brightness == Brightness.light ? base : ThemeData(
+      brightness: Brightness.light, useMaterial3: true, fontFamily: 'Roboto');
     final scheme = ColorScheme.fromSeed(seedColor: const Color(0xff9272c4),
-      brightness: dark ? Brightness.dark : Brightness.light).copyWith(
+      brightness: Brightness.light).copyWith(
         primary: primary, onPrimary: onPrimary,
         primaryContainer: panelAlt, onPrimaryContainer: ink,
         secondary: primary, surface: surface, onSurface: ink,
@@ -39,18 +39,18 @@ class OrchidPalette {
       );
     OutlineInputBorder inputBorder(Color color) => OutlineInputBorder(
       borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: color));
-    return base.copyWith(
+    return light.copyWith(
       colorScheme: scheme,
       scaffoldBackgroundColor: surface,
-      textTheme: base.textTheme.apply(bodyColor: ink, displayColor: ink),
-      dialogTheme: base.dialogTheme.copyWith(backgroundColor: surface,
+      textTheme: light.textTheme.apply(bodyColor: ink, displayColor: ink),
+      dialogTheme: light.dialogTheme.copyWith(backgroundColor: surface,
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22))),
-      bottomSheetTheme: base.bottomSheetTheme.copyWith(backgroundColor: surface,
+      bottomSheetTheme: light.bottomSheetTheme.copyWith(backgroundColor: surface,
         modalBackgroundColor: surface, surfaceTintColor: Colors.transparent),
-      appBarTheme: base.appBarTheme.copyWith(backgroundColor: surface,
+      appBarTheme: light.appBarTheme.copyWith(backgroundColor: surface,
         foregroundColor: ink, surfaceTintColor: Colors.transparent),
-      inputDecorationTheme: base.inputDecorationTheme.copyWith(
+      inputDecorationTheme: light.inputDecorationTheme.copyWith(
         filled: true, fillColor: panel,
         border: inputBorder(line), enabledBorder: inputBorder(line),
         focusedBorder: inputBorder(primary),
@@ -66,7 +66,7 @@ class OrchidPalette {
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       )),
       textButtonTheme: TextButtonThemeData(style: TextButton.styleFrom(foregroundColor: primary)),
-      sliderTheme: base.sliderTheme.copyWith(activeTrackColor: primary, thumbColor: primary,
+      sliderTheme: light.sliderTheme.copyWith(activeTrackColor: primary, thumbColor: primary,
         inactiveTrackColor: line, overlayColor: primary.withAlpha(28)),
       dividerColor: line,
     );
@@ -80,22 +80,15 @@ class OrchidSurface extends StatelessWidget {
   final Widget child;
   @override
   Widget build(BuildContext context) {
-    final p = OrchidPalette.of(context);
-    return DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(
+    return DecoratedBox(decoration: const BoxDecoration(gradient: LinearGradient(
       begin: Alignment.topLeft, end: Alignment.bottomRight,
-      colors: p.dark
-        ? const [Color(0xff31243f), Color(0xff171222), Color(0xff33245d)]
-        : const [Color(0xffe9def7), Color(0xfffbf5fc), Color(0xffe3e4fb)],
-    )), child: DecoratedBox(decoration: BoxDecoration(gradient: RadialGradient(
-      center: const Alignment(.92, -.95), radius: 1.18,
-      colors: p.dark
-        ? const [Color(0x99674368), Color(0x00674368)]
-        : const [Color(0xaaccb8f0), Color(0x00ccb8f0)],
-    )), child: DecoratedBox(decoration: BoxDecoration(gradient: RadialGradient(
-      center: const Alignment(-1.15, .85), radius: 1.22,
-      colors: p.dark
-        ? const [Color(0x605b418a), Color(0x005b418a)]
-        : const [Color(0x70c8c9f3), Color(0x00c8c9f3)],
+      colors: [Color(0xffe9def7), Color(0xfffbf5fc), Color(0xffe3e4fb)],
+    )), child: DecoratedBox(decoration: const BoxDecoration(gradient: RadialGradient(
+      center: Alignment(.92, -.95), radius: 1.18,
+      colors: [Color(0xaaccb8f0), Color(0x00ccb8f0)],
+    )), child: DecoratedBox(decoration: const BoxDecoration(gradient: RadialGradient(
+      center: Alignment(-1.15, .85), radius: 1.22,
+      colors: [Color(0x70c8c9f3), Color(0x00c8c9f3)],
     )), child: child)));
   }
 }

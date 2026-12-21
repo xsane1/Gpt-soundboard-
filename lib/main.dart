@@ -26,14 +26,9 @@ Future<void> main() async {
   // The native activity configures backwards-compatible edge-to-edge.
   // Explicitly keep Flutter in the same mode after the engine attaches.
   await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-  var charcoal = false;
-  try {
-    charcoal = (await SharedPreferences.getInstance()).getBool(_charcoalThemeKey) ?? false;
-  } catch (_) {
-    // Keep the existing light theme if the preference is unavailable.
-  }
-  SystemChrome.setSystemUIOverlayStyle(charcoal ? _charcoalSystemBars : _systemBars);
-  runApp(SoundPadApp(initialCharcoal: charcoal));
+  // The hardware skin is independent of the fixed secondary-page palette.
+  SystemChrome.setSystemUIOverlayStyle(_systemBars);
+  runApp(const SoundPadApp());
 }
 
 // Android WindowCompat owns edge-to-edge window setup; Flutter owns icon contrast.
@@ -45,8 +40,7 @@ const _systemBars = SystemUiOverlayStyle(
   systemNavigationBarContrastEnforced: false,
 );
 
-const _charcoalThemeKey = 'soundboard_charcoal_theme';
-const _charcoalSystemBars = SystemUiOverlayStyle(
+const _carbonSystemBars = SystemUiOverlayStyle(
   statusBarIconBrightness: Brightness.light,
   statusBarBrightness: Brightness.dark,
   systemNavigationBarIconBrightness: Brightness.light,
@@ -72,22 +66,21 @@ const padsPerBank = 50;
 const legacyPadsPerBank = 24;
 const padPalette = [0,1,2,3,4,2,1,0,6,4,0,1,3,1,6,4,2,0,0,1,4,3,2,6];
 
-class SoundPadApp extends StatefulWidget {
-  const SoundPadApp({super.key, this.initialCharcoal = false});
-  final bool initialCharcoal;
+// Keep the original hardware finishes. Carbon Black uses its existing
+// dark chassis variant, not an application-wide appearance setting.
+final _carbonChassisTheme = ThemeData(
+  useMaterial3: true,
+  fontFamily: 'Roboto',
+  colorScheme: ColorScheme.fromSeed(
+    seedColor: const Color(0xffb29be7),
+    brightness: Brightness.dark,
+    surface: const Color(0xff252330),
+  ),
+  scaffoldBackgroundColor: const Color(0xff111014),
+);
 
-  @override
-  State<SoundPadApp> createState() => _SoundPadAppState();
-}
-
-class _SoundPadAppState extends State<SoundPadApp> {
-  late bool charcoal = widget.initialCharcoal;
-
-  void _changeTheme(bool value) {
-    if (charcoal == value) return;
-    setState(() => charcoal = value);
-    SystemChrome.setSystemUIOverlayStyle(value ? _charcoalSystemBars : _systemBars);
-  }
+class SoundPadApp extends StatelessWidget {
+  const SoundPadApp({super.key});
 
   @override
   Widget build(BuildContext context) => MaterialApp(
@@ -99,32 +92,13 @@ class _SoundPadAppState extends State<SoundPadApp> {
       colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff8794b1)),
       scaffoldBackgroundColor: const Color(0xffe2e6ef),
     ),
-    darkTheme: ThemeData(
-      useMaterial3: true,
-      fontFamily: 'Roboto',
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: const Color(0xffb29be7),
-        brightness: Brightness.dark,
-        surface: const Color(0xff252330),
-      ),
-      scaffoldBackgroundColor: const Color(0xff111014),
-      bottomSheetTheme: const BottomSheetThemeData(
-        backgroundColor: Color(0xff252330),
-        modalBackgroundColor: Color(0xff252330),
-        surfaceTintColor: Colors.transparent,
-      ),
-      dialogTheme: const DialogThemeData(
-        backgroundColor: Color(0xff252330),
-        surfaceTintColor: Colors.transparent,
-      ),
-    ),
-    themeMode: charcoal ? ThemeMode.dark : ThemeMode.light,
+    themeMode: ThemeMode.light,
     themeAnimationDuration: Duration.zero,
     builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
-      value: charcoal ? _charcoalSystemBars : _systemBars,
+      value: _systemBars,
       child: child ?? const SizedBox.shrink(),
     ),
-    home: Board(onThemeChanged: _changeTheme),
+    home: const Board(),
   );
 }
 
@@ -222,8 +196,7 @@ Future<Map<String, dynamic>> _readBoardSnapshot(String encoded) async {
 }
 
 class Board extends StatefulWidget {
-  const Board({super.key, this.onThemeChanged});
-  final ValueChanged<bool>? onThemeChanged;
+  const Board({super.key});
   @override
   State<Board> createState() => _BoardState();
 }
@@ -1014,30 +987,30 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
 
   // Flat, coloured setting rows keep the ordinary tools visually distinct
   // from the single, vibrant premium card.
-  Widget setupIcon(IconData icon, Color color, bool dark) {
-    final p = OrchidPalette(dark);
+  Widget setupIcon(IconData icon, Color color) {
+    const p = OrchidPalette();
     final accent = Color.lerp(p.primary, color, .08)!;
     return Container(
       width: 40, height: 40,
       decoration: BoxDecoration(
-        color: accent.withAlpha(dark ? 32 : 24),
+        color: accent.withAlpha(24),
         borderRadius: BorderRadius.circular(11),
       ),
       child: Icon(icon, color: accent, size: 22),
     );
   }
 
-  Widget setupHeading(String label, bool dark) => Padding(
+  Widget setupHeading(String label) => Padding(
     padding: const EdgeInsets.fromLTRB(8, 18, 8, 6),
     child: Align(alignment: Alignment.centerLeft, child: Text(label,
       style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700,
-        letterSpacing: 1.15, color: OrchidPalette(dark).muted))),
+        letterSpacing: 1.15, color: const OrchidPalette().muted))),
   );
 
-  Widget setupRow(BuildContext sheetContext, bool dark, IconData icon,
+  Widget setupRow(BuildContext sheetContext, IconData icon,
       Color color, String title, String? detail, String action) => OrchidPanel(child: ListTile(
     contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-    leading: setupIcon(icon, color, dark),
+    leading: setupIcon(icon, color),
     title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
     subtitle: detail == null ? null : Text(detail, style: const TextStyle(fontSize: 12)),
     trailing: const Icon(Icons.chevron_right, size: 20),
@@ -1045,10 +1018,9 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   ));
 
   Widget connectRow(IconData icon, String title, String detail, Color color, String target) {
-    final dark = _isCharcoal(context);
     return OrchidPanel(child: ListTile(
       contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      leading: setupIcon(icon, color, dark),
+      leading: setupIcon(icon, color),
       title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
       subtitle: Text(detail, style: const TextStyle(fontSize: 12)),
       trailing: const Icon(Icons.open_in_new, size: 16),
@@ -1139,7 +1111,6 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
 
   Future<void> openSetup() async {
     if (!ready || editing || stopping) return;
-    final dark = _isCharcoal(context);
     _clearPrepared();
     setState(() => editing = true);
     unawaited(PremiumReward.preload(_canPreloadPremium));
@@ -1161,8 +1132,8 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                     child: Row(children: [
                       Expanded(child: Text('Settings',
                         style: TextStyle(fontSize: 23, fontWeight: FontWeight.w800,
-                          color: OrchidPalette(dark).ink))),
-                      Icon(Icons.settings_outlined, color: OrchidPalette(dark).primary),
+                          color: const OrchidPalette().ink))),
+                      Icon(Icons.settings_outlined, color: const OrchidPalette().primary),
                     ])),
                   StreamBuilder<int>(stream: premiumTicks, builder: (_, __) =>
                     AnimatedBuilder(animation: subscription, builder: (_, __) => Column(
@@ -1176,10 +1147,10 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                       ],
                     )),
                   ),
-                  setupHeading('PERFORMANCE', dark),
+                  setupHeading('PERFORMANCE'),
                   SwitchListTile(
                     contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                    secondary: setupIcon(Icons.layers_outlined, const Color(0xff8051d2), dark),
+                    secondary: setupIcon(Icons.layers_outlined, const Color(0xff8051d2)),
                     title: const Text('Mix sounds', style: TextStyle(fontWeight: FontWeight.w600)),
                     subtitle: const Text('Play multiple pads together', style: TextStyle(fontSize: 12)),
                     value: mix,
@@ -1187,7 +1158,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                   ),
                   SwitchListTile(
                     contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                    secondary: setupIcon(Icons.screen_lock_portrait_outlined, const Color(0xff139b82), dark),
+                    secondary: setupIcon(Icons.screen_lock_portrait_outlined, const Color(0xff139b82)),
                     title: const Text('Keep screen awake', style: TextStyle(fontWeight: FontWeight.w600)),
                     subtitle: const Text('Prevent screen timeout during performances', style: TextStyle(fontSize: 12)),
                     value: keepScreenAwake,
@@ -1195,26 +1166,24 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                         ? (value) => Navigator.pop(sheetContext, value ? 'awake-on' : 'awake-off')
                         : null,
                   ),
-                  setupRow(sheetContext, dark, Icons.palette_outlined, const Color(0xffb77b16),
-                    'Appearance', dark ? 'Dark Mode' : 'Light Mode', 'theme-select'),
                   const Divider(height: 14),
-                  setupHeading('AUDIO & STORAGE', dark),
-                  setupRow(sheetContext, dark, Icons.library_music_outlined, const Color(0xff3475cd),
+                  setupHeading('AUDIO & STORAGE'),
+                  setupRow(sheetContext, Icons.library_music_outlined, const Color(0xff3475cd),
                     'Bulk Audio Import', 'Fill empty pads in the current bank', 'bulk-import'),
-                  setupRow(sheetContext, dark, Icons.download_outlined, const Color(0xff288947),
+                  setupRow(sheetContext, Icons.download_outlined, const Color(0xff288947),
                     'Create Backup', 'Export sounds, banks and settings as ZIP', 'backup-create'),
-                  setupRow(sheetContext, dark, Icons.upload_outlined, const Color(0xffc24d73),
+                  setupRow(sheetContext, Icons.upload_outlined, const Color(0xffc24d73),
                     'Restore Backup', 'Replace or merge from a Soundboard X ZIP', 'backup-restore'),
                   const Divider(height: 14),
-                  setupHeading('CONNECT & SUPPORT', dark),
+                  setupHeading('CONNECT & SUPPORT'),
                   connectRow(Icons.camera_alt_outlined, 'Instagram', '@audio_xpert', const Color(0xffbc376e), 'instagram'),
                   connectRow(Icons.ondemand_video, 'YouTube', '@audioxpertt', const Color(0xffc83b42), 'youtube'),
                   connectRow(Icons.mail_outline, 'Email', 'audioxpert123@gmail.com', const Color(0xff365fba), 'email'),
                   const Divider(height: 14),
                   if (privacyRequired)
-                    setupRow(sheetContext, dark, Icons.tune, const Color(0xff65768b),
+                    setupRow(sheetContext, Icons.tune, const Color(0xff65768b),
                       'Privacy choices', null, 'choices'),
-                  setupRow(sheetContext, dark, Icons.shield_outlined, const Color(0xff427f97),
+                  setupRow(sheetContext, Icons.shield_outlined, const Color(0xff427f97),
                     'Privacy Policy', null, 'privacy'),
                 ]),
               ),
@@ -1235,38 +1204,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         break;
       }
       if (!mounted || stopping) return;
-      if (action == 'theme-select') {
-        final value = await showOrchidDialog<bool>(
-          context: context,
-          builder: (dialogContext) => SimpleDialog(
-            title: const Text('Choose theme'),
-            children: [
-              for (final option in [false, true])
-                ListTile(
-                  leading: Icon(option ? Icons.dark_mode_outlined : Icons.light_mode_outlined),
-                  title: Text(option ? 'Dark Mode' : 'Light Mode'),
-                  selected: option == dark,
-                  trailing: Icon(
-                    option == dark ? Icons.radio_button_checked : Icons.radio_button_unchecked,
-                    color: option == dark
-                        ? Theme.of(dialogContext).colorScheme.primary
-                        : Theme.of(dialogContext).colorScheme.onSurfaceVariant,
-                  ),
-                  onTap: () => Navigator.pop(dialogContext, option),
-                ),
-              const SizedBox(height: 8),
-            ],
-          ),
-        );
-        if (!mounted || value == null || value == dark) return;
-        final saved = await prefs!.setBool(_charcoalThemeKey, value);
-        if (!mounted) return;
-        if (!saved) {
-          message('Could not save theme preference.');
-          return;
-        }
-        widget.onThemeChanged?.call(value);
-      } else if (action == 'premium-tools') {
+      if (action == 'premium-tools') {
         await openPremium();
       } else if (action == 'subscription') {
         await openMembershipDetails();
@@ -3448,11 +3386,14 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    final dark = _isCharcoal(context);
     final skin = premiumSession ? premiumSkin : 0;
+    final dark = PremiumAppearance.usesDarkBoard(skin);
     final metal = skin == PremiumAppearance.metalSkin;
     final flight = skin == PremiumAppearance.flightSkin;
-    return Scaffold(
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: dark ? _carbonSystemBars : _systemBars,
+      child: Theme(data: dark ? _carbonChassisTheme : Theme.of(context),
+        child: Scaffold(
       // Keep the physical Flight Case chassis at its full viewport size.
       // Search and other modal editors handle their own keyboard insets.
       resizeToAvoidBottomInset: !flight,
@@ -3675,7 +3616,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
               : Center(child: board);
         }),
       ),
-    );
+    )));
   }
 }
 

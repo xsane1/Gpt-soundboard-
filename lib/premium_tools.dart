@@ -251,6 +251,9 @@ class PremiumAppearance {
   final int skin;
   static const int metalSkin = 2;
   static const int flightSkin = 1;
+  // Each physical chassis has one fixed appearance, independent of the
+  // shared light editor palette. Carbon Black uses its existing dark finish.
+  static bool usesDarkBoard(int skin) => skin == 4;
   static int readSkin(dynamic value) => value is int ? value.clamp(0, 4).toInt() : 0;
   static const names = ['Standard', 'Flight Case Pro', 'Analog Pro', 'Studio Console', 'Carbon Black'];
   static const exclusiveSkins = [1, 2, 3, 4];
@@ -436,7 +439,7 @@ class _PremiumAppearanceDialogState extends State<PremiumAppearanceDialog> {
     }
   }
 
-  Widget themeTile(int value, bool active, bool dark) {
+  Widget themeTile(int value, bool active) {
     final selected = skin == value;
     return Padding(padding: const EdgeInsets.only(bottom: 6),
       child: Semantics(selected: selected, button: true,
@@ -447,7 +450,7 @@ class _PremiumAppearanceDialogState extends State<PremiumAppearanceDialog> {
           clipBehavior: Clip.antiAlias,
           child: InkWell(onTap: loading || !active ? null : () => setState(() => skin = value),
             child: Padding(padding: const EdgeInsets.all(8), child: Row(children: [
-              _PremiumThemeThumbnail(skin: value, dark: dark),
+              _PremiumThemeThumbnail(skin: value, dark: PremiumAppearance.usesDarkBoard(value)),
               const SizedBox(width: 10),
               Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(PremiumAppearance.names[value], style: TextStyle(color: _ink,
@@ -465,7 +468,6 @@ class _PremiumAppearanceDialogState extends State<PremiumAppearanceDialog> {
   @override Widget build(BuildContext context) {
     final paid = widget.subscribed && (widget.paidActive?.call() ?? false);
     final active = widget.subscribed ? paid : expires.isAfter(PremiumClock.now());
-    final dark = Theme.of(context).brightness == Brightness.dark;
     final remaining = expires.difference(PremiumClock.now());
     final fraction = (remaining.inSeconds / (PremiumReward.maxHours * 3600))
       .clamp(0.0, 1.0).toDouble();
@@ -572,7 +574,7 @@ class _PremiumAppearanceDialogState extends State<PremiumAppearanceDialog> {
                   Text('4 styles', style: TextStyle(color: _muted, fontSize: 11)),
                 ]),
                 const SizedBox(height: 9),
-                for (final value in PremiumAppearance.exclusiveSkins) themeTile(value, active, dark),
+                for (final value in PremiumAppearance.exclusiveSkins) themeTile(value, active),
                 Padding(padding: const EdgeInsets.symmetric(vertical: 5),
                   child: Text('All 50 pads, sounds and banks stay unchanged.',
                     style: TextStyle(color: _muted, fontSize: 11))),

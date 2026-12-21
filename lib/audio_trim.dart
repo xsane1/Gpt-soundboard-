@@ -132,9 +132,9 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
       ? markerPosition >= 0 && markerPosition <= end - minimum
       : markerPosition >= start + minimum && markerPosition <= total;
   bool get dark => Theme.of(context).brightness == Brightness.dark;
-  Color get blue => dark ? const Color(0xffaab6ed) : const Color(0xff53649d);
-  Color get green => dark ? const Color(0xff72ddb0) : const Color(0xff16805c);
-  Color get red => dark ? const Color(0xffffa2a2) : const Color(0xffbd4141);
+  Color get blue => dark ? const Color(0xffaab6ed) : const Color(0xff435385);
+  Color get green => dark ? const Color(0xff72ddb0) : const Color(0xff0c6040);
+  Color get red => dark ? const Color(0xffffa2a2) : const Color(0xff963039);
 
   @override
   void initState() {
@@ -519,7 +519,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
         Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('Marker · ${trimTime(markerPosition)}',
             maxLines: 1, overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 12, color: dark ? const Color(0xffe0c7ff) : const Color(0xff7143af))),
+            style: TextStyle(fontSize: 12, color: dark ? const Color(0xffe0c7ff) : const Color(0xff63359e))),
           if (waveformLoading) const Text('Loading…', style: TextStyle(fontSize: 10))
           else if (waveform.isEmpty) const Text('Unavailable', style: TextStyle(fontSize: 10))
           else if (total > 120000) const Text('Overview', style: TextStyle(fontSize: 10)),
@@ -674,7 +674,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
     final durationLabel = hours > 0
         ? '${hours} hr ${minutes % 60} min ${seconds} sec'
         : '${minutes} min ${seconds} sec';
-    final cursorColor = dark ? const Color(0xffe0c7ff) : const Color(0xff7143af);
+    final cursorColor = dark ? const Color(0xffe0c7ff) : const Color(0xff63359e);
     Widget readout(String label, String time, String detail, Color color) {
       return Expanded(child: Semantics(
         label: '$label, $time',
@@ -951,7 +951,7 @@ class _TrimWaveformPainter extends CustomPainter {
     final cursor = x(position);
     if (cursor >= 0 && cursor <= width) {
       // A contrasting outline keeps the cursor legible over dense peaks.
-      final cursorColor = dark ? const Color(0xffe0c7ff) : const Color(0xff7143af);
+      final cursorColor = dark ? const Color(0xffe0c7ff) : const Color(0xff63359e);
       final outline = Paint()..color = (dark ? const Color(0xff10131a) : Colors.white)
         ..strokeWidth = 6..strokeCap = StrokeCap.round;
       final paint = Paint()..color = cursorColor..strokeWidth = 3.5..strokeCap = StrokeCap.round;
