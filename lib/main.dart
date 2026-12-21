@@ -3241,40 +3241,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       final action = await showOrchidSheet<String>(
         context: context,
         useSafeArea: true, showDragHandle: true, isScrollControlled: true,
-        builder: (sheetContext) => SafeArea(child: SizedBox(
-          height: MediaQuery.sizeOf(sheetContext).height * .64,
-          child: Column(children: [
-            const Padding(padding: EdgeInsets.all(12),
-              child: Text('PAD BANKS', style: TextStyle(fontWeight: FontWeight.w700, letterSpacing: 1.5))),
-            Expanded(child: ListView.builder(
-              itemCount: banks.length,
-              itemBuilder: (context, i) {
-                final bank = banks[i];
-                final count = List.generate(padsPerBank, (slot) => pads[bank.padKey(slot)]!)
-                    .where((pad) => pad.file != null).length;
-                return ListTile(
-                  leading: Icon(bank.id == currentBankId ? Icons.radio_button_checked : Icons.radio_button_off),
-                  title: Text(bank.name),
-                  subtitle: Text('$count / $padsPerBank sounds'),
-                  trailing: IconButton(
-                    tooltip: 'Share bank',
-                    icon: const Icon(Icons.share_outlined),
-                    onPressed: count == 0 ? null : () => Navigator.pop(sheetContext, 'share:${bank.id}'),
-                  ),
-                  onTap: () => Navigator.pop(sheetContext, 'select:${bank.id}'),
-                );
-              },
-            )),
-            const Divider(height: 1),
-            ListTile(leading: const Icon(Icons.add), title: const Text('Create New Bank'),
-              onTap: () => Navigator.pop(sheetContext, 'add')),
-            ListTile(leading: const Icon(Icons.edit_outlined), title: const Text('Rename current bank'),
-              onTap: () => Navigator.pop(sheetContext, 'rename')),
-            ListTile(leading: const Icon(Icons.delete_outline), title: const Text('Delete current bank'),
-              enabled: banks.length > 1,
-              onTap: banks.length > 1 ? () => Navigator.pop(sheetContext, 'delete') : null),
-          ]),
-        )),
+        builder: (_) => _PadBanksSheet(banks: banks, pads: pads, currentBankId: currentBankId),
       );
       if (!mounted || action == null) return;
       if (action.startsWith('select:')) {
@@ -3703,6 +3670,157 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         }),
       ),
     )));
+  }
+}
+
+class _PadBanksSheet extends StatelessWidget {
+  const _PadBanksSheet({required this.banks, required this.pads, required this.currentBankId});
+  final List<PadBank> banks;
+  final Map<int, Pad> pads;
+  final int currentBankId;
+
+  Widget _bankCard(BuildContext context, PadBank bank) {
+    final p = OrchidPalette.of(context);
+    final selected = bank.id == currentBankId;
+    final count = List.generate(padsPerBank, (slot) => pads[bank.padKey(slot)])
+        .where((pad) => pad?.file != null).length;
+    final border = selected ? p.primary : p.line.withAlpha(175);
+    final radius = BorderRadius.circular(15);
+    return Padding(padding: const EdgeInsets.only(bottom: 9), child: DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
+          colors: selected ? const [Color(0xfff9f2ff), Color(0xffe1d2f0)] : [p.panel, p.surface]),
+        border: Border.all(color: border, width: selected ? 1.5 : 1),
+        borderRadius: radius,
+        boxShadow: selected ? [BoxShadow(color: p.shadow, blurRadius: 8, offset: const Offset(0, 3))] : null,
+      ),
+      child: Material(color: Colors.transparent, borderRadius: radius, clipBehavior: Clip.antiAlias,
+        child: Row(children: [
+          Expanded(child: Semantics(selected: selected, button: true,
+            child: InkWell(onTap: () => Navigator.pop(context, 'select:${bank.id}'),
+              child: Padding(padding: const EdgeInsets.fromLTRB(11, 12, 8, 12),
+                child: Row(children: [
+                  Container(width: 42, height: 42, decoration: BoxDecoration(
+                    gradient: selected ? p.actionGradient : null,
+                    color: selected ? null : p.panelAlt,
+                    borderRadius: BorderRadius.circular(11),
+                    border: selected ? null : Border.all(color: p.line.withAlpha(150))),
+                    child: Icon(selected ? Icons.check_rounded : Icons.folder_outlined,
+                      color: selected ? p.onPrimary : p.primary, size: 24)),
+                  const SizedBox(width: 11),
+                  Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(bank.name, maxLines: 2, overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: p.ink, fontSize: 16, fontWeight: FontWeight.w800)),
+                    const SizedBox(height: 4),
+                    Text('$count / $padsPerBank sounds${selected ? ' · Selected' : ''}',
+                      style: TextStyle(color: selected ? p.primary : p.muted, fontSize: 12,
+                        fontWeight: selected ? FontWeight.w700 : FontWeight.w500)),
+                    const SizedBox(height: 7),
+                    ClipRRect(borderRadius: BorderRadius.circular(5),
+                      child: LinearProgressIndicator(value: count / padsPerBank,
+                        minHeight: 4, color: p.primary, backgroundColor: p.line.withAlpha(55))),
+                  ])),
+                ]),
+              ),
+            ),
+          )),
+          Padding(padding: const EdgeInsets.only(right: 5), child: IconButton(
+            tooltip: 'Share bank',
+            style: IconButton.styleFrom(
+              foregroundColor: p.primary, disabledForegroundColor: p.line.withAlpha(140),
+              backgroundColor: count > 0 ? p.panelAlt : Colors.transparent),
+            icon: const Icon(Icons.share_outlined, size: 22),
+            onPressed: count == 0 ? null : () => Navigator.pop(context, 'share:${bank.id}'),
+          )),
+        ]),
+      ),
+    ));
+  }
+
+  Widget _actions(BuildContext context) {
+    final p = OrchidPalette.of(context);
+    const danger = Color(0xff963039);
+    Widget action({required String label, required IconData icon, required Color color,
+        required VoidCallback? onPressed}) => OutlinedButton.icon(
+      style: OutlinedButton.styleFrom(
+        foregroundColor: color, backgroundColor: p.panel,
+        disabledForegroundColor: p.line, side: BorderSide(color: onPressed == null ? p.line.withAlpha(120) : color.withAlpha(155)),
+        minimumSize: const Size(0, 46),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
+        textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+      onPressed: onPressed, icon: Icon(icon, size: 18), label: Text(label));
+    final rename = action(label: 'Rename', icon: Icons.edit_outlined,
+      color: p.primary, onPressed: () => Navigator.pop(context, 'rename'));
+    final delete = action(label: 'Delete', icon: Icons.delete_outline,
+      color: danger, onPressed: banks.length > 1 ? () => Navigator.pop(context, 'delete') : null);
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      DecoratedBox(decoration: BoxDecoration(gradient: p.actionGradient,
+        borderRadius: BorderRadius.circular(12),
+        boxShadow: [BoxShadow(color: p.shadow, blurRadius: 8, offset: const Offset(0, 3))]),
+        child: FilledButton.icon(
+          onPressed: () => Navigator.pop(context, 'add'),
+          style: FilledButton.styleFrom(backgroundColor: Colors.transparent,
+            foregroundColor: p.onPrimary, elevation: 0, shadowColor: Colors.transparent,
+            minimumSize: const Size(0, 50),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
+          icon: const Icon(Icons.add_rounded, size: 22),
+          label: const Text('Create New Bank', style: TextStyle(fontWeight: FontWeight.w800)))),
+      const SizedBox(height: 9),
+      Text('Current bank', style: TextStyle(color: p.muted, fontSize: 12,
+        fontWeight: FontWeight.w600)),
+      const SizedBox(height: 5),
+      LayoutBuilder(builder: (context, limits) {
+        if (limits.maxWidth < 250 || MediaQuery.textScalerOf(context).scale(1) > 1.4) {
+          return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            rename, const SizedBox(height: 6), delete,
+          ]);
+        }
+        return Row(children: [
+          Expanded(child: rename), const SizedBox(width: 9), Expanded(child: delete),
+        ]);
+      }),
+    ]);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = OrchidPalette.of(context);
+    return SafeArea(child: ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .8),
+      child: Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
+        child: LayoutBuilder(builder: (context, bounds) {
+          final header = Padding(padding: const EdgeInsets.only(bottom: 14), child: Row(children: [
+            Container(width: 40, height: 40, decoration: BoxDecoration(
+              gradient: p.actionGradient, borderRadius: BorderRadius.circular(11)),
+              child: Icon(Icons.folder_copy_outlined, color: p.onPrimary, size: 22)),
+            const SizedBox(width: 11),
+            Expanded(child: Text('Pad Banks', style: TextStyle(color: p.ink,
+              fontSize: 22, fontWeight: FontWeight.w800))),
+            IconButton(tooltip: 'Close', icon: Icon(Icons.close, color: p.muted),
+              onPressed: () => Navigator.pop(context)),
+          ]));
+          final actions = _actions(context);
+          // Keep both the list and controls accessible in small viewports
+          // or large accessibility text sizes, without compressing labels.
+          if (bounds.maxHeight < MediaQuery.textScalerOf(context).scale(300)) {
+            return ListView.builder(shrinkWrap: true, padding: EdgeInsets.zero,
+              itemCount: banks.length + 2, itemBuilder: (context, index) =>
+                index == 0 ? header : index == banks.length + 1
+                  ? Padding(padding: const EdgeInsets.only(top: 10), child: actions)
+                  : _bankCard(context, banks[index - 1]));
+          }
+          return Column(mainAxisSize: MainAxisSize.min, children: [
+            header,
+            Flexible(child: ListView.builder(shrinkWrap: true, primary: false,
+              padding: EdgeInsets.zero, itemCount: banks.length,
+              itemBuilder: (context, index) => _bankCard(context, banks[index]))),
+            const SizedBox(height: 10),
+            actions,
+          ]);
+        }),
+      ),
+    ));
   }
 }
 
