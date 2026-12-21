@@ -245,10 +245,15 @@ class StudioPadFace extends StatelessWidget {
         child: RepaintBoundary(child: CustomPaint(
           painter: _StudioDiscPainter(assigned: assigned, playing: playing,
             travel: travel, light: light, pulse: pulse),
-          child: Center(child: assigned ? FittedBox(fit: BoxFit.scaleDown,
-            child: Padding(padding: const EdgeInsets.all(18), child: Text(_roman(number),
-              style: const TextStyle(fontFamily: 'Roboto', fontSize: 17, height: 1,
-                fontWeight: FontWeight.w700, color: Color(0xff616c59))))) : const SizedBox.shrink()),
+          // Only the lettering physically printed on the ivory cap follows its
+          // press. The LED housing, pad ID and song label remain stationary.
+          child: Center(child: assigned ? Transform.translate(
+            offset: Offset(0, .6 * travel),
+            child: Transform.scale(scale: 1 - .035 * travel,
+              child: FittedBox(fit: BoxFit.scaleDown,
+                child: Padding(padding: const EdgeInsets.all(18), child: Text(_roman(number),
+                  style: const TextStyle(fontFamily: 'Roboto', fontSize: 17, height: 1,
+                    fontWeight: FontWeight.w700, color: Color(0xff616c59))))))) : const SizedBox.shrink()),
         )),
       ))),
       const SizedBox(height: 5),
@@ -299,21 +304,43 @@ class _StudioDiscPainter extends CustomPainter {
     } else {
       canvas.drawCircle(c, ringOuter - .5, p..color = const Color(0xff303b36));
     }
-    final center = c.translate(0, travel * 1.6);
-    final cap = Rect.fromCircle(center: center, radius: buttonR);
-    canvas.drawCircle(c.translate(0, 1.5), buttonR, p..color = const Color(0xff141a1d));
+    // Fixed inner socket keeps the LED's inner edge exactly the same.
+    // Only the assigned ivory actuator recedes into this socket on a touch.
+    // Empty dark caps and the exterior hardware never move or flash.
+    final press = assigned ? travel.clamp(0.0, 1.0).toDouble() : 0.0;
+    final socket = Rect.fromCircle(center: c, radius: buttonR);
+    canvas.drawCircle(c, buttonR, p..color = const Color(0xff141a1d));
+    canvas.save();
+    canvas.clipPath(Path()..addOval(socket));
+    final capRadius = buttonR * (1 - .045 * press);
+    final center = c.translate(0, math.min(.6, buttonR * .025) * press);
+    final cap = Rect.fromCircle(center: center, radius: capRadius);
     final colors = assigned
-      ? [Color.lerp(const Color(0xffe3e5dd), const Color(0xffd4d9d1), travel)!,
-         const Color(0xffc4c7bd), const Color(0xffadafa5)]
+      ? [Color.lerp(const Color(0xffe3e5dd), const Color(0xffa3aaa1), press)!,
+         Color.lerp(const Color(0xffc4c7bd), const Color(0xffb4b9af), press)!,
+         Color.lerp(const Color(0xffadafa5), const Color(0xffd0d4c9), press)!]
       : const [Color(0xff777f81), Color(0xff505a5e), Color(0xff394448)];
-    canvas.drawCircle(center, buttonR, p..shader = LinearGradient(
-      begin: Alignment.topLeft, end: Alignment.bottomRight, colors: colors,
+    canvas.drawCircle(center, capRadius, p..shader = LinearGradient(
+      begin: Alignment.lerp(Alignment.topLeft, Alignment.topCenter, press)!,
+      end: Alignment.lerp(Alignment.bottomRight, Alignment.bottomCenter, press)!, colors: colors,
       stops: const [0, .55, 1]).createShader(cap));
     p.shader = null;
-    canvas.drawCircle(center, buttonR - .35, p..style = PaintingStyle.stroke
+    canvas.drawCircle(center, capRadius - .35, p..style = PaintingStyle.stroke
       ..strokeWidth = .7..color = assigned ? const Color(0xffb4b8af) : const Color(0xff606c70));
-    canvas.drawCircle(center, buttonR * .72, p..strokeWidth = .5
+    canvas.drawCircle(center, capRadius * .72, p..strokeWidth = .5
       ..color = const Color(0x22ffffff));
+    if (press > 0) {
+      // Inset shade inside the cap, not a shadow or ripple over the LED ring.
+      canvas.save();
+      canvas.clipPath(Path()..addOval(cap));
+      canvas.drawArc(cap.deflate(.25), math.pi * 1.08, math.pi * .84, false,
+        Paint()..style = PaintingStyle.stroke..strokeWidth = 2.2
+          ..strokeCap = StrokeCap.round
+          ..color = const Color(0xff303b33).withValues(alpha: .62 * press)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 1));
+      canvas.restore();
+    }
+    canvas.restore();
     canvas.restore();
   }
 
