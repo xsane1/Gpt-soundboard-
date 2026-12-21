@@ -4,7 +4,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/foundation.dart' show compute;
+import 'package:flutter/foundation.dart' show ValueListenable, compute;
 import 'package:flutter/services.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 import 'package:just_audio/just_audio.dart';
@@ -427,6 +427,11 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   bool adsAllowed = false;
   // Consent and the remote switch are independent gates.
   bool remoteAdsEnabled = false;
+  final _padBannerPermission = ValueNotifier<bool>(false);
+  void _syncPadBannerPermission() {
+    _padBannerPermission.value = Platform.isAndroid && adsAllowed &&
+        remoteAdsEnabled && !subscription.adFree;
+  }
   bool rewardedEnabled = true;
   static const int premiumHours = PremiumReward.hoursPerAd;
   int premiumUntil = 0, premiumRewardCount = 0;
@@ -679,6 +684,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
 
   void _subscriptionChanged() {
     if (!mounted) return;
+    _syncPadBannerPermission();
     if (subscription.adFree) PremiumReward.clear();
     setState(() {
       premiumSession = premiumTimeValid || (premiumSession && !audioIdle);
@@ -882,6 +888,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
           });
           if (!rewardedEnabled) PremiumReward.clear();
         }
+        _syncPadBannerPermission();
       }, onError: (Object _) {
         // Keep the last known decision, including OFF, if the channel fails.
       });
@@ -931,9 +938,13 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         adsAllowed = allowed;
         privacyRequired = required;
       });
+      if (mounted) _syncPadBannerPermission();
       if (!allowed) PremiumReward.clear();
     } catch (_) {
-      if (mounted) setState(() => adsAllowed = false);
+      if (mounted) {
+        setState(() => adsAllowed = false);
+        _syncPadBannerPermission();
+      }
       PremiumReward.clear();
     }
   }
@@ -1290,6 +1301,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       } else if (action == 'choices') {
         if (!Platform.isAndroid) return;
         setState(() => adsAllowed = false);
+        _syncPadBannerPermission();
         PremiumReward.clear();
         final dismissed = Completer<void>();
         await ConsentForm.showPrivacyOptionsForm((error) {
@@ -2821,21 +2833,42 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     }
 
     var openingTrim = false, openingEffects = false;
+    // Reserve only for a free, consented editor session. A late ad response
+    // or permission change must not insert space above a tapped control.
+    final reserveEditorBanner = _padBannerPermission.value;
     final action = await showModalBottomSheet<String>(
       context: context,
       useSafeArea: true,
       isScrollControlled: true,
       showDragHandle: true,
       builder: (context) => StatefulBuilder(builder: (context, update) {
-        return SafeArea(child: Padding(
-          padding: EdgeInsets.fromLTRB(24, 8, 24, 24 + MediaQuery.viewInsetsOf(context).bottom),
-          child: SingleChildScrollView(child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('Pad ${(index % padsPerBank + 1).toString().padLeft(2, '0')}', style: Theme.of(context).textTheme.titleLarge),
-              const SizedBox(height: 16),
-              TextField(controller: controller, decoration: const InputDecoration(labelText: 'Sound name'), maxLength: 36),
+        return SafeArea(child: LayoutBuilder(builder: (context, viewport) {
+          final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+          final reserve = reserveEditorBanner && keyboard == 0 &&
+              viewport.maxWidth >= _PadEditorBannerHeader.minWidth &&
+              viewport.maxHeight >= _PadEditorBannerHeader.minHeight;
+          Widget title() => Text('Pad ${(index % padsPerBank + 1).toString().padLeft(2, '0')}',
+            style: Theme.of(context).textTheme.titleLarge);
+          return Padding(
+            padding: EdgeInsets.only(top: 8, bottom: 24 + keyboard),
+            child: Column(mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                // Only the form scrolls. Its controls cannot pass behind
+                // the fixed ad header or its untappable clearance.
+                if (reserve) ...[
+                  Padding(padding: const EdgeInsets.symmetric(horizontal: 24), child: title()),
+                  _PadEditorBannerHeader(permission: _padBannerPermission,
+                    blocked: openingTrim || openingEffects),
+                ],
+                Flexible(key: const ValueKey('pad-editor-form'), child: SingleChildScrollView(
+                  padding: const EdgeInsets.symmetric(horizontal: 24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+              if (!reserve) ...[title(), const SizedBox(height: 16)],
+              TextField(key: const ValueKey('pad-editor-sound-name'), controller: controller,
+                decoration: const InputDecoration(labelText: 'Sound name'), maxLength: 36),
               const SizedBox(height: 8),
               const Text('Pad light colour'),
               const SizedBox(height: 12),
@@ -2878,7 +2911,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                        return;
                      }
                      if (openingEffects) return;
-                     openingEffects = true;
+                     update(() => openingEffects = true);
                      final preview = _EffectPreviewSession(index, stopEpoch);
                      previewEpoch = stopEpoch;
                      final beforeDialog = effects;
@@ -2918,7 +2951,8 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                        }
                      } finally {
                        await _finishEffectPreview(preview);
-                       openingEffects = false;
+                       if (context.mounted) update(() => openingEffects = false);
+                       else openingEffects = false;
                      }
                    }),
                if (pad.file != null)
@@ -2932,7 +2966,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () async {
                     if (openingTrim) return;
-                    openingTrim = true;
+                    update(() => openingTrim = true);
                     try {
                       final file = pad.file;
                       if (file == null || !await validateAudioFile(file)) {
@@ -2955,7 +2989,8 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                     } catch (_) {
                       message('Unable to open audio trim.');
                     } finally {
-                      openingTrim = false;
+                      if (context.mounted) update(() => openingTrim = false);
+                      else openingTrim = false;
                     }
                   },
                 ),
@@ -2966,9 +3001,13 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
               ]),
               if (pad.file != null)
                 Center(child: TextButton(onPressed: () => Navigator.pop(context, 'remove'), child: const Text('Remove audio'))),
-            ],
-          )),
-        ));
+                    ],
+                  ),
+                )),
+              ],
+            ),
+          );
+        }));
       }),
     );
     final name = controller.text.trim();
@@ -3393,6 +3432,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     _mediaGuarded.clear();
     premiumTimer?.cancel();
     subscription.removeListener(_subscriptionChanged);
+    _padBannerPermission.dispose();
     subscription.dispose();
     PremiumReward.clear();
     unawaited(premiumAudio.releaseAll());
@@ -3423,16 +3463,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
           final minBoardHeight = flight ? 360.0 : 300.0;
           final shortWindow = viewport.maxHeight < minBoardHeight;
           final boardWidth = viewport.maxWidth.clamp(0.0, 620.0).toDouble();
-          // The fixed, non-interactive ad footer shares the outer hardware
-          // chassis, but remains separated from the playable pad grid.
-          // Allow for the chassis border and padding around the 320 dp ad.
-          // Confirmed membership alone removes the ad footer. At expiry the
-          // ordinary reserved banner space returns before an ad request, so
-          // subsequent banner callbacks never resize the playable pad grid.
-          final reserveBanner = !subscription.active && Platform.isAndroid &&
-              viewport.maxHeight >= _BankBannerPlacement.minViewportHeight &&
-              boardWidth >= (flight ? 348 : 340);
-          final enableBanner = adsAllowed && remoteAdsEnabled && !subscription.adFree;
+          // The performance surface has no banner or reserved ad footer.
           final boardHeight = shortWindow ? minBoardHeight : viewport.maxHeight;
           final board = SizedBox(
             height: boardHeight,
@@ -3630,7 +3661,6 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
             if (premiumSession || subscription.active)
               PremiumAccessStatus(expires: DateTime.fromMillisecondsSinceEpoch(premiumUntil),
                 metal: metal || flight, subscribed: subscription.active),
-            if (reserveBanner) _BankBannerPlacement(enabled: enableBanner, showAd: ready),
           ])),
           ),
         ),
@@ -3749,67 +3779,77 @@ class _BoardSearchDialogState extends State<_BoardSearchDialog> {
   }
 }
 
-// Fixed banner below the pad grid inside the outer chassis.
-// Switching banks does not recreate it.
-class _BankBannerPlacement extends StatelessWidget {
-  const _BankBannerPlacement({required this.enabled, required this.showAd});
-  final bool enabled;
-  final bool showAd;
-  // Non-interactive clearance shared by every board skin. Keep it fixed
-  // while an ad loads/fails, and omit the whole footer in short windows.
-  static const double gapAbove = 48;
-  static const double gapBelow = 24;
+// Only the pad editor has a banner. Keep the ad slot outside the scrolling
+// controls and keep the space unchanged during load/failure or nested dialogs.
+class _PadEditorBannerHeader extends StatelessWidget {
+  const _PadEditorBannerHeader({required this.permission, required this.blocked});
+  final ValueListenable<bool> permission;
+  final bool blocked;
+  static const double minWidth = 344; // 320 dp ad plus side clearance.
+  static const double minHeight = 520; // Leave enough room for the editor.
+  static const double gapAbove = 24;
+  static const double gapBelow = 48;
   static const double adHeight = 50;
-  static const double footerHeight = gapAbove + adHeight + gapBelow;
-  // Preserve the previous minimum playable area (440 - 98 dp).
-  static const double minViewportHeight = 342 + footerHeight;
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      height: footerHeight,
-      child: Column(
-        children: [
-          const SizedBox(height: gapAbove),
-          // Start loading while the saved board is still initializing.
-          // Do not attach the ad view until the board is ready.
-          if (enabled) _BoardBanner(showAd: showAd)
-          else const SizedBox(height: adHeight),
-          const SizedBox(height: gapBelow),
-        ],
-      ),
-    );
+    final route = ModalRoute.of(context);
+    final animation = route?.animation;
+    return SizedBox(height: gapAbove + adHeight + gapBelow, child: Column(
+      children: [
+        const SizedBox(height: gapAbove),
+        SizedBox(height: adHeight, child: ValueListenableBuilder<bool>(
+          valueListenable: permission,
+          builder: (context, allowed, child) {
+            if (!allowed || blocked || route == null || animation == null) {
+              return const SizedBox.shrink();
+            }
+            bool canRequest() => permission.value && !blocked &&
+                route.isCurrent && animation.status == AnimationStatus.completed;
+            // Wait for the editor to settle; remove the ad if another route
+            // (trim, EQ, or a prompt) covers it.
+            return AnimatedBuilder(animation: animation, builder: (context, child) =>
+              canRequest() ? _PadEditorBanner(allowed: canRequest) : const SizedBox.shrink());
+          },
+        )),
+        const SizedBox(height: gapBelow),
+      ],
+    ));
   }
 }
 
-class _BoardBanner extends StatefulWidget {
-  const _BoardBanner({required this.showAd});
-  final bool showAd;
-
+class _PadEditorBanner extends StatefulWidget {
+  const _PadEditorBanner({required this.allowed});
+  final bool Function() allowed;
   @override
-  State<_BoardBanner> createState() => _BoardBannerState();
+  State<_PadEditorBanner> createState() => _PadEditorBannerState();
 }
 
-class _BoardBannerState extends State<_BoardBanner> with WidgetsBindingObserver {
-  // Production ID is injected by the existing signed Play build workflow.
+class _PadEditorBannerState extends State<_PadEditorBanner> with WidgetsBindingObserver {
   static const _productionBannerId = String.fromEnvironment('ADMOB_BANNER_ID');
   static const _testBannerId = 'ca-app-pub-3940256099942544/6300978111';
   static const _retryDelays = <int>[60, 120, 240];
+  static const _freshRequestGapMs = 60000;
+  // Opening different pads or returning from a child editor must not create
+  // a fresh retry cycle. Share the monotonic request gate across this process.
+  static final _requestClock = Stopwatch()..start();
+  static int _nextRequestAt = 0;
+  static int _failures = 0;
   static Future<InitializationStatus>? _initialization;
   BannerAd? _banner;
   bool _loaded = false;
   bool _requesting = false;
   Timer? _retry;
-  int _failures = 0;
-  DateTime? _lastFailure;
+
   bool get _foreground => WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed ||
       WidgetsBinding.instance.lifecycleState == null;
+  bool get _eligible => mounted && _foreground && widget.allowed();
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    if (_foreground) unawaited(_load());
+    _schedule(allowNewCycle: true);
   }
 
   @override
@@ -3817,30 +3857,30 @@ class _BoardBannerState extends State<_BoardBanner> with WidgetsBindingObserver 
     if (state != AppLifecycleState.resumed) {
       _retry?.cancel();
       _retry = null;
-    } else if (!_loaded && _banner == null && !_requesting) {
-      // After the bounded retries, allow a new cycle only on a later resume.
-      if (_failures > _retryDelays.length &&
-          _lastFailure != null &&
-          DateTime.now().difference(_lastFailure!) >= const Duration(minutes: 5)) {
-        _failures = 0;
-      }
-      if (_failures == 0) {
-        unawaited(_load());
-      } else {
-        _scheduleRetry();
-      }
+    } else {
+      _schedule(allowNewCycle: true);
     }
+    if (mounted) setState(() {});
   }
 
-  void _scheduleRetry() {
-    if (!mounted || !_foreground || _loaded || _banner != null ||
-        _requesting || _retry != null || _failures == 0 ||
-        _failures > _retryDelays.length) return;
-    // Only failed loads are retried. Successful banners use SDK refresh.
-    _retry = Timer(Duration(seconds: _retryDelays[_failures - 1]), () {
-      _retry = null;
-      if (mounted && _foreground) unawaited(_load());
-    });
+  void _schedule({bool allowNewCycle = false}) {
+    if (!_eligible || _loaded || _banner != null || _requesting || _retry != null) return;
+    final now = _requestClock.elapsedMilliseconds;
+    if (_failures > _retryDelays.length) {
+      // Exhaustion stays across rapid opens. Start again only after a
+      // five-minute cooldown and a later editor entry or app resume.
+      if (!allowNewCycle || now < _nextRequestAt) return;
+      _failures = 0;
+    }
+    final wait = _nextRequestAt - now;
+    if (wait > 0) {
+      _retry = Timer(Duration(milliseconds: wait), () {
+        _retry = null;
+        if (_eligible) _schedule();
+      });
+    } else {
+      unawaited(_load());
+    }
   }
 
   void _failed(BannerAd? banner, Object error) {
@@ -3849,7 +3889,9 @@ class _BoardBannerState extends State<_BoardBanner> with WidgetsBindingObserver 
     final wasLoaded = _loaded;
     _banner = null;
     _failures++;
-    _lastFailure = DateTime.now();
+    final seconds = _failures > _retryDelays.length ? 300 : _retryDelays[_failures - 1];
+    _nextRequestAt = math.max(_nextRequestAt,
+      _requestClock.elapsedMilliseconds + seconds * 1000);
     setState(() => _loaded = false);
     if (banner != null) {
       if (wasLoaded) {
@@ -3858,29 +3900,25 @@ class _BoardBannerState extends State<_BoardBanner> with WidgetsBindingObserver 
         unawaited(banner.dispose());
       }
     }
-    _scheduleRetry();
+    _schedule();
   }
 
   Future<void> _load() async {
-    if (!mounted || !_foreground || _requesting || _banner != null ||
-        _failures > _retryDelays.length) return;
+    if (!_eligible || _requesting || _banner != null ||
+        _failures > _retryDelays.length || _requestClock.elapsedMilliseconds < _nextRequestAt) return;
     _requesting = true;
-    final startup = Stopwatch()..start();
     try {
-      // Never initialize the SDK or request ads without UMP permission.
-      if (!await ConsentInformation.instance.canRequestAds()) return;
-      if (!mounted || !_foreground) return;
+      if (!await ConsentInformation.instance.canRequestAds() || !_eligible) return;
       try {
         await (_initialization ??= MobileAds.instance.initialize());
       } catch (_) {
         _initialization = null;
         rethrow;
       }
-      if (!mounted || !_foreground) return;
-      if (!await ConsentInformation.instance.canRequestAds()) return;
-      if (!mounted || !_foreground) return;
-      debugPrint('Soundboard ad setup: ${startup.elapsedMilliseconds} ms');
-      final response = Stopwatch()..start();
+      if (!_eligible || !await ConsentInformation.instance.canRequestAds() || !_eligible) return;
+      final now = _requestClock.elapsedMilliseconds;
+      if (now < _nextRequestAt) return;
+      _nextRequestAt = now + _freshRequestGapMs;
       final banner = BannerAd(
         adUnitId: _productionBannerId.isNotEmpty ? _productionBannerId : _testBannerId,
         size: AdSize.banner,
@@ -3888,11 +3926,12 @@ class _BoardBannerState extends State<_BoardBanner> with WidgetsBindingObserver 
         listener: BannerAdListener(
           onAdLoaded: (ad) {
             if (!mounted || !identical(_banner, ad)) return;
-            if (!_loaded) debugPrint('Soundboard banner response: ${response.elapsedMilliseconds} ms');
             _retry?.cancel();
             _retry = null;
             _failures = 0;
-            _lastFailure = null;
+            // Also respect the interval after an SDK-managed refresh.
+            _nextRequestAt = math.max(_nextRequestAt,
+              _requestClock.elapsedMilliseconds + _freshRequestGapMs);
             setState(() => _loaded = true);
           },
           onAdFailedToLoad: (ad, error) {
@@ -3906,7 +3945,9 @@ class _BoardBannerState extends State<_BoardBanner> with WidgetsBindingObserver 
       if (mounted) _failed(_banner, error);
     } finally {
       _requesting = false;
-      if (mounted && !_loaded && _banner == null) _scheduleRetry();
+      if (mounted && !_loaded && _banner == null && _eligible && _failures > 0) {
+        _schedule();
+      }
     }
   }
 
@@ -3924,14 +3965,11 @@ class _BoardBannerState extends State<_BoardBanner> with WidgetsBindingObserver 
   @override
   Widget build(BuildContext context) {
     final banner = _banner;
-    return SizedBox(
-      height: 50,
-      child: Center(
-        child: widget.showAd && _loaded && banner != null
-          ? SizedBox(width: 320, height: 50, child: AdWidget(ad: banner))
-          : const SizedBox.shrink(),
-      ),
-    );
+    return SizedBox(height: _PadEditorBannerHeader.adHeight, child: Center(
+      child: _eligible && _loaded && banner != null
+        ? SizedBox(width: 320, height: _PadEditorBannerHeader.adHeight, child: AdWidget(ad: banner))
+        : const SizedBox.shrink(),
+    ));
   }
 }
 
