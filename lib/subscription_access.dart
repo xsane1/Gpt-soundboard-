@@ -610,46 +610,167 @@ class _MembershipInfoRow extends StatelessWidget {
   ]);
 }
 
-enum PremiumEntry { rewarded, access }
-
-class SubscriptionPlansDialog extends StatefulWidget {
-  const SubscriptionPlansDialog({super.key, required this.subscription,
-    required this.rewardedActive, required this.rewardedAvailable, required this.hours,
-    required this.onManage});
+// Compact paid plans for the common Settings sheet in every board theme.
+// Prices come from the queried Play base plan, never a guessed/test price.
+class SettingsSubscriptionPlans extends StatefulWidget {
+  const SettingsSubscriptionPlans({super.key, required this.subscription, required this.onManage});
   final SubscriptionAccess subscription;
-  final bool rewardedActive, rewardedAvailable;
-  final int hours;
   final VoidCallback onManage;
-  @override State<SubscriptionPlansDialog> createState() => _SubscriptionPlansDialogState();
+  @override State<SettingsSubscriptionPlans> createState() => _SettingsSubscriptionPlansState();
 }
 
-class _SubscriptionPlansDialogState extends State<SubscriptionPlansDialog> {
-  late bool _lastActive;
+class _SettingsSubscriptionPlansState extends State<SettingsSubscriptionPlans> {
+  static const _gold = Color(0xffffd700);
+  static const _ink = Color(0xfff7f7fa);
+  static const _muted = Color(0xffc4c4cd);
+  static const _line = Color(0xff514525);
+
+  bool _requestedPlans = false;
+
   @override void initState() {
     super.initState();
-    _lastActive = widget.subscription.active;
-    widget.subscription.addListener(_onMembershipChange);
-    if (!_lastActive) _loadPlansAfterFrame();
+    widget.subscription.addListener(_maybeLoadPlans);
+    _maybeLoadPlans();
   }
-  void _loadPlansAfterFrame() {
+
+  // If Settings opens while Play is verifying an existing purchase, wait
+  // for that check rather than interrupting it. Reuse already loaded prices.
+  void _maybeLoadPlans() {
+    final s = widget.subscription;
+    if (!mounted || _requestedPlans || !s.configured || s.active ||
+        s.checkingOwned || s.purchasing) return;
+    _requestedPlans = true;
+    if (s.loadingPlans || (s.plans.containsKey(SubscriptionAccess.monthly) &&
+        s.plans.containsKey(SubscriptionAccess.yearly))) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && !widget.subscription.active) unawaited(widget.subscription.loadPlans());
+      if (!mounted || s.active) return;
+      if (s.checkingOwned || s.purchasing) {
+        _requestedPlans = false;
+        return; // The next subscription state notification retries.
+      }
+      unawaited(s.loadPlans());
     });
   }
-  void _onMembershipChange() {
-    final active = widget.subscription.active;
-    if (_lastActive && !active) _loadPlansAfterFrame();
-    _lastActive = active;
-  }
+
   @override void dispose() {
-    widget.subscription.removeListener(_onMembershipChange);
+    widget.subscription.removeListener(_maybeLoadPlans);
     super.dispose();
   }
+
+  Widget _plan(String id, String label, String period) {
+    final s = widget.subscription;
+    final plan = s.plans[id];
+    final enabled = s.configured && plan != null && !s.active &&
+        !s.loadingPlans && !s.checkingOwned && !s.purchasing;
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(color: const Color(0xff1c1b19),
+        borderRadius: BorderRadius.circular(11), border: Border.all(color: _line)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text(label, style: const TextStyle(color: _ink, fontSize: 13, fontWeight: FontWeight.w700)),
+        const SizedBox(height: 6),
+        FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft,
+          child: Text(plan?.price ?? '—', maxLines: 1,
+            style: const TextStyle(color: _gold, fontSize: 25, fontWeight: FontWeight.w800))),
+        Text('per $period', style: const TextStyle(color: _muted, fontSize: 11)),
+        const SizedBox(height: 9),
+        FilledButton(
+          style: FilledButton.styleFrom(
+            backgroundColor: _gold, foregroundColor: const Color(0xff151106),
+            disabledBackgroundColor: const Color(0xff333237), disabledForegroundColor: _muted,
+            minimumSize: const Size(0, 42), padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 8),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+            textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+          onPressed: enabled ? () => unawaited(s.buy(id)) : null,
+          child: Text(s.loadingPlans ? 'Loading…' : plan == null ? 'Unavailable' : 'Subscribe',
+            textAlign: TextAlign.center)),
+      ]),
+    );
+  }
+
   @override Widget build(BuildContext context) {
     final s = widget.subscription;
+    final working = s.loadingPlans || s.checkingOwned || s.purchasing;
+    return Container(
+      padding: const EdgeInsets.all(13),
+      decoration: BoxDecoration(
+        color: const Color(0xff111113),
+        borderRadius: BorderRadius.circular(15),
+        border: Border.all(color: const Color(0xff8f7426)),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        const Row(children: [
+          Icon(Icons.workspace_premium_outlined, color: _gold, size: 21),
+          SizedBox(width: 7),
+          Expanded(child: Text('Premium Membership', style: TextStyle(color: _ink,
+            fontSize: 17, fontWeight: FontWeight.w800))),
+        ]),
+        const SizedBox(height: 6),
+        const Text('All premium tools · No ads', style: TextStyle(color: _muted, fontSize: 12)),
+        const SizedBox(height: 10),
+        LayoutBuilder(builder: (context, limits) {
+          final monthly = _plan(SubscriptionAccess.monthly, 'Monthly', 'month');
+          final yearly = _plan(SubscriptionAccess.yearly, 'Yearly', 'year');
+          if (limits.maxWidth < 240 || MediaQuery.textScalerOf(context).scale(1) > 1.25) {
+            return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              monthly, const SizedBox(height: 8), yearly,
+            ]);
+          }
+          return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Expanded(child: monthly), const SizedBox(width: 8), Expanded(child: yearly),
+          ]);
+        }),
+        const SizedBox(height: 8),
+        if (!s.configured)
+          const Text('Paid subscriptions are not available in this test build.',
+            style: TextStyle(color: _muted, fontSize: 12))
+        else ...[
+          const Text('Auto-renews until cancelled in Google Play.',
+            style: TextStyle(color: _muted, fontSize: 11, height: 1.35)),
+          Wrap(alignment: WrapAlignment.center, spacing: 2, runSpacing: 0, children: [
+            TextButton.icon(onPressed: working ? null : () {
+                unawaited(s.refresh(again: true));
+                unawaited(s.loadPlans());
+              },
+              style: TextButton.styleFrom(foregroundColor: _gold, disabledForegroundColor: _muted,
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                textStyle: const TextStyle(fontSize: 11)),
+              icon: const Icon(Icons.refresh_rounded, size: 15),
+              label: const Text('Restore purchases')),
+            TextButton(onPressed: widget.onManage,
+              style: TextButton.styleFrom(foregroundColor: _gold,
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                textStyle: const TextStyle(fontSize: 11)),
+              child: const Text('Manage in Google Play')),
+          ]),
+        ],
+        if (working)
+          const Padding(padding: EdgeInsets.symmetric(vertical: 5),
+            child: LinearProgressIndicator(color: _gold, backgroundColor: _line)),
+        if (s.configured && s.status != null)
+          Padding(padding: const EdgeInsets.only(top: 4),
+            child: Text(s.status!, style: const TextStyle(color: _gold, fontSize: 12, height: 1.35))),
+      ]),
+    );
+  }
+}
+
+// Paid membership details are separate from the direct Settings checkout.
+class SubscriptionDetailsDialog extends StatelessWidget {
+  const SubscriptionDetailsDialog({super.key, required this.subscription, required this.onManage});
+  final SubscriptionAccess subscription;
+  final VoidCallback onManage;
+
+  @override Widget build(BuildContext context) {
+    final s = subscription;
     return AnimatedBuilder(animation: s, builder: (context, _) {
-      if (s.active) {
-        // A paying member never sees the purchase/upsell UI.
+      if (!s.active) {
+        return AlertDialog(
+          title: const Text('Membership not active'),
+          content: const Text('Open Settings to choose a plan or restore purchases.'),
+          actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close'))],
+        );
+      }
         return Dialog(
           insetPadding: const EdgeInsets.symmetric(horizontal: 13, vertical: 15),
           backgroundColor: const Color(0xff080809),
@@ -668,8 +789,8 @@ class _SubscriptionPlansDialogState extends State<SubscriptionPlansDialog> {
                 ]),
                 const SizedBox(height: 12),
                 PremiumMembershipCard(subscription: s, compact: false,
-                  onTools: () => Navigator.pop(context, PremiumEntry.access),
-                  onDetails: widget.onManage, detailsLabel: 'Manage subscription'),
+                  onTools: () => Navigator.pop(context, true),
+                  onDetails: onManage, detailsLabel: 'Manage subscription'),
                 const SizedBox(height: 8),
                 Wrap(alignment: WrapAlignment.center, spacing: 8, runSpacing: 0, children: [
                   TextButton.icon(onPressed: s.checkingOwned ? null : () => unawaited(s.refresh(again: true)),
@@ -687,246 +808,6 @@ class _SubscriptionPlansDialogState extends State<SubscriptionPlansDialog> {
                       textAlign: TextAlign.center, style: TextStyle(color: PremiumMembershipCard._muted, fontSize: 12))),
               ]))),
         );
-      }
-      return _PremiumOfferPage(
-        subscription: s,
-        rewardedActive: widget.rewardedActive,
-        rewardedAvailable: widget.rewardedAvailable,
-        hours: widget.hours,
-        onContinue: () => Navigator.pop(context, PremiumEntry.access),
-        onWatch: s.checkingOwned || s.purchasing
-          ? null : () => Navigator.pop(context, PremiumEntry.rewarded),
-        onClose: () => Navigator.pop(context),
-        onManage: widget.onManage);
     });
-  }
-}
-
-
-// The offer page is visually independent of the current soundboard skin.
-// A large temporary-access action remains above the paid plans and is
-// visually distinct from an actual ad-free Play membership.
-class _PremiumOfferPage extends StatelessWidget {
-  const _PremiumOfferPage({required this.subscription, required this.rewardedActive,
-    required this.rewardedAvailable, required this.hours, required this.onContinue,
-    required this.onWatch, required this.onClose, required this.onManage});
-
-  final SubscriptionAccess subscription;
-  final bool rewardedActive, rewardedAvailable;
-  final int hours;
-  final VoidCallback onContinue, onClose, onManage;
-  final VoidCallback? onWatch;
-
-  static const _gold = Color(0xffffd700);
-  static const _goldLight = Color(0xffffe96b);
-  static const _ink = Color(0xfff8f8f9);
-  static const _muted = Color(0xffc4c4cd);
-  static const _line = Color(0xff39393f);
-  static const _surface = Color(0xff151518);
-  static const _background = Color(0xff0a0a0c);
-  static const _metal = LinearGradient(
-    begin: Alignment.topLeft, end: Alignment.bottomRight,
-    colors: [Color(0xfffff7b2), Color(0xffffd700), Color(0xffd5a800),
-      Color(0xffffec63), Color(0xffffc900)],
-    stops: [0, .29, .53, .76, 1]);
-
-  static TextStyle type(double size, {Color color = _ink, FontWeight weight = FontWeight.w500,
-    double height = 1.25, double spacing = 0}) =>
-      TextStyle(fontFamily: 'sans-serif', fontStyle: FontStyle.normal,
-        color: color, fontSize: size, fontWeight: weight, height: height,
-        letterSpacing: spacing);
-
-  Widget _temporaryAccess() {
-    final active = rewardedActive;
-    final available = rewardedAvailable;
-    final VoidCallback? action = active ? onContinue : available ? onWatch : null;
-    return Container(
-      padding: const EdgeInsets.all(13),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(15),
-        gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
-          colors: [Color(0xff2d250a), Color(0xff18160e), Color(0xff151518)]),
-        border: Border.all(color: active || available ? const Color(0xffb99424) : _line, width: 1.2)),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Container(width: 38, height: 38,
-            decoration: BoxDecoration(color: const Color(0xff42360d),
-              borderRadius: BorderRadius.circular(10), border: Border.all(color: const Color(0xff6a541b))),
-            child: Icon(active ? Icons.lock_open_rounded : Icons.play_circle_outline_rounded,
-              color: _gold, size: 22)),
-          const SizedBox(width: 10),
-          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('Temporary Premium', style: type(17, weight: FontWeight.w800)),
-            const SizedBox(height: 3),
-            Text(active ? 'ACCESS ACTIVE' : available ? '$hours-HOUR ACCESS' : 'CURRENTLY UNAVAILABLE',
-              style: type(11, color: active || available ? _goldLight : _muted,
-                weight: FontWeight.w800, spacing: .6)),
-          ])),
-          if (active) const Padding(padding: EdgeInsets.only(top: 2),
-            child: Icon(Icons.check_circle, color: Color(0xff9be3a5), size: 20)),
-        ]),
-        const SizedBox(height: 10),
-        Text(active
-          ? 'Your premium tools are unlocked. Banner ads remain.'
-          : available
-            ? 'Watch one rewarded ad to unlock all premium tools for $hours hours. Banner ads remain.'
-            : 'Rewarded ads are not available right now.',
-          style: type(12.5, color: _muted, height: 1.4)),
-        if (active || available) ...[
-          const SizedBox(height: 12),
-          Container(
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(11),
-              gradient: action != null ? _metal : null,
-              color: action == null ? const Color(0xff323137) : null,
-              boxShadow: action == null ? null : const [BoxShadow(
-                color: Color(0x40ffcf14), blurRadius: 10, offset: Offset(0, 3))]),
-            child: FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: Colors.transparent,
-                foregroundColor: const Color(0xff10100b),
-                disabledBackgroundColor: Colors.transparent,
-                disabledForegroundColor: _muted,
-                shadowColor: Colors.transparent, elevation: 0,
-                minimumSize: const Size(0, 52),
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11))),
-              onPressed: action,
-              child: Row(children: [
-                Icon(active ? Icons.tune_rounded : Icons.play_arrow_rounded, size: 21),
-                const SizedBox(width: 9),
-                Expanded(child: Text(active ? 'Continue to Premium Tools' : 'Watch ad & unlock',
-                  textAlign: TextAlign.center, style: type(14, weight: FontWeight.w800,
-                    color: action == null ? _muted : const Color(0xff10100b)))),
-                const SizedBox(width: 6),
-                const Icon(Icons.arrow_forward_rounded, size: 18),
-              ]))),
-        ],
-      ]),
-    );
-  }
-
-  Widget _planCard(BuildContext context, String id, String name, String fallbackPrice, String period) {
-    final plan = subscription.plans[id];
-    final ready = subscription.configured && plan != null && !subscription.purchasing && !subscription.checkingOwned;
-    final button = OutlinedButton(
-      style: OutlinedButton.styleFrom(
-        minimumSize: const Size(0, 42),
-        foregroundColor: _goldLight, disabledForegroundColor: const Color(0xff9b9ba4),
-        backgroundColor: ready ? const Color(0xff282207) : const Color(0xff242429),
-        side: BorderSide(color: ready ? const Color(0xffc5a42b) : _line),
-        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
-        textStyle: type(13, weight: FontWeight.w700)),
-      onPressed: ready ? () => unawaited(subscription.buy(id)) : null,
-      child: Text(plan != null || subscription.loadingPlans ? 'Subscribe' : 'Unavailable'));
-    final details = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text(name, style: type(13, color: _muted, weight: FontWeight.w600)),
-      const SizedBox(height: 4),
-      Text.rich(TextSpan(style: type(15, weight: FontWeight.w800), children: [
-        TextSpan(text: plan?.price ?? fallbackPrice, style: type(21, weight: FontWeight.w800)),
-        TextSpan(text: ' / $period', style: type(12, color: _muted, weight: FontWeight.w500)),
-      ])),
-      if (plan == null)
-        Padding(padding: const EdgeInsets.only(top: 3),
-          child: Text('Planned price', style: type(10, color: _muted))),
-    ]);
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(color: _surface, borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: _line)),
-      child: LayoutBuilder(builder: (context, limits) {
-        final largeText = MediaQuery.textScalerOf(context).scale(1) > 1.3;
-        if (limits.maxWidth < 230 || largeText) {
-          return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            details, const SizedBox(height: 8), button,
-          ]);
-        }
-        return Row(children: [Expanded(child: details), const SizedBox(width: 8), button]);
-      }),
-    );
-  }
-
-  Widget _footerAction(String label, VoidCallback? action, {IconData? icon}) {
-    final buttonText = Text(label, style: type(12, color: action == null ? const Color(0xff8c8c95) : _muted,
-      weight: FontWeight.w600));
-    final style = TextButton.styleFrom(foregroundColor: _muted,
-      minimumSize: const Size(0, 42), padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6));
-    return icon == null
-      ? TextButton(onPressed: action, style: style, child: buttonText)
-      : TextButton.icon(onPressed: action, style: style, icon: Icon(icon, size: 16), label: buttonText);
-  }
-
-  @override Widget build(BuildContext context) {
-    final s = subscription;
-    final working = s.loadingPlans || s.checkingOwned || s.purchasing;
-    return Theme(
-      data: ThemeData(brightness: Brightness.dark, useMaterial3: true,
-        fontFamily: 'sans-serif', colorScheme: const ColorScheme.dark(primary: _gold, surface: _background)),
-      child: Dialog(
-        insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
-        backgroundColor: _background, surfaceTintColor: Colors.transparent,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(23),
-          side: const BorderSide(color: Color(0xff55451b))),
-        child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 430),
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(15, 13, 15, 10),
-            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  const Padding(padding: EdgeInsets.only(top: 3), child: _MembershipMedallion(size: 46)),
-                  const SizedBox(width: 10),
-                  Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text('SOUNDBOARD X', style: type(11, color: _goldLight,
-                      weight: FontWeight.w800, spacing: 1.1)),
-                    Text('Premium', style: type(28, weight: FontWeight.w800, height: 1.1)),
-                  ])),
-                  IconButton(tooltip: 'Close', style: IconButton.styleFrom(
-                    backgroundColor: const Color(0xff232326), foregroundColor: _muted),
-                    onPressed: onClose, icon: const Icon(Icons.close_rounded, size: 21)),
-                ]),
-                const SizedBox(height: 9),
-                Text('Premium themes · EQ · Pitch & speed',
-                  style: type(13, color: _muted, height: 1.35)),
-                const SizedBox(height: 14),
-                _temporaryAccess(),
-                const SizedBox(height: 17),
-                Row(children: [
-                  const Icon(Icons.workspace_premium_outlined, color: _gold, size: 19),
-                  const SizedBox(width: 7),
-                  Expanded(child: Text('Ad-free membership', style: type(17, weight: FontWeight.w800))),
-                ]),
-                const SizedBox(height: 5),
-                Text('All premium tools. No banner or rewarded ads.', style: type(12.5, color: _muted)),
-                const SizedBox(height: 10),
-                _planCard(context, SubscriptionAccess.monthly, 'Monthly', '₹29', 'month'),
-                const SizedBox(height: 8),
-                _planCard(context, SubscriptionAccess.yearly, 'Yearly', '₹199', 'year'),
-                const SizedBox(height: 10),
-                if (!s.configured)
-                  Text('Paid subscriptions are not available in this test build yet.',
-                    style: type(12, color: _muted, height: 1.4))
-                else ...[
-                  Text('Payment through Google Play. Renews automatically until cancelled in Google Play.',
-                    style: type(11.5, color: _muted, height: 1.4)),
-                  const SizedBox(height: 2),
-                  Wrap(alignment: WrapAlignment.center, spacing: 2, children: [
-                    _footerAction('Restore purchases / refresh', working ? null : () {
-                      unawaited(s.refresh(again: true));
-                      unawaited(s.loadPlans());
-                    }, icon: Icons.refresh_rounded),
-                    _footerAction('Manage in Google Play', onManage),
-                  ]),
-                ],
-                if (working)
-                  const Padding(padding: EdgeInsets.symmetric(vertical: 6),
-                    child: LinearProgressIndicator(color: _gold, backgroundColor: _line)),
-                if (s.status != null) Padding(padding: const EdgeInsets.only(top: 6),
-                  child: Text(s.status!, style: type(12, color: _goldLight, height: 1.35))),
-              ]),
-          ),
-        ),
-      ),
-    );
   }
 }

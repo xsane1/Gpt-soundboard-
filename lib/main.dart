@@ -595,18 +595,18 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     } finally { premiumRewardBusy = false; }
   }
 
-  Future<void> openSubscriptionPlans() async {
+  Future<void> openMembershipDetails() async {
     if (!mounted || stopping) return;
     if (!subscription.active) {
-      await openPremium();
+      if (premiumTimeValid) await openPremium();
+      else message('Open Settings to choose a subscription.');
       return;
     }
-    final entry = await showDialog<PremiumEntry>(context: context, builder: (_) => SubscriptionPlansDialog(
-      subscription: subscription, rewardedActive: rewardTimeValid,
-      rewardedAvailable: false, hours: premiumHours,
+    final openTools = await showDialog<bool>(context: context, builder: (_) => SubscriptionDetailsDialog(
+      subscription: subscription,
       onManage: () => unawaited(openSupportLink('manage-subscription'))));
-    if (mounted && entry == PremiumEntry.access && premiumTimeValid) {
-      await openPremium(skipPlanChooser: true);
+    if (mounted && openTools == true && premiumTimeValid) {
+      await openPremium();
     }
   }
 
@@ -618,52 +618,57 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     });
   }
 
-  Future<void> openPremium({bool skipPlanChooser = false}) async {
+  // A rewarded unlock is entered only from the explicit Settings watch
+  // button. It never opens the paid plan chooser or bypasses ad consent.
+  // Null means the user cancelled the playing-song confirmation.
+  Future<bool?> unlockPremiumReward() async {
+    if (!mounted || stopping) return false;
+    if (premiumTimeValid) return true;
+    if (premiumRewardBusy || subscription.adFree) return false;
+    if (!rewardedEnabled || !adsAllowed || !PremiumReward.available) {
+      message('Rewarded ads are unavailable. Free tools remain available.');
+      return false;
+    }
+    if (!await PremiumClock.sync() || !mounted) {
+      if (mounted) message('Could not read the local premium timer.');
+      return false;
+    }
+    if (premiumTimeValid) return true;
+    bool allowed() => mounted && editing && !stopping && !rewardTimeValid &&
+        rewardedEnabled && adsAllowed && !subscription.adFree;
+    premiumRewardBusy = true;
+    bool? earned;
+    try {
+      earned = await _watchPremiumReward(allowed);
+    } finally {
+      premiumRewardBusy = false;
+    }
+    if (!mounted) return false;
+    if (premiumTimeValid) return true;
+    if (earned == null) return null;
+    if (!earned) {
+      message('Reward not earned or ad unavailable. Free tools remain available.');
+      return false;
+    }
+    if (!await PremiumClock.sync() || !mounted) {
+      if (mounted) message('Could not read the local premium timer.');
+      return false;
+    }
+    if (premiumTimeValid) return true;
+    final until = PremiumClock.nowMs + Duration(hours: premiumHours).inMilliseconds;
+    if (!await storePremiumAccess(until, false)) {
+      if (mounted) message('Could not save premium access.');
+      return false;
+    }
+    return true;
+  }
+
+  // An already unlocked user goes straight to the tools page.
+  Future<void> openPremium() async {
     if (!mounted || stopping) return;
-    while (!subscription.active && !skipPlanChooser) {
-      // Purchase/restore does not depend on the local rewarded timer or ad consent.
-      final entry = await showDialog<PremiumEntry>(context: context, builder: (_) => SubscriptionPlansDialog(
-        subscription: subscription, rewardedActive: rewardTimeValid,
-        rewardedAvailable: rewardedEnabled && adsAllowed && !subscription.adFree && PremiumReward.available,
-        hours: premiumHours, onManage: () => unawaited(openSupportLink('manage-subscription'))));
-      if (!mounted || entry == null) return;
-      if (entry == PremiumEntry.rewarded && !subscription.active && !rewardTimeValid) {
-        if (premiumRewardBusy || subscription.adFree) return;
-        if (!rewardedEnabled || !adsAllowed || !PremiumReward.available) {
-          message('Rewarded ads are unavailable. Free tools remain available.'); return;
-        }
-        if (!await PremiumClock.sync() || !mounted) {
-          if (mounted) message('Could not read the local premium timer.');
-          return;
-        }
-        // The user explicitly chose the optional reward. No subscription
-        // server request or purchase verification blocks this ad.
-        bool allowed() => mounted && editing && !stopping &&
-            rewardedEnabled && adsAllowed && !subscription.adFree;
-        premiumRewardBusy = true;
-        bool? earned;
-        try {
-          earned = await _watchPremiumReward(allowed);
-        } finally {
-          premiumRewardBusy = false;
-        }
-        if (!mounted) return;
-        // Cancel/back returns to the same premium offer without touching audio.
-        if (earned == null) continue;
-        if (!subscription.active) {
-          if (!earned) { message('Reward not earned or ad unavailable. Free tools remain available.'); return; }
-          if (!await PremiumClock.sync() || !mounted) {
-            if (mounted) message('Could not read the local premium timer.');
-            return;
-          }
-          final until = PremiumClock.nowMs + Duration(hours: premiumHours).inMilliseconds;
-          if (!await storePremiumAccess(until, false)) {
-            if (mounted) message('Could not save premium access.');
-            return;
-          }
-        }
-      }
-      break;
+    if (!premiumTimeValid) {
+      message('Premium access has ended. Open Settings to unlock again.');
+      return;
     }
     await playbackQueue.catchError((Object _) {});
     if (!mounted || !premiumTimeValid || stopping) return;
@@ -961,91 +966,68 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         onDetails: () => Navigator.pop(sheetContext, 'subscription'));
     }
     final unlocked = rewardTimeValid;
-    final status = unlocked ? 'Access active · ${premiumRemaining(DateTime.fromMillisecondsSinceEpoch(premiumUntil))}'
-        : 'Subscribe or watch an optional ad';
-    const white = Colors.white;
-    return Material(
-      color: Colors.transparent,
-      borderRadius: BorderRadius.circular(18),
-      clipBehavior: Clip.antiAlias,
-      child: Ink(
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(18),
-          gradient: const LinearGradient(
-            begin: Alignment.bottomLeft, end: Alignment.topRight,
-            colors: [Color(0xff0062bc), Color(0xff4936bc), Color(0xff963dc6)],
-          ),
-        ),
-        child: InkWell(
-          onTap: () => Navigator.pop(sheetContext, 'premium-tools'),
-          child: Padding(
-            padding: const EdgeInsets.all(15),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(unlocked ? 'PRO ACCESS · ACTIVE' : 'PRO ACCESS',
-                    style: const TextStyle(color: Color(0xffb8f4ff), fontSize: 10,
-                      fontWeight: FontWeight.w800, letterSpacing: 1.7)),
-                  const SizedBox(height: 6),
-                  const Text('Premium Tools', style: TextStyle(color: white,
-                    fontSize: 24, fontWeight: FontWeight.w800, height: 1.1)),
-                  const SizedBox(height: 5),
-                  const Text('More control. Better performance.',
-                    style: TextStyle(color: Color(0xffe8e6ff), fontSize: 12)),
-                ])),
-                const SizedBox(width: 8),
-                ExcludeSemantics(child: SizedBox(width: 62, height: 42, child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [for (final h in [10.0, 20.0, 32.0, 16.0, 40.0, 25.0, 13.0, 30.0, 18.0])
-                    Container(width: 4, height: h, decoration: BoxDecoration(
-                      color: const Color(0xffb4f4ff).withAlpha(165),
-                      borderRadius: BorderRadius.circular(3)))],
-                ))),
-              ]),
-              const SizedBox(height: 13),
-              Wrap(spacing: 6, runSpacing: 6, children: [
-                for (final feature in const [
-                  (Icons.graphic_eq, 'Pitch'), (Icons.speed, 'Speed'),
-                  (Icons.tune, 'EQ'), (Icons.palette_outlined, 'Themes'),
-                ])
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
-                    decoration: BoxDecoration(color: const Color(0xff111740).withAlpha(100),
-                      borderRadius: BorderRadius.circular(7)),
-                    child: Row(mainAxisSize: MainAxisSize.min, children: [
-                      Icon(feature.$1, size: 15, color: const Color(0xffc4f5ff)),
-                      const SizedBox(width: 5),
-                      Text(feature.$2, style: const TextStyle(color: white, fontSize: 11,
-                        fontWeight: FontWeight.w600)),
-                    ]),
-                  ),
-              ]),
-              const SizedBox(height: 11),
-              Text(status, textAlign: TextAlign.center,
-                style: const TextStyle(color: Color(0xffe8edff), fontSize: 12)),
-              if (unlocked && !subscription.active && !premiumExtended)
-                Padding(padding: const EdgeInsets.only(top: 5),
-                  child: Text('Extend access by $premiumExtendHours hours · 1 optional ad',
-                    textAlign: TextAlign.center, style: const TextStyle(color: Color(0xffd5f5ff), fontSize: 11))),
-              const SizedBox(height: 10),
-              Container(
-                constraints: const BoxConstraints(minHeight: 44),
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                decoration: BoxDecoration(color: const Color(0xff6de9f3),
-                  borderRadius: BorderRadius.circular(10)),
-                child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                  Icon(unlocked ? Icons.workspace_premium_outlined : Icons.lock_open,
-                    color: const Color(0xff172940), size: 20),
-                  const SizedBox(width: 8),
-                  Flexible(child: Text(unlocked ? 'Manage Premium' : 'Unlock Premium',
-                    textAlign: TextAlign.center, style: const TextStyle(color: Color(0xff172940),
-                      fontWeight: FontWeight.w800, fontSize: 15))),
-                ]),
-              ),
-            ]),
-          ),
-        ),
+    final available = rewardedEnabled && adsAllowed && !subscription.adFree &&
+        PremiumReward.available && !premiumRewardBusy;
+    const gold = Color(0xffffdf55);
+    const ink = Color(0xfff7f7f9);
+    const muted = Color(0xffc3c1bd);
+    return Container(
+      padding: const EdgeInsets.all(13),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(15),
+        gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
+          colors: [Color(0xff2d250a), Color(0xff18160e), Color(0xff151518)]),
+        border: Border.all(color: const Color(0xff8f7426)),
       ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Container(width: 38, height: 38,
+            decoration: BoxDecoration(color: const Color(0xff42360d),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: const Color(0xff6a541b))),
+            child: Icon(unlocked ? Icons.check_circle_outline_rounded : Icons.play_circle_outline_rounded,
+              color: unlocked ? const Color(0xff9be3a5) : gold, size: 22)),
+          const SizedBox(width: 10),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(unlocked ? 'Temporary Premium Active' : 'Temporary Premium',
+              style: const TextStyle(color: ink, fontSize: 16, fontWeight: FontWeight.w800)),
+            const SizedBox(height: 3),
+            Text(unlocked ? premiumRemaining(DateTime.fromMillisecondsSinceEpoch(premiumUntil))
+              : '$premiumHours-hour access · Banner ads remain',
+              style: const TextStyle(color: muted, fontSize: 12)),
+          ])),
+        ]),
+        if (unlocked && !premiumExtended) ...[
+          const SizedBox(height: 7),
+          Text('Extend access by $premiumExtendHours hours with one optional ad.',
+            style: const TextStyle(color: muted, fontSize: 11.5)),
+        ] else if (!unlocked && !available) ...[
+          const SizedBox(height: 7),
+          const Text('Rewarded ads are currently unavailable.',
+            style: TextStyle(color: muted, fontSize: 12)),
+        ],
+        const SizedBox(height: 10),
+        Container(
+          decoration: BoxDecoration(borderRadius: BorderRadius.circular(10),
+            gradient: unlocked || available ? const LinearGradient(
+              begin: Alignment.topLeft, end: Alignment.bottomRight,
+              colors: [Color(0xfffff5b1), Color(0xffffd700), Color(0xffcba000), Color(0xffffe86a)],
+            ) : null, color: unlocked || available ? null : const Color(0xff34343a)),
+          child: FilledButton.icon(
+            style: FilledButton.styleFrom(backgroundColor: Colors.transparent,
+              disabledBackgroundColor: Colors.transparent,
+              foregroundColor: const Color(0xff141106), disabledForegroundColor: muted,
+              shadowColor: Colors.transparent, elevation: 0,
+              minimumSize: const Size(0, 48), padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 9),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))),
+            onPressed: unlocked || available
+              ? () => Navigator.pop(sheetContext, unlocked ? 'premium-tools' : 'premium-reward')
+              : null,
+            icon: Icon(unlocked ? Icons.tune_rounded : Icons.play_arrow_rounded, size: 19),
+            label: Text(unlocked ? 'Open Premium Tools' : 'Watch Ad & Unlock',
+              textAlign: TextAlign.center, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800))),
+        ),
+      ]),
     );
   }
 
@@ -1059,80 +1041,99 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     setState(() => editing = true);
     unawaited(PremiumReward.preload(_canPreloadPremium));
     try {
-      final action = await showModalBottomSheet<String>(
-        context: context,
-        useSafeArea: true,
-        showDragHandle: true,
-        isScrollControlled: true,
-        backgroundColor: dark ? const Color(0xff111620) : const Color(0xffedf1f8),
-        builder: (sheetContext) => SafeArea(
-          child: ConstrainedBox(
-            constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(sheetContext).height * .86),
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 18),
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
-                Padding(padding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
-                  child: Row(children: [
-                    Expanded(child: Text('Settings',
-                      style: TextStyle(fontSize: 23, fontWeight: FontWeight.w800,
-                        color: dark ? const Color(0xfff5f6ff) : const Color(0xff202b40)))),
-                    Icon(Icons.settings_outlined, color: dark
-                        ? const Color(0xffa4b7d2) : const Color(0xff536783)),
-                  ])),
-                AnimatedBuilder(animation: subscription, builder: (_, __) => Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                    premiumSetupCard(sheetContext),
-                    if (!subscription.active)
-                      setupRow(sheetContext, dark, Icons.workspace_premium_outlined, const Color(0xff4936bc),
-                        'Subscription', 'Monthly or yearly · Ad-free', 'subscription'),
-                  ],
-                )),
-                setupHeading('PERFORMANCE', dark),
-                SwitchListTile(
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                  secondary: setupIcon(Icons.layers_outlined, const Color(0xff8051d2), dark),
-                  title: const Text('Mix sounds', style: TextStyle(fontWeight: FontWeight.w600)),
-                  subtitle: const Text('Play multiple pads together', style: TextStyle(fontSize: 12)),
-                  value: mix,
-                  onChanged: (value) => Navigator.pop(sheetContext, value ? 'mix-on' : 'mix-off'),
-                ),
-                SwitchListTile(
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                  secondary: setupIcon(Icons.screen_lock_portrait_outlined, const Color(0xff139b82), dark),
-                  title: const Text('Keep screen awake', style: TextStyle(fontWeight: FontWeight.w600)),
-                  subtitle: const Text('Prevent screen timeout during performances', style: TextStyle(fontSize: 12)),
-                  value: keepScreenAwake,
-                  onChanged: Platform.isAndroid
-                      ? (value) => Navigator.pop(sheetContext, value ? 'awake-on' : 'awake-off')
-                      : null,
-                ),
-                setupRow(sheetContext, dark, Icons.palette_outlined, const Color(0xffb77b16),
-                  'Appearance', dark ? 'Dark Mode' : 'Light Mode', 'theme-select'),
-                const Divider(height: 14),
-                setupHeading('AUDIO & STORAGE', dark),
-                setupRow(sheetContext, dark, Icons.library_music_outlined, const Color(0xff3475cd),
-                  'Bulk Audio Import', 'Fill empty pads in the current bank', 'bulk-import'),
-                setupRow(sheetContext, dark, Icons.download_outlined, const Color(0xff288947),
-                  'Create Backup', 'Export sounds, banks and settings as ZIP', 'backup-create'),
-                setupRow(sheetContext, dark, Icons.upload_outlined, const Color(0xffc24d73),
-                  'Restore Backup', 'Replace or merge from a Soundboard X ZIP', 'backup-restore'),
-                const Divider(height: 14),
-                setupHeading('CONNECT & SUPPORT', dark),
-                connectRow(Icons.camera_alt_outlined, 'Instagram', '@audio_xpert', const Color(0xffbc376e), 'instagram'),
-                connectRow(Icons.ondemand_video, 'YouTube', '@audioxpertt', const Color(0xffc83b42), 'youtube'),
-                connectRow(Icons.mail_outline, 'Email', 'audioxpert123@gmail.com', const Color(0xff365fba), 'email'),
-                const Divider(height: 14),
-                if (privacyRequired)
-                  setupRow(sheetContext, dark, Icons.tune, const Color(0xff65768b),
-                    'Privacy choices', null, 'choices'),
-                setupRow(sheetContext, dark, Icons.shield_outlined, const Color(0xff427f97),
-                  'Privacy Policy', null, 'privacy'),
-              ]),
+      Future<String?> showSettingsSheet() {
+        final premiumTicks = Stream<int>.periodic(const Duration(seconds: 5), (tick) => tick);
+        return showModalBottomSheet<String>(
+          context: context,
+          useSafeArea: true,
+          showDragHandle: true,
+          isScrollControlled: true,
+          backgroundColor: dark ? const Color(0xff111620) : const Color(0xffedf1f8),
+          builder: (sheetContext) => SafeArea(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(sheetContext).height * .86),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 18),
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  Padding(padding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
+                    child: Row(children: [
+                      Expanded(child: Text('Settings',
+                        style: TextStyle(fontSize: 23, fontWeight: FontWeight.w800,
+                          color: dark ? const Color(0xfff5f6ff) : const Color(0xff202b40)))),
+                      Icon(Icons.settings_outlined, color: dark
+                          ? const Color(0xffa4b7d2) : const Color(0xff536783)),
+                    ])),
+                  StreamBuilder<int>(stream: premiumTicks, builder: (_, __) =>
+                    AnimatedBuilder(animation: subscription, builder: (_, __) => Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                        if (!subscription.active) ...[
+                          SettingsSubscriptionPlans(subscription: subscription,
+                            onManage: () => unawaited(openSupportLink('manage-subscription'))),
+                          const SizedBox(height: 10),
+                        ],
+                        premiumSetupCard(sheetContext),
+                      ],
+                    )),
+                  ),
+                  setupHeading('PERFORMANCE', dark),
+                  SwitchListTile(
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    secondary: setupIcon(Icons.layers_outlined, const Color(0xff8051d2), dark),
+                    title: const Text('Mix sounds', style: TextStyle(fontWeight: FontWeight.w600)),
+                    subtitle: const Text('Play multiple pads together', style: TextStyle(fontSize: 12)),
+                    value: mix,
+                    onChanged: (value) => Navigator.pop(sheetContext, value ? 'mix-on' : 'mix-off'),
+                  ),
+                  SwitchListTile(
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    secondary: setupIcon(Icons.screen_lock_portrait_outlined, const Color(0xff139b82), dark),
+                    title: const Text('Keep screen awake', style: TextStyle(fontWeight: FontWeight.w600)),
+                    subtitle: const Text('Prevent screen timeout during performances', style: TextStyle(fontSize: 12)),
+                    value: keepScreenAwake,
+                    onChanged: Platform.isAndroid
+                        ? (value) => Navigator.pop(sheetContext, value ? 'awake-on' : 'awake-off')
+                        : null,
+                  ),
+                  setupRow(sheetContext, dark, Icons.palette_outlined, const Color(0xffb77b16),
+                    'Appearance', dark ? 'Dark Mode' : 'Light Mode', 'theme-select'),
+                  const Divider(height: 14),
+                  setupHeading('AUDIO & STORAGE', dark),
+                  setupRow(sheetContext, dark, Icons.library_music_outlined, const Color(0xff3475cd),
+                    'Bulk Audio Import', 'Fill empty pads in the current bank', 'bulk-import'),
+                  setupRow(sheetContext, dark, Icons.download_outlined, const Color(0xff288947),
+                    'Create Backup', 'Export sounds, banks and settings as ZIP', 'backup-create'),
+                  setupRow(sheetContext, dark, Icons.upload_outlined, const Color(0xffc24d73),
+                    'Restore Backup', 'Replace or merge from a Soundboard X ZIP', 'backup-restore'),
+                  const Divider(height: 14),
+                  setupHeading('CONNECT & SUPPORT', dark),
+                  connectRow(Icons.camera_alt_outlined, 'Instagram', '@audio_xpert', const Color(0xffbc376e), 'instagram'),
+                  connectRow(Icons.ondemand_video, 'YouTube', '@audioxpertt', const Color(0xffc83b42), 'youtube'),
+                  connectRow(Icons.mail_outline, 'Email', 'audioxpert123@gmail.com', const Color(0xff365fba), 'email'),
+                  const Divider(height: 14),
+                  if (privacyRequired)
+                    setupRow(sheetContext, dark, Icons.tune, const Color(0xff65768b),
+                      'Privacy choices', null, 'choices'),
+                  setupRow(sheetContext, dark, Icons.shield_outlined, const Color(0xff427f97),
+                    'Privacy Policy', null, 'privacy'),
+                ]),
+              ),
             ),
           ),
-        ),
-      );
-      if (!mounted) return;
+        );
+      }
+      String? action;
+      while (mounted && !stopping) {
+        action = await showSettingsSheet();
+        if (!mounted || stopping) return;
+        if (action != 'premium-reward') break;
+        final unlocked = await unlockPremiumReward();
+        if (!mounted || stopping) return;
+        if (unlocked == null) continue; // Back to Settings after cancelling the ad confirmation.
+        if (!unlocked) return;
+        action = 'premium-tools';
+        break;
+      }
+      if (!mounted || stopping) return;
       if (action == 'theme-select') {
         final value = await showDialog<bool>(
           context: context,
@@ -1167,7 +1168,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       } else if (action == 'premium-tools') {
         await openPremium();
       } else if (action == 'subscription') {
-        await openSubscriptionPlans();
+        await openMembershipDetails();
       } else if (action == 'awake-on' || action == 'awake-off') {
         final value = action == 'awake-on';
         final saved = await _supportChannel.invokeMethod<bool>('setKeepScreenAwake', {'enabled': value});
@@ -2784,7 +2785,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                        await showDialog<void>(context: context, builder: (dialogContext) => AlertDialog(
                          icon: const Icon(Icons.lock_outline),
                          title: const Text('Unlock Premium Tools'),
-                         content: Text('To use Pitch, Speed & EQ, open Settings (SET) → Premium Tools and subscribe or watch one optional rewarded ad for $premiumHours hours of temporary access. You can continue using the free features without watching an ad.'),
+                         content: Text('To use Pitch, Speed & EQ, open Settings (SET) and subscribe or choose Watch Ad & Unlock for $premiumHours hours of temporary access. You can continue using the free features without watching an ad.'),
                          actions: [
                            FilledButton(onPressed: () => Navigator.pop(dialogContext),
                              child: const Text('OK')),
