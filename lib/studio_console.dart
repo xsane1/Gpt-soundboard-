@@ -75,43 +75,98 @@ class StudioDeckHeader extends StatelessWidget {
         ),
       ),
       const SizedBox(height: 12),
-      SizedBox(height: 46, child: Row(children: [
-        Expanded(child: _StudioControl(label: playingBefore ? 'Previous bank. Audio playing in earlier banks' : 'Previous bank',
-          onTap: onPrevious, keepFaceEnabled: keepFaceEnabled,
-          child: Icon(Icons.chevron_left, color: playingBefore ? const Color(0xff7cfcc1) : const Color(0xffdfebe0), size: 23))),
-        const SizedBox(width: 5),
-        Expanded(child: _StudioControl(label: 'Search banks and sounds', onTap: onFind,
-          keepFaceEnabled: keepFaceEnabled,
-          child: const Icon(Icons.search, size: 20, color: Color(0xffdfebe0)))),
-        const SizedBox(width: 5),
-        Expanded(flex: 2, child: _StudioControl(label: 'Stop all sounds', onTap: onStop, stop: true,
-          keepFaceEnabled: keepFaceEnabled, child: Row(mainAxisSize: MainAxisSize.min, children: [
-            Icon(Icons.stop, size: 15, color: playingAny ? const Color(0xffffe4dd) : const Color(0xffedc4bb)),
-            const SizedBox(width: 4),
-            const Text('STOP', maxLines: 1, textScaler: TextScaler.noScaling,
-              style: TextStyle(fontSize: 11, fontFamily: 'Roboto', letterSpacing: .6,
-                fontWeight: FontWeight.w800, color: Color(0xfffff2ed))),
-          ]))),
-        const SizedBox(width: 5),
-        Expanded(child: _StudioControl(label: 'Setup', onTap: onSettings,
-          keepFaceEnabled: keepFaceEnabled,
-          child: const Icon(Icons.settings, size: 20, color: Color(0xffdfebe0)))),
-        const SizedBox(width: 5),
-        Expanded(child: _StudioControl(label: playingAfter ? 'Next bank. Audio playing in later banks' : 'Next bank',
-          onTap: onNext, keepFaceEnabled: keepFaceEnabled,
-          child: Icon(Icons.chevron_right, color: playingAfter ? const Color(0xff7cfcc1) : const Color(0xffdfebe0), size: 23))),
-      ])),
+      // One machined control enclosure, separate from the bank display
+      // and the playable round pads. Keep the five existing hit targets.
+      DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(
+            begin: Alignment.topLeft, end: Alignment.bottomRight,
+            colors: [Color(0xff6a737a), Color(0xff434b51),
+              Color(0xff22292f), Color(0xff171e24), Color(0xff48525b)],
+            stops: [0, .1, .46, .90, 1]),
+          border: Border.all(color: const Color(0xff10171d)),
+          borderRadius: BorderRadius.circular(11),
+          boxShadow: const [
+            BoxShadow(color: Color(0xff101820), offset: Offset(0, 2), blurRadius: 2),
+            BoxShadow(color: Color(0x558f9ba4), offset: Offset(0, -1), blurRadius: .5),
+          ]),
+        child: Padding(
+          padding: const EdgeInsets.all(5),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 7),
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(begin: Alignment.topCenter,
+                end: Alignment.bottomCenter, colors: [
+                  Color(0xff151c23), Color(0xff232c34), Color(0xff232b32),
+                  Color(0xff2c353e)], stops: [0, .25, .85, 1]),
+              border: Border.all(color: const Color(0xff10171e)),
+              borderRadius: BorderRadius.circular(7),
+              boxShadow: const [BoxShadow(color: Color(0x44778088),
+                offset: Offset(0, 1), blurRadius: .5)]),
+            child: LayoutBuilder(builder: (context, bounds) {
+              // Retain a generous hit target on narrow devices; give STOP
+              // slightly less relative width before shrinking the four keys.
+              final compact = bounds.maxWidth < 284;
+              final gap = compact ? 3.0 : 5.0;
+              final sideFlex = compact ? 2 : 1;
+              final stopFlex = compact ? 3 : 2;
+              return SizedBox(height: 46, child: Row(children: [
+                Expanded(flex: sideFlex, child: _StudioControl(
+                  label: playingBefore ? 'Previous bank. Audio playing in earlier banks' : 'Previous bank',
+                  onTap: onPrevious, keepFaceEnabled: keepFaceEnabled,
+                  kind: _StudioControlKind.navigation,
+                  child: Icon(Icons.chevron_left, color: playingBefore
+                    ? const Color(0xff7cfcc1) : const Color(0xfff0f3f4), size: 23))),
+                SizedBox(width: gap),
+                Expanded(flex: sideFlex, child: _StudioControl(
+                  label: 'Search banks and sounds', onTap: onFind,
+                  keepFaceEnabled: keepFaceEnabled,
+                  kind: _StudioControlKind.silver,
+                  child: const Icon(Icons.search, size: 21, color: Color(0xff303a3f)))),
+                SizedBox(width: gap),
+                Expanded(flex: stopFlex, child: _StudioControl(
+                  label: 'Stop all sounds', onTap: onStop,
+                  keepFaceEnabled: keepFaceEnabled, kind: _StudioControlKind.stop,
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Icon(Icons.stop, size: 14, color: playingAny
+                      ? const Color(0xfffff4f2) : const Color(0xfffff0e9)),
+                    const SizedBox(width: 4),
+                    const Text('STOP', maxLines: 1, textScaler: TextScaler.noScaling,
+                      style: TextStyle(fontSize: 11, fontFamily: 'Roboto',
+                        letterSpacing: .5, fontWeight: FontWeight.w800,
+                        color: Color(0xfffff4f2))),
+                  ]))),
+                SizedBox(width: gap),
+                Expanded(flex: sideFlex, child: _StudioControl(
+                  label: 'Settings', onTap: onSettings, keepFaceEnabled: keepFaceEnabled,
+                  kind: _StudioControlKind.silver,
+                  child: const Icon(Icons.settings, size: 21, color: Color(0xff303a3f)))),
+                SizedBox(width: gap),
+                Expanded(flex: sideFlex, child: _StudioControl(
+                  label: playingAfter ? 'Next bank. Audio playing in later banks' : 'Next bank',
+                  onTap: onNext, keepFaceEnabled: keepFaceEnabled,
+                  kind: _StudioControlKind.navigation,
+                  child: Icon(Icons.chevron_right, color: playingAfter
+                    ? const Color(0xff7cfcc1) : const Color(0xfff0f3f4), size: 23))),
+              ]));
+            }),
+          ),
+        ),
+      ),
     ]),
   );
 }
 
+enum _StudioControlKind { navigation, silver, stop }
+
 class _StudioControl extends StatefulWidget {
   const _StudioControl({required this.label, this.onTap, required this.child,
-    this.stop = false, this.keepFaceEnabled = false});
+    required this.kind, this.keepFaceEnabled = false});
   final String label;
   final VoidCallback? onTap;
   final Widget child;
-  final bool stop, keepFaceEnabled;
+  final _StudioControlKind kind;
+  final bool keepFaceEnabled;
 
   @override
   State<_StudioControl> createState() => _StudioControlState();
@@ -133,6 +188,26 @@ class _StudioControlState extends State<_StudioControl> {
   @override
   Widget build(BuildContext context) {
     final enabled = widget.onTap != null;
+    final stop = widget.kind == _StudioControlKind.stop;
+    final silver = widget.kind == _StudioControlKind.silver;
+    final shape = stop ? BoxShape.rectangle : BoxShape.circle;
+    final outerRadius = stop ? BorderRadius.circular(10) : null;
+    final faceRadius = stop ? BorderRadius.circular(7) : null;
+    final rimColors = stop
+      ? const [Color(0xff82888a), Color(0xff303a40), Color(0xff151c23), Color(0xff656d72)]
+      : silver
+        ? const [Color(0xff61696c), Color(0xff141a1d), Color(0xff454b50)]
+        : const [Color(0xff92989b), Color(0xff363e44), Color(0xff10191f), Color(0xff66717a)];
+    final faceColors = stop
+      ? const [Color(0xffc96358), Color(0xffb34b42), Color(0xff8a302d)]
+      : silver
+        ? const [Color(0xffe3e5dd), Color(0xffc4c7bd), Color(0xffadafa5)]
+        : const [Color(0xff474f54), Color(0xff2b343a), Color(0xff1e272e)];
+    final faceBorder = stop ? const Color(0xff7a332c)
+      : silver ? const Color(0xffb4b8af) : const Color(0xff111b24);
+    final highlight = stop ? const Color(0xffe8a69a)
+      : silver ? const Color(0xfffafbf5) : const Color(0x446e7981);
+
     return Semantics(button: true, enabled: enabled, label: widget.label,
       excludeSemantics: true, onTap: widget.onTap,
       child: GestureDetector(behavior: HitTestBehavior.opaque,
@@ -140,24 +215,46 @@ class _StudioControlState extends State<_StudioControl> {
         onTapDown: enabled ? (_) => _press(true) : null,
         onTapUp: enabled ? (_) => _press(false) : null,
         onTapCancel: enabled ? () => _press(false) : null,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 70),
-          margin: EdgeInsets.only(top: _pressed ? 2 : 0, bottom: _pressed ? 0 : 2),
-          decoration: BoxDecoration(
-            gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
-              colors: widget.stop
-                ? const [Color(0xffc25c4b), Color(0xff8b352d)]
-                : const [Color(0xff52595b), Color(0xff272c2e)]),
-            border: Border.all(color: widget.stop ? const Color(0xff72362f) : const Color(0xff151a1a)),
-            borderRadius: BorderRadius.circular(5),
-            boxShadow: _pressed ? null : const [
-              BoxShadow(color: Color(0xff172e24), offset: Offset(0, 2), blurRadius: 1),
-              BoxShadow(color: Color(0x3311221a), offset: Offset(0, 3), blurRadius: 3),
-            ]),
-          alignment: Alignment.center,
-          child: Opacity(opacity: enabled || widget.keepFaceEnabled ? 1 : .52,
-            child: FittedBox(fit: BoxFit.scaleDown, child: widget.child)),
-        ),
+        child: LayoutBuilder(builder: (context, size) {
+          final diameter = math.min(42.0, size.maxWidth);
+          final width = stop ? size.maxWidth : diameter;
+          final height = stop ? 42.0 : diameter;
+          // Animate only this actuator. The shared enclosure and its
+          // siblings never move or flash on unrelated player-state changes.
+          return Center(child: AnimatedContainer(
+            duration: const Duration(milliseconds: 70),
+            width: width, height: height,
+            transform: Matrix4.translationValues(0, _pressed ? 2.0 : 0.0, 0),
+            decoration: BoxDecoration(
+              shape: shape, borderRadius: outerRadius,
+              gradient: LinearGradient(begin: Alignment.topLeft,
+                end: Alignment.bottomRight, colors: rimColors),
+              border: Border.all(color: const Color(0xff111a21)),
+              boxShadow: _pressed ? null : const [
+                BoxShadow(color: Color(0xff0d1a29), offset: Offset(0, 2), blurRadius: 1),
+                BoxShadow(color: Color(0x66839099), offset: Offset(0, -.5), blurRadius: .5),
+              ]),
+            padding: const EdgeInsets.all(3),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 70),
+              alignment: Alignment.center,
+              padding: const EdgeInsets.symmetric(horizontal: 2),
+              decoration: BoxDecoration(
+                shape: shape, borderRadius: faceRadius,
+                gradient: LinearGradient(begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter, colors: _pressed
+                    ? faceColors.map((color) => Color.lerp(color, Colors.black, .13)!).toList()
+                    : faceColors),
+                border: Border.all(color: faceBorder),
+                boxShadow: _pressed ? null : [
+                  const BoxShadow(color: Color(0x99000000), offset: Offset(0, 2), blurRadius: 2),
+                  BoxShadow(color: highlight, offset: const Offset(0, -.5), blurRadius: .5),
+                ]),
+              child: Opacity(opacity: enabled || widget.keepFaceEnabled ? 1 : .52,
+                child: FittedBox(fit: BoxFit.scaleDown, child: widget.child)),
+            ),
+          ));
+        }),
       ),
     );
   }
