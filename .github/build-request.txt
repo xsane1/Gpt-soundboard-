@@ -1,2 +1,2 @@
-Signed AAB requested for Google Play Internal Testing, version code 3 (confirmed by developer), 2026-12-22 IST.
-RevenueCat Android public SDK variable added by developer. Build latest premium-internal-test source; require signing and billing readiness checks. No production publishing.
+Signed AAB requested for Google Play Internal Testing, version code 6, version name 1.0.11 (confirmed by developer), 2026-12-22 IST.
+RevenueCat Android public SDK key configured by developer. Build latest premium-internal-test source; require signing and billing readiness checks. Supersedes version code 3; no production publishing.
