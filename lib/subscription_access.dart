@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 import 'package:in_app_purchase/in_app_purchase.dart';
 import 'package:in_app_purchase_android/in_app_purchase_android.dart';
+import 'orchid_ui.dart';
 
 // Display data comes only from a successful Google Play-backed verification.
 class PremiumMembership {
@@ -620,10 +621,11 @@ class SettingsSubscriptionPlans extends StatefulWidget {
 }
 
 class _SettingsSubscriptionPlansState extends State<SettingsSubscriptionPlans> {
-  static const _gold = Color(0xffffd700);
-  static const _ink = Color(0xfff7f7fa);
-  static const _muted = Color(0xffc4c4cd);
-  static const _line = Color(0xff514525);
+  OrchidPalette get _palette => OrchidPalette.of(context);
+  Color get _accent => _palette.primary;
+  Color get _ink => _palette.ink;
+  Color get _muted => _palette.muted;
+  Color get _line => _palette.line;
 
   bool _requestedPlans = false;
 
@@ -664,20 +666,20 @@ class _SettingsSubscriptionPlansState extends State<SettingsSubscriptionPlans> {
         !s.loadingPlans && !s.checkingOwned && !s.purchasing;
     return Container(
       padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(color: const Color(0xff1c1b19),
+      decoration: BoxDecoration(color: _palette.panel,
         borderRadius: BorderRadius.circular(11), border: Border.all(color: _line)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Text(label, style: const TextStyle(color: _ink, fontSize: 13, fontWeight: FontWeight.w700)),
+        Text(label, style: TextStyle(color: _ink, fontSize: 13, fontWeight: FontWeight.w700)),
         const SizedBox(height: 6),
         FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft,
           child: Text(plan?.price ?? '—', maxLines: 1,
-            style: const TextStyle(color: _gold, fontSize: 25, fontWeight: FontWeight.w800))),
-        Text('per $period', style: const TextStyle(color: _muted, fontSize: 11)),
+            style: TextStyle(color: _accent, fontSize: 25, fontWeight: FontWeight.w800))),
+        Text('per $period', style: TextStyle(color: _muted, fontSize: 11)),
         const SizedBox(height: 9),
         FilledButton(
           style: FilledButton.styleFrom(
-            backgroundColor: _gold, foregroundColor: const Color(0xff151106),
-            disabledBackgroundColor: const Color(0xff333237), disabledForegroundColor: _muted,
+            backgroundColor: _accent, foregroundColor: _palette.onPrimary,
+            disabledBackgroundColor: _palette.panelAlt, disabledForegroundColor: _muted,
             minimumSize: const Size(0, 42), padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 8),
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
             textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
@@ -694,19 +696,19 @@ class _SettingsSubscriptionPlansState extends State<SettingsSubscriptionPlans> {
     return Container(
       padding: const EdgeInsets.all(13),
       decoration: BoxDecoration(
-        color: const Color(0xff111113),
+        gradient: _palette.panelGradient,
         borderRadius: BorderRadius.circular(15),
-        border: Border.all(color: const Color(0xff8f7426)),
+        border: Border.all(color: _line),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        const Row(children: [
-          Icon(Icons.workspace_premium_outlined, color: _gold, size: 21),
-          SizedBox(width: 7),
+        Row(children: [
+          Icon(Icons.workspace_premium_outlined, color: _accent, size: 21),
+          const SizedBox(width: 7),
           Expanded(child: Text('Premium Membership', style: TextStyle(color: _ink,
             fontSize: 17, fontWeight: FontWeight.w800))),
         ]),
         const SizedBox(height: 6),
-        const Text('All premium tools · No ads', style: TextStyle(color: _muted, fontSize: 12)),
+        Text('All premium tools · No ads', style: TextStyle(color: _muted, fontSize: 12)),
         const SizedBox(height: 10),
         LayoutBuilder(builder: (context, limits) {
           final monthly = _plan(SubscriptionAccess.monthly, 'Monthly', 'month');
@@ -722,34 +724,34 @@ class _SettingsSubscriptionPlansState extends State<SettingsSubscriptionPlans> {
         }),
         const SizedBox(height: 8),
         if (!s.configured)
-          const Text('Paid subscriptions are not available in this test build.',
+          Text('Paid subscriptions are not available in this test build.',
             style: TextStyle(color: _muted, fontSize: 12))
         else ...[
-          const Text('Auto-renews until cancelled in Google Play.',
+          Text('Auto-renews until cancelled in Google Play.',
             style: TextStyle(color: _muted, fontSize: 11, height: 1.35)),
           Wrap(alignment: WrapAlignment.center, spacing: 2, runSpacing: 0, children: [
             TextButton.icon(onPressed: working ? null : () {
                 unawaited(s.refresh(again: true));
                 unawaited(s.loadPlans());
               },
-              style: TextButton.styleFrom(foregroundColor: _gold, disabledForegroundColor: _muted,
+              style: TextButton.styleFrom(foregroundColor: _accent, disabledForegroundColor: _muted,
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
                 textStyle: const TextStyle(fontSize: 11)),
               icon: const Icon(Icons.refresh_rounded, size: 15),
               label: const Text('Restore purchases')),
             TextButton(onPressed: widget.onManage,
-              style: TextButton.styleFrom(foregroundColor: _gold,
+              style: TextButton.styleFrom(foregroundColor: _accent,
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
                 textStyle: const TextStyle(fontSize: 11)),
               child: const Text('Manage in Google Play')),
           ]),
         ],
         if (working)
-          const Padding(padding: EdgeInsets.symmetric(vertical: 5),
-            child: LinearProgressIndicator(color: _gold, backgroundColor: _line)),
+          Padding(padding: const EdgeInsets.symmetric(vertical: 5),
+            child: LinearProgressIndicator(color: _accent, backgroundColor: _line)),
         if (s.configured && s.status != null)
           Padding(padding: const EdgeInsets.only(top: 4),
-            child: Text(s.status!, style: const TextStyle(color: _gold, fontSize: 12, height: 1.35))),
+            child: Text(s.status!, style: TextStyle(color: _accent, fontSize: 12, height: 1.35))),
       ]),
     );
   }

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 import 'package:just_audio/just_audio.dart';
+import 'orchid_ui.dart';
 
 // In-process Premium expiry is expressed in Android elapsed-realtime
 // milliseconds, never the adjustable wall clock. The native record also
@@ -408,9 +409,10 @@ class _PremiumAppearanceDialogState extends State<PremiumAppearanceDialog> {
   bool get limitReached => rewardCount >= PremiumReward.maxAds;
   bool loading = false;
   Timer? timer;
-  static const _ink = Color(0xfff4f6ff);
-  static const _muted = Color(0xffa5b1c7);
-  static const _cyan = Color(0xff6de9f3);
+  OrchidPalette get _palette => OrchidPalette.of(context);
+  Color get _ink => _palette.ink;
+  Color get _muted => _palette.muted;
+  Color get _accent => _palette.primary;
   static const _descriptions = [
     '', 'Vibrant RGB lighting', 'Realistic satin metal',
     'Classic professional hardware', 'Stealth charcoal finish',
@@ -439,23 +441,23 @@ class _PremiumAppearanceDialogState extends State<PremiumAppearanceDialog> {
     return Padding(padding: const EdgeInsets.only(bottom: 6),
       child: Semantics(selected: selected, button: true,
         child: Material(
-          color: selected ? const Color(0xff1b3046) : const Color(0xff1a202d),
+          color: selected ? _palette.panelAlt : _palette.panel,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11),
-            side: BorderSide(color: selected ? const Color(0xff83ccf8) : const Color(0xff30394a))),
+            side: BorderSide(color: selected ? _accent : _palette.line)),
           clipBehavior: Clip.antiAlias,
           child: InkWell(onTap: loading || !active ? null : () => setState(() => skin = value),
             child: Padding(padding: const EdgeInsets.all(8), child: Row(children: [
               _PremiumThemeThumbnail(skin: value, dark: dark),
               const SizedBox(width: 10),
               Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(PremiumAppearance.names[value], style: const TextStyle(color: _ink,
+                Text(PremiumAppearance.names[value], style: TextStyle(color: _ink,
                   fontSize: 13, fontWeight: FontWeight.w700, fontStyle: FontStyle.normal)),
                 const SizedBox(height: 3),
-                Text(_descriptions[value], style: const TextStyle(color: _muted, fontSize: 11)),
+                Text(_descriptions[value], style: TextStyle(color: _muted, fontSize: 11)),
               ])),
               const SizedBox(width: 6),
               Icon(selected ? Icons.check_circle : Icons.radio_button_unchecked,
-                size: 20, color: selected ? const Color(0xff8bd6ff) : const Color(0xff646f84)),
+                size: 20, color: selected ? _accent : _muted),
             ]))),
         )));
   }
@@ -471,29 +473,26 @@ class _PremiumAppearanceDialogState extends State<PremiumAppearanceDialog> {
     final periodEnd = widget.paidExpiry?.call();
     final paidDetail = periodEnd == null ? 'Subscription active · Ad-free'
       : '${widget.paidPlan?.call() ?? 'Subscription'} · Period ends ${MaterialLocalizations.of(context).formatMediumDate(periodEnd)}';
-    final base = ThemeData.dark(useMaterial3: true);
-    return PopScope(canPop: !loading, child: Theme(
-      data: base.copyWith(textTheme: base.textTheme.apply(fontFamily: 'Roboto'),
-        colorScheme: base.colorScheme.copyWith(primary: _cyan, surface: const Color(0xff111620))),
-      child: Dialog(
+    return PopScope(canPop: !loading, child: Dialog(
         insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-        backgroundColor: const Color(0xff111620),
+        backgroundColor: _palette.surface,
+        clipBehavior: Clip.antiAlias,
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(23),
-          side: const BorderSide(color: Color(0xff353d51))),
-        child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 420),
+          side: BorderSide(color: _palette.line)),
+        child: OrchidSurface(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 420),
           child: Padding(padding: const EdgeInsets.all(15),
             child: Column(mainAxisSize: MainAxisSize.min, children: [
               Row(children: [
-                const Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text('SOUNDBOARD X', style: TextStyle(color: _muted, fontSize: 10,
                     letterSpacing: 1.4, fontWeight: FontWeight.w700)),
-                  SizedBox(height: 4),
+                  const SizedBox(height: 4),
                   Text('Premium Tools', style: TextStyle(color: _ink, fontSize: 23,
                     fontWeight: FontWeight.w800, fontStyle: FontStyle.normal)),
                 ])),
                 IconButton(tooltip: 'Close', onPressed: loading ? null : () => Navigator.pop(context),
-                  icon: const Icon(Icons.close, color: _muted)),
+                  icon: Icon(Icons.close, color: _muted)),
               ]),
               const SizedBox(height: 10),
               Flexible(child: SingleChildScrollView(child: Column(
@@ -501,29 +500,29 @@ class _PremiumAppearanceDialogState extends State<PremiumAppearanceDialog> {
                 if (active && !paid) Container(
                   margin: const EdgeInsets.only(bottom: 12), padding: const EdgeInsets.all(13),
                   decoration: BoxDecoration(
-                    gradient: const LinearGradient(colors: [Color(0xff20283a), Color(0xff24213e)]),
+                    gradient: _palette.panelGradient,
                     borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: const Color(0xff43435e))),
+                    border: Border.all(color: _palette.line)),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                     Row(children: [
                       Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        const Text('EXTEND ACCESS', style: TextStyle(color: Color(0xffb2a4f2),
+                        Text('EXTEND ACCESS', style: TextStyle(color: _accent,
                           fontSize: 10, letterSpacing: 1, fontWeight: FontWeight.w700)),
                         const SizedBox(height: 4),
                         Text(limitReached ? 'Extension limit reached' : '+${PremiumReward.hoursPerAd} Hours',
-                          style: const TextStyle(color: _ink, fontSize: 22, fontWeight: FontWeight.w800)),
+                          style: TextStyle(color: _ink, fontSize: 22, fontWeight: FontWeight.w800)),
                       ])),
                       Icon(limitReached ? Icons.check_circle_outline : Icons.schedule,
-                        size: 28, color: const Color(0xffb6b5ed)),
+                        size: 28, color: _accent),
                     ]),
                     const SizedBox(height: 7),
                     Text(limitReached ? 'All extensions used. Enjoy your remaining access. A new cycle starts after expiry.'
                       : 'Watch one optional rewarded ad to add ${PremiumReward.hoursPerAd} hours. ${PremiumReward.maxAds - rewardCount} extensions left. Up to ${PremiumReward.maxHours} hours per access period. Banner ads remain.',
-                      style: const TextStyle(color: Color(0xffc3c9dc), fontSize: 12, height: 1.4)),
+                      style: TextStyle(color: _muted, fontSize: 12, height: 1.4)),
                     const SizedBox(height: 10),
                     FilledButton.icon(
-                      style: FilledButton.styleFrom(backgroundColor: const Color(0xff6153a8),
-                        foregroundColor: Colors.white, minimumSize: const Size(0, 44),
+                      style: FilledButton.styleFrom(backgroundColor: _accent,
+                        foregroundColor: _palette.onPrimary, minimumSize: const Size(0, 44),
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9))),
                       onPressed: loading || limitReached ? null : extend,
                       icon: loading ? const SizedBox(width: 16, height: 16,
@@ -540,41 +539,41 @@ class _PremiumAppearanceDialogState extends State<PremiumAppearanceDialog> {
                     gradient: LinearGradient(
                     begin: Alignment.topLeft, end: Alignment.bottomRight,
                     colors: paid ? const [Color(0xff35332f), Color(0xff191b1b), Color(0xff2b251a)]
-                      : const [Color(0xff075bb5), Color(0xff4936bc), Color(0xff8639b5)])),
+                      : [_palette.panelAlt, _palette.panel, _palette.surface])),
                   child: Stack(children: [
                     const Positioned.fill(child: CustomPaint(painter: _PremiumContourPainter())),
                     Padding(padding: const EdgeInsets.all(16), child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start, children: [
                         Text(paid ? '● SUBSCRIPTION ACTIVE' : active ? '● PREMIUM ACTIVE' : 'PREMIUM EXPIRED',
-                          style: TextStyle(color: paid ? const Color(0xffe8c77d) : const Color(0xffaaf7e6), fontSize: 10,
+                          style: TextStyle(color: paid ? const Color(0xffe8c77d) : _accent, fontSize: 10,
                             letterSpacing: 1.3, fontWeight: FontWeight.w800)),
                         const SizedBox(height: 6),
-                        Text(remainingLabel, style: TextStyle(color: paid ? const Color(0xfff5e5bf) : Colors.white,
+                        Text(remainingLabel, style: TextStyle(color: paid ? const Color(0xfff5e5bf) : _ink,
                           fontSize: paid ? 24 : 30, fontWeight: FontWeight.w800, height: 1.15)),
-                        Text(paid ? paidDetail : 'Premium access remaining', style: const TextStyle(color: Color(0xffe2e7fa), fontSize: 11)),
+                        Text(paid ? paidDetail : 'Premium access remaining', style: TextStyle(color: paid ? const Color(0xffe2e7fa) : _muted, fontSize: 11)),
                         const SizedBox(height: 12),
                         if (!paid) ClipRRect(borderRadius: BorderRadius.circular(4), child: LinearProgressIndicator(
-                          value: fraction, minHeight: 4, color: const Color(0xff98f2ed),
-                          backgroundColor: const Color(0x35ffffff))),
+                          value: fraction, minHeight: 4, color: _accent,
+                          backgroundColor: _palette.line)),
                         if (paid) TextButton(onPressed: widget.onManage,
                           child: const Text('Manage subscription', style: TextStyle(color: Color(0xffe8c77d)))),
                         const SizedBox(height: 9),
                         Wrap(spacing: 12, runSpacing: 4, children: [
                           for (final name in const ['Pitch', 'Speed', 'EQ', 'Themes'])
-                            Text('✓ $name', style: const TextStyle(color: Color(0xffe8ecff), fontSize: 11)),
+                            Text('✓ $name', style: TextStyle(color: paid ? const Color(0xffe8ecff) : _muted, fontSize: 11)),
                         ]),
                       ])),
                   ]),
                 )),
                 const SizedBox(height: 15),
-                const Row(children: [
+                Row(children: [
                   Expanded(child: Text('Choose your theme', style: TextStyle(color: _ink,
                     fontSize: 14, fontWeight: FontWeight.w700))),
                   Text('4 styles', style: TextStyle(color: _muted, fontSize: 11)),
                 ]),
                 const SizedBox(height: 9),
                 for (final value in PremiumAppearance.exclusiveSkins) themeTile(value, active, dark),
-                const Padding(padding: EdgeInsets.symmetric(vertical: 5),
+                Padding(padding: const EdgeInsets.symmetric(vertical: 5),
                   child: Text('All 50 pads, sounds and banks stay unchanged.',
                     style: TextStyle(color: _muted, fontSize: 11))),
 
@@ -589,14 +588,13 @@ class _PremiumAppearanceDialogState extends State<PremiumAppearanceDialog> {
                 Expanded(flex: 2, child: FilledButton(
                   onPressed: loading || !active || !PremiumAppearance.exclusiveSkins.contains(skin) ?
                     null : () => Navigator.pop(context, PremiumAppearance(skin)),
-                  style: FilledButton.styleFrom(backgroundColor: _cyan,
-                    foregroundColor: const Color(0xff102a40), minimumSize: const Size(0, 46),
+                  style: FilledButton.styleFrom(backgroundColor: _accent,
+                    foregroundColor: _palette.onPrimary, minimumSize: const Size(0, 46),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))),
                   child: const Text('Apply Theme', style: TextStyle(fontWeight: FontWeight.w800)))),
               ]),
             ]),
-          )),
-      ),
+          ))),
     ));
   }
 }
@@ -633,27 +631,20 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
     setState(change);
     widget.onChanged?.call(current);
   }
-  // The editor uses the same graphite and polished gold palette as the
-  // membership page, independently of the selected soundboard theme.
-  static const _background = Color(0xff0c0d0f);
-  static const _surface = Color(0xff191b1e);
-  static const _border = Color(0xff36383d);
-  static const _ink = Color(0xfff7f7f8);
-  static const _muted = Color(0xffbfc2c9);
-  static const _gold = Color(0xffffd700);
-  static const _goldLight = Color(0xffffec75);
-  static const _metal = LinearGradient(
-    begin: Alignment.topLeft, end: Alignment.bottomRight,
-    colors: [Color(0xfffff5b1), Color(0xffffd700), Color(0xffd2a100),
-      Color(0xffffe86a), Color(0xffffc900)],
-    stops: [0, .26, .53, .76, 1],
-  );
+  // Match the secondary-page Orchid design independently of the board skin.
+  OrchidPalette get _palette => OrchidPalette.of(context);
+  Color get _background => _palette.surface;
+  Color get _surface => _palette.panel;
+  Color get _border => _palette.line;
+  Color get _ink => _palette.ink;
+  Color get _muted => _palette.muted;
+  Color get _accent => _palette.primary;
 
-  static TextStyle _type(double size, {Color color = _ink,
+  TextStyle _type(double size, {Color? color,
     FontWeight weight = FontWeight.w500, double height = 1.2,
     bool numeric = false}) => TextStyle(
       fontFamily: 'sans-serif', fontStyle: FontStyle.normal,
-      fontSize: size, color: color, fontWeight: weight, height: height,
+      fontSize: size, color: color ?? _ink, fontWeight: weight, height: height,
       fontFeatures: numeric ? const [FontFeature.tabularFigures()] : null,
     );
 
@@ -668,10 +659,7 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
       decoration: BoxDecoration(
         color: _surface, borderRadius: BorderRadius.circular(13),
         border: Border.all(color: _border),
-        gradient: const LinearGradient(
-          begin: Alignment.topCenter, end: Alignment.bottomCenter,
-          colors: [Color(0xff212327), Color(0xff16181b)],
-        ),
+        gradient: _palette.panelGradient,
       ),
       child: child,
     );
@@ -680,11 +668,11 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
     Container(
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
       decoration: BoxDecoration(
-        color: const Color(0xff090a0c), borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: const Color(0xff4b4327)),
+        color: _palette.panelAlt, borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: _border),
       ),
       child: Text(_formatted(value, unit),
-        maxLines: 1, style: _type(size, color: _goldLight,
+        maxLines: 1, style: _type(size, color: _accent,
           weight: FontWeight.w800, numeric: true)),
     );
 
@@ -692,13 +680,13 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
     SliderTheme.of(context).copyWith(
       trackHeight: 5,
       trackShape: const RoundedRectSliderTrackShape(),
-      activeTrackColor: fader ? const Color(0xff71716c) : _gold,
-      inactiveTrackColor: const Color(0xff34363a),
+      activeTrackColor: fader ? _border : _accent,
+      inactiveTrackColor: _border,
       disabledActiveTrackColor: const Color(0xff4a4b50),
       disabledInactiveTrackColor: const Color(0xff303136),
-      thumbColor: _gold,
+      thumbColor: _accent,
       disabledThumbColor: const Color(0xff737478),
-      overlayColor: const Color(0x22ffd700),
+      overlayColor: _accent.withAlpha(34),
       thumbShape: fader ? const _EffectsFaderThumb() : const RoundSliderThumbShape(enabledThumbRadius: 8, elevation: 3),
       overlayShape: const RoundSliderOverlayShape(overlayRadius: 17),
       tickMarkShape: SliderTickMarkShape.noTickMark,
@@ -733,10 +721,10 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
     width: double.infinity,
     child: OutlinedButton(
       style: OutlinedButton.styleFrom(
-        foregroundColor: _goldLight,
+        foregroundColor: _accent,
         disabledForegroundColor: _muted,
-        backgroundColor: const Color(0xff242011),
-        side: const BorderSide(color: Color(0xff9c8227)),
+        backgroundColor: _palette.panelAlt,
+        side: BorderSide(color: _border),
         minimumSize: const Size(0, 52),
         padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
@@ -746,13 +734,13 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
         Container(
           width: 34, height: 34,
           decoration: BoxDecoration(
-            color: const Color(0xff3c3213),
+            color: _surface,
             borderRadius: BorderRadius.circular(8),
           ),
           child: Center(child: restarting
-            ? const SizedBox(width: 18, height: 18,
-                child: CircularProgressIndicator(strokeWidth: 2, color: _gold))
-            : const Icon(Icons.restart_alt_rounded, size: 23, color: _gold)),
+            ? SizedBox(width: 18, height: 18,
+                child: CircularProgressIndicator(strokeWidth: 2, color: _accent))
+            : Icon(Icons.restart_alt_rounded, size: 23, color: _accent)),
         ),
         const SizedBox(width: 10),
         Expanded(child: Text(restarting ? 'Restarting…' : 'Restart',
@@ -775,9 +763,9 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 9),
         decoration: BoxDecoration(
-          color: const Color(0xff111316),
+          color: _palette.panel,
           borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: const Color(0xff34363b)),
+          border: Border.all(color: _border),
         ),
         child: Column(children: [
           Text(label, style: _type(13, weight: FontWeight.w700)),
@@ -794,7 +782,7 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
                     Align(
                       alignment: Alignment(0, i == 0 ? -1 : (i == 1 ? referenceAlignment : 1)),
                       child: Text(marks[i], style: _type(10,
-                        color: i == 1 ? _goldLight : _muted, numeric: true)),
+                        color: i == 1 ? _accent : _muted, numeric: true)),
                     ),
                 ])),
 
@@ -804,9 +792,9 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
                   IgnorePointer(child: Container(
                     width: 10, height: 112,
                     decoration: BoxDecoration(
-                      color: const Color(0xff08090b),
+                      color: _palette.panelAlt,
                       borderRadius: BorderRadius.circular(5),
-                      border: Border.all(color: const Color(0xff42444a)),
+                      border: Border.all(color: _border),
                     ),
                   )),
                   IgnorePointer(child: SizedBox(
@@ -814,7 +802,7 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
                     child: Align(
                       alignment: Alignment(0, referenceAlignment),
                       child: Container(width: 33, height: 1,
-                        color: const Color(0xffad9138)),
+                        color: _accent),
                     ),
                   )),
                   Directionality(textDirection: TextDirection.ltr,
@@ -870,7 +858,7 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
     padding: const EdgeInsets.all(10),
     child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Row(children: [
-        const Icon(Icons.graphic_eq_rounded, color: _goldLight, size: 20),
+        Icon(Icons.graphic_eq_rounded, color: _accent, size: 20),
         const SizedBox(width: 7),
         Expanded(child: Text('3-band EQ', style: _type(16, weight: FontWeight.w800))),
         Text('±9 dB', style: _type(12, color: _muted, numeric: true)),
@@ -906,9 +894,9 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
     OutlinedButton.icon(
       onPressed: restarting ? null : () => changeEffects(action),
       style: OutlinedButton.styleFrom(
-        foregroundColor: _goldLight, disabledForegroundColor: _muted,
-        backgroundColor: const Color(0xff202125),
-        side: const BorderSide(color: _border),
+        foregroundColor: _accent, disabledForegroundColor: _muted,
+        backgroundColor: _surface,
+        side: BorderSide(color: _border),
         padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 8),
         minimumSize: const Size(0, 40),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
@@ -923,7 +911,7 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
       onPressed: () => Navigator.pop(context),
       style: OutlinedButton.styleFrom(
         foregroundColor: _muted, minimumSize: const Size(0, 48),
-        side: const BorderSide(color: _border),
+        side: BorderSide(color: _border),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       ),
       child: Text('Cancel', style: _type(14, color: _muted, weight: FontWeight.w700)),
@@ -931,34 +919,31 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
     const SizedBox(width: 9),
     Expanded(flex: 2, child: Container(
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(10), gradient: _metal,
-        boxShadow: const [BoxShadow(color: Color(0x35ffd700), blurRadius: 10, offset: Offset(0, 3))],
+        borderRadius: BorderRadius.circular(10), gradient: _palette.actionGradient,
+        boxShadow: [BoxShadow(color: _palette.shadow, blurRadius: 10, offset: const Offset(0, 3))],
       ),
       child: FilledButton.icon(
         onPressed: () => Navigator.pop(context, current),
         style: FilledButton.styleFrom(
-          backgroundColor: Colors.transparent, foregroundColor: const Color(0xff151206),
+          backgroundColor: Colors.transparent, foregroundColor: _palette.onPrimary,
           shadowColor: Colors.transparent, elevation: 0,
           minimumSize: const Size(0, 48),
           padding: const EdgeInsets.symmetric(horizontal: 9),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
         ),
         icon: const Icon(Icons.check_rounded, size: 20),
-        label: Text('Save', style: _type(15, color: const Color(0xff151206), weight: FontWeight.w800)),
+        label: Text('Save', style: _type(15, color: _palette.onPrimary, weight: FontWeight.w800)),
       ),
     )),
   ]);
 
-  @override Widget build(BuildContext context) => Theme(
-    data: ThemeData(brightness: Brightness.dark, useMaterial3: true,
-      fontFamily: 'sans-serif',
-      colorScheme: const ColorScheme.dark(primary: _gold, surface: _background)),
-    child: Dialog(
+  @override Widget build(BuildContext context) => Dialog(
       insetPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
       backgroundColor: _background, surfaceTintColor: Colors.transparent,
+      clipBehavior: Clip.antiAlias,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22),
-        side: const BorderSide(color: Color(0xff625126))),
-      child: ConstrainedBox(
+        side: BorderSide(color: _border)),
+      child: OrchidSurface(child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 440),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(13, 13, 13, 11),
@@ -969,10 +954,10 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
                 Container(
                   width: 39, height: 39,
                   decoration: BoxDecoration(
-                    color: const Color(0xff332a10), borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: const Color(0xff6d5924)),
+                    color: _palette.panelAlt, borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: _border),
                   ),
-                  child: const Icon(Icons.tune_rounded, color: _goldLight, size: 23),
+                  child: Icon(Icons.tune_rounded, color: _accent, size: 23),
                 ),
                 const SizedBox(width: 10),
                 Expanded(child: Text('Pitch, Speed & EQ',
@@ -1005,14 +990,13 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
                 ]),
               )),
               const SizedBox(height: 10),
-              const Divider(height: 1, color: _border),
+              Divider(height: 1, color: _border),
               const SizedBox(height: 10),
               _actions(),
             ],
           ),
         ),
-      ),
-    ),
+      )),
   );
 }
 
@@ -1055,11 +1039,11 @@ class _EffectsFaderThumb extends SliderComponentShape {
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1
       ..color = const Color(0xff111214));
-    // The gold reference stripe marks the exact gain value.
+    // The orchid reference stripe marks the exact gain value.
     canvas.drawLine(Offset(center.dx, rect.top + 4), Offset(center.dx, rect.bottom - 4),
       Paint()
         ..strokeWidth = 1.6
         ..strokeCap = StrokeCap.round
-        ..color = Color.lerp(const Color(0xff8b8c90), const Color(0xff9a6d00), enabled)!);
+        ..color = Color.lerp(const Color(0xff8b8c90), const Color(0xff62478f), enabled)!);
   }
 }

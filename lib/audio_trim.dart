@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart';
+import 'orchid_ui.dart';
 
 class TrimRange {
   const TrimRange(this.startMs, this.endMs);
@@ -131,7 +132,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
       ? markerPosition >= 0 && markerPosition <= end - minimum
       : markerPosition >= start + minimum && markerPosition <= total;
   bool get dark => Theme.of(context).brightness == Brightness.dark;
-  Color get blue => dark ? const Color(0xff9bbaff) : const Color(0xff315baf);
+  Color get blue => dark ? const Color(0xffaab6ed) : const Color(0xff53649d);
   Color get green => dark ? const Color(0xff72ddb0) : const Color(0xff16805c);
   Color get red => dark ? const Color(0xffffa2a2) : const Color(0xffbd4141);
 
@@ -402,7 +403,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
   Future<void> editPoint(bool first) async {
     if (!canEdit) return;
     var input = trimTime(first ? start : end);
-    final value = await showDialog<int>(
+    final value = await showOrchidDialog<int>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text(first ? 'Start time' : 'End time'),
@@ -518,7 +519,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
         Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('Marker · ${trimTime(markerPosition)}',
             maxLines: 1, overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 12, color: dark ? const Color(0xfffff176) : const Color(0xff7139c6))),
+            style: TextStyle(fontSize: 12, color: dark ? const Color(0xffe0c7ff) : const Color(0xff7143af))),
           if (waveformLoading) const Text('Loading…', style: TextStyle(fontSize: 10))
           else if (waveform.isEmpty) const Text('Unavailable', style: TextStyle(fontSize: 10))
           else if (total > 120000) const Text('Overview', style: TextStyle(fontSize: 10)),
@@ -673,7 +674,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
     final durationLabel = hours > 0
         ? '${hours} hr ${minutes % 60} min ${seconds} sec'
         : '${minutes} min ${seconds} sec';
-    final cursorColor = dark ? const Color(0xfffff176) : const Color(0xff7139c6);
+    final cursorColor = dark ? const Color(0xffe0c7ff) : const Color(0xff7143af);
     Widget readout(String label, String time, String detail, Color color) {
       return Expanded(child: Semantics(
         label: '$label, $time',
@@ -826,7 +827,8 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
   @override
   Widget build(BuildContext context) => Dialog(
     insetPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-    child: SafeArea(child: ConstrainedBox(
+    clipBehavior: Clip.antiAlias,
+    child: OrchidSurface(child: SafeArea(child: ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 560),
       child: Padding(padding: const EdgeInsets.all(10),
         child: LayoutBuilder(builder: (context, viewport) {
@@ -865,7 +867,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
             ]);
         }),
       ),
-    )),
+    ))),
   );
 }
 
@@ -949,7 +951,7 @@ class _TrimWaveformPainter extends CustomPainter {
     final cursor = x(position);
     if (cursor >= 0 && cursor <= width) {
       // A contrasting outline keeps the cursor legible over dense peaks.
-      final cursorColor = dark ? const Color(0xfffff176) : const Color(0xff7139c6);
+      final cursorColor = dark ? const Color(0xffe0c7ff) : const Color(0xff7143af);
       final outline = Paint()..color = (dark ? const Color(0xff10131a) : Colors.white)
         ..strokeWidth = 6..strokeCap = StrokeCap.round;
       final paint = Paint()..color = cursorColor..strokeWidth = 3.5..strokeCap = StrokeCap.round;

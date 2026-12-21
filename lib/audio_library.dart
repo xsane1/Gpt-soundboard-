@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'orchid_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:path_provider/path_provider.dart';
@@ -216,12 +217,12 @@ class _AudioLibraryPickerState extends State<AudioLibraryPicker> with WidgetsBin
     final filtered = tracks.where((t) => t.name.toLowerCase().contains(q) ||
         t.folder.toLowerCase().contains(q)).toList();
     if (nameSort) filtered.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
-    return Scaffold(
+    return OrchidRouteTheme(builder: (context) => Scaffold(
       appBar: AppBar(title: Text(bulk ? 'Bulk audio import' : 'Select audio'), actions: [
         IconButton(tooltip: 'Refresh audio library', icon: const Icon(Icons.refresh),
           onPressed: loading ? null : () => load()),
       ]),
-      body: SafeArea(top: false, child: Column(children: [
+      body: OrchidSurface(child: SafeArea(top: false, child: Column(children: [
         Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
           child: OutlinedButton.icon(
             onPressed: previewBusy ? null : () => choose(const AudioPickerChoice.folder()),
@@ -290,7 +291,7 @@ class _AudioLibraryPickerState extends State<AudioLibraryPicker> with WidgetsBin
           FilledButton(onPressed: previewBusy || selected.isEmpty ? null : () =>
             choose(AudioPickerChoice.bulk(selected.values.toList())), child: const Text('Import selected')),
         ])),
-      ])),
-    );
+      ]))),
+    ));
   }
 }

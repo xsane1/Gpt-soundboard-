@@ -18,6 +18,7 @@ import 'premium_tools.dart';
 import 'subscription_access.dart';
 import 'metal_console.dart';
 import 'flight_case.dart';
+import 'orchid_ui.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -611,7 +612,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   Future<bool?> _watchPremiumReward(bool Function() allowed) async {
     if (!mounted || !allowed()) return false;
     if (!audioIdle) {
-      final confirmed = await showDialog<bool>(
+      final confirmed = await showOrchidDialog<bool>(
         context: context,
         builder: (dialogContext) => AlertDialog(
           title: const Text('Song is playing'),
@@ -674,7 +675,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       else message('Open Settings to choose a subscription.');
       return;
     }
-    final openTools = await showDialog<bool>(context: context, builder: (_) => SubscriptionDetailsDialog(
+    final openTools = await showOrchidDialog<bool>(context: context, builder: (_) => SubscriptionDetailsDialog(
       subscription: subscription,
       onManage: () => unawaited(openSupportLink('manage-subscription'))));
     if (mounted && openTools == true && premiumTimeValid) {
@@ -759,7 +760,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     if (!mounted || !premiumTimeValid || stopping) return;
     final subscribed = subscription.active;
     if (!subscribed && premiumRewardCount < PremiumReward.maxAds) unawaited(PremiumReward.preload(_canPreloadPremium));
-    final result = await showDialog<PremiumAppearance>(context: context,
+    final result = await showOrchidDialog<PremiumAppearance>(context: context,
       barrierDismissible: false,
       builder: (_) => PremiumAppearanceDialog(initial: PremiumAppearance(premiumSkin),
         expires: DateTime.fromMillisecondsSinceEpoch(premiumUntil),
@@ -987,7 +988,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   }
 
   Future<void> showPrivacyPolicy() async {
-    await showDialog<void>(context: context, builder: (dialogContext) => AlertDialog(
+    await showOrchidDialog<void>(context: context, builder: (dialogContext) => AlertDialog(
           title: const Text('Privacy Policy'),
           content: SingleChildScrollView(child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1014,7 +1015,8 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   // Flat, coloured setting rows keep the ordinary tools visually distinct
   // from the single, vibrant premium card.
   Widget setupIcon(IconData icon, Color color, bool dark) {
-    final accent = dark ? Color.lerp(color, Colors.white, .30)! : color;
+    final p = OrchidPalette(dark);
+    final accent = Color.lerp(p.primary, color, .08)!;
     return Container(
       width: 40, height: 40,
       decoration: BoxDecoration(
@@ -1029,29 +1031,29 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     padding: const EdgeInsets.fromLTRB(8, 18, 8, 6),
     child: Align(alignment: Alignment.centerLeft, child: Text(label,
       style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700,
-        letterSpacing: 1.15, color: dark ? const Color(0xffa5b3ce) : const Color(0xff526783)))),
+        letterSpacing: 1.15, color: OrchidPalette(dark).muted))),
   );
 
   Widget setupRow(BuildContext sheetContext, bool dark, IconData icon,
-      Color color, String title, String? detail, String action) => ListTile(
+      Color color, String title, String? detail, String action) => OrchidPanel(child: ListTile(
     contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
     leading: setupIcon(icon, color, dark),
     title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
     subtitle: detail == null ? null : Text(detail, style: const TextStyle(fontSize: 12)),
     trailing: const Icon(Icons.chevron_right, size: 20),
     onTap: () => Navigator.pop(sheetContext, action),
-  );
+  ));
 
   Widget connectRow(IconData icon, String title, String detail, Color color, String target) {
     final dark = _isCharcoal(context);
-    return ListTile(
+    return OrchidPanel(child: ListTile(
       contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       leading: setupIcon(icon, color, dark),
       title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
       subtitle: Text(detail, style: const TextStyle(fontSize: 12)),
       trailing: const Icon(Icons.open_in_new, size: 16),
       onTap: () => openSupportLink(target),
-    );
+    ));
   }
 
   Widget premiumSetupCard(BuildContext sheetContext) {
@@ -1065,58 +1067,55 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     final available = !restoring && !_premiumRestoreInFlight &&
         rewardedEnabled && adsAllowed && !subscription.adFree &&
         PremiumReward.available && !premiumRewardBusy;
-    const gold = Color(0xffffdf55);
-    const ink = Color(0xfff7f7f9);
-    const muted = Color(0xffc3c1bd);
+    final p = OrchidPalette.of(sheetContext);
+    final ink = p.ink;
+    final muted = p.muted;
     return Container(
       padding: const EdgeInsets.all(13),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(15),
-        gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
-          colors: [Color(0xff2d250a), Color(0xff18160e), Color(0xff151518)]),
-        border: Border.all(color: const Color(0xff8f7426)),
+        gradient: p.panelGradient,
+        border: Border.all(color: p.line),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Container(width: 38, height: 38,
-            decoration: BoxDecoration(color: const Color(0xff42360d),
+            decoration: BoxDecoration(color: p.panelAlt,
               borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: const Color(0xff6a541b))),
+              border: Border.all(color: p.line)),
             child: Icon(unlocked ? Icons.check_circle_outline_rounded : restoring
               ? Icons.restore_rounded : Icons.play_circle_outline_rounded,
-              color: unlocked ? const Color(0xff9be3a5) : gold, size: 22)),
+              color: p.primary, size: 22)),
           const SizedBox(width: 10),
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(unlocked ? 'Temporary Premium Active' : restoring
               ? 'Restoring Premium Access' : 'Temporary Premium',
-              style: const TextStyle(color: ink, fontSize: 16, fontWeight: FontWeight.w800)),
+              style: TextStyle(color: ink, fontSize: 16, fontWeight: FontWeight.w800)),
             const SizedBox(height: 3),
             Text(unlocked ? premiumRemaining(DateTime.fromMillisecondsSinceEpoch(premiumUntil))
               : restoring ? 'Connect to the internet to restore your saved time. No new ad needed.'
               : '$premiumHours-hour access per ad · Up to ${PremiumReward.maxHours}h per access period · Banner ads remain',
-              style: const TextStyle(color: muted, fontSize: 12)),
+              style: TextStyle(color: muted, fontSize: 12)),
           ])),
         ]),
         if (unlocked && premiumRewardCount < PremiumReward.maxAds) ...[
           const SizedBox(height: 7),
           Text('Extend by $premiumHours hours per optional ad. ${PremiumReward.maxAds - premiumRewardCount} extensions left.',
-            style: const TextStyle(color: muted, fontSize: 11.5)),
+            style: TextStyle(color: muted, fontSize: 11.5)),
         ] else if (!unlocked && !restoring && !available) ...[
           const SizedBox(height: 7),
-          const Text('Rewarded ads are currently unavailable.',
+          Text('Rewarded ads are currently unavailable.',
             style: TextStyle(color: muted, fontSize: 12)),
         ],
         const SizedBox(height: 10),
         Container(
           decoration: BoxDecoration(borderRadius: BorderRadius.circular(10),
-            gradient: unlocked || available || restoring ? const LinearGradient(
-              begin: Alignment.topLeft, end: Alignment.bottomRight,
-              colors: [Color(0xfffff5b1), Color(0xffffd700), Color(0xffcba000), Color(0xffffe86a)],
-            ) : null, color: unlocked || available || restoring ? null : const Color(0xff34343a)),
+            gradient: unlocked || available || restoring ? p.actionGradient : null,
+            color: unlocked || available || restoring ? null : p.panelAlt),
           child: FilledButton.icon(
             style: FilledButton.styleFrom(backgroundColor: Colors.transparent,
               disabledBackgroundColor: Colors.transparent,
-              foregroundColor: const Color(0xff141106), disabledForegroundColor: muted,
+              foregroundColor: p.onPrimary, disabledForegroundColor: muted,
               shadowColor: Colors.transparent, elevation: 0,
               minimumSize: const Size(0, 48), padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 9),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))),
@@ -1147,12 +1146,11 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     try {
       Future<String?> showSettingsSheet() {
         final premiumTicks = Stream<int>.periodic(const Duration(seconds: 5), (tick) => tick);
-        return showModalBottomSheet<String>(
+        return showOrchidSheet<String>(
           context: context,
           useSafeArea: true,
           showDragHandle: true,
           isScrollControlled: true,
-          backgroundColor: dark ? const Color(0xff111620) : const Color(0xffedf1f8),
           builder: (sheetContext) => SafeArea(
             child: ConstrainedBox(
               constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(sheetContext).height * .86),
@@ -1163,9 +1161,8 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                     child: Row(children: [
                       Expanded(child: Text('Settings',
                         style: TextStyle(fontSize: 23, fontWeight: FontWeight.w800,
-                          color: dark ? const Color(0xfff5f6ff) : const Color(0xff202b40)))),
-                      Icon(Icons.settings_outlined, color: dark
-                          ? const Color(0xffa4b7d2) : const Color(0xff536783)),
+                          color: OrchidPalette(dark).ink))),
+                      Icon(Icons.settings_outlined, color: OrchidPalette(dark).primary),
                     ])),
                   StreamBuilder<int>(stream: premiumTicks, builder: (_, __) =>
                     AnimatedBuilder(animation: subscription, builder: (_, __) => Column(
@@ -1239,7 +1236,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       }
       if (!mounted || stopping) return;
       if (action == 'theme-select') {
-        final value = await showDialog<bool>(
+        final value = await showOrchidDialog<bool>(
           context: context,
           builder: (dialogContext) => SimpleDialog(
             title: const Text('Choose theme'),
@@ -1588,7 +1585,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         return;
       }
       if (!mounted) return;
-      final confirm = await showDialog<bool>(
+      final confirm = await showOrchidDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
           title: Text('Share ${bank.name}?'),
@@ -1741,7 +1738,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       }
 
       if (!mounted) return;
-      final mode = await showDialog<String>(
+      final mode = await showOrchidDialog<String>(
         context: context,
         builder: (ctx) => AlertDialog(
           title: Text(sharedBank ? 'Import shared bank' : 'Restore backup'),
@@ -1780,7 +1777,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       if (mode == null || !mounted) return;
       final merge = sharedBank || mode == 'merge';
       if (!merge) {
-        final confirm = await showDialog<bool>(
+        final confirm = await showOrchidDialog<bool>(
           context: context,
           builder: (ctx) => AlertDialog(
             title: const Text('Replace existing banks?'),
@@ -2080,7 +2077,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     }
     if (!mounted) return false;
     if (matches.isEmpty) return true;
-    return await showDialog<bool>(
+    return await showOrchidDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         icon: const Icon(Icons.library_music_outlined),
@@ -2154,7 +2151,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       }
     }
     if (!mounted || sources.isEmpty) return;
-    final proceed = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+    final proceed = await showOrchidDialog<bool>(context: context, builder: (ctx) => AlertDialog(
       title: const Text('Import audio'),
       content: Text('${sources.length} selected • ${empty.length} empty pads in ${currentBank.name}. '
         'Songs will fill empty pads in order. Existing sounds will not be replaced.'
@@ -2168,7 +2165,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     final progress = ValueNotifier<String>('Preparing audio files…');
     var cancelled = false;
     final progressRoute = DialogRoute<void>(context: context, barrierDismissible: false,
-      builder: (ctx) => PopScope(canPop: false, child: AlertDialog(
+      builder: (ctx) => OrchidRouteTheme(builder: (ctx) => PopScope(canPop: false, child: AlertDialog(
         title: const Text('Importing audio'),
         content: ValueListenableBuilder<String>(valueListenable: progress,
           builder: (_, value, _) => Column(mainAxisSize: MainAxisSize.min, children: [
@@ -2178,7 +2175,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
           cancelled = true;
           progress.value = 'Stopping after the current file…';
         }, child: const Text('Stop import'))],
-      )));
+      ))));
     final navigator = Navigator.of(context);
     unawaited(navigator.push(progressRoute));
     var added = 0;
@@ -2836,7 +2833,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     // Reserve only for a free, consented editor session. A late ad response
     // or permission change must not insert space above a tapped control.
     final reserveEditorBanner = _padBannerPermission.value;
-    final action = await showModalBottomSheet<String>(
+    final action = await showOrchidSheet<String>(
       context: context,
       useSafeArea: true,
       isScrollControlled: true,
@@ -2882,23 +2879,28 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                 ),
               )),
               const SizedBox(height: 14),
-              Row(children: [
-                const Expanded(child: Text('Pad volume')),
-                Text('${(volume * 100).round()}%'),
-              ]),
-              Slider(value: volume, min: 0, max: 1,
-                onChanged: (value) => update(() => volume = value)),
-              SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Loop playback'),
-                value: loop, onChanged: (value) => update(() => loop = value)),
+              OrchidPanel(child: Padding(padding: const EdgeInsets.fromLTRB(12, 10, 12, 2),
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  Row(children: [
+                    const Expanded(child: Text('Pad volume')),
+                    Text('${(volume * 100).round()}%'),
+                  ]),
+                  Slider(value: volume, min: 0, max: 1,
+                    onChanged: (value) => update(() => volume = value)),
+                  const Divider(height: 1),
+                  SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Loop playback'),
+                    value: loop, onChanged: (value) => update(() => loop = value)),
+                ]))),
+
               if (pad.file != null)
-                 ListTile(contentPadding: EdgeInsets.zero,
+                 OrchidPanel(child: ListTile(contentPadding: const EdgeInsets.symmetric(horizontal: 12),
                    leading: Icon(premiumTimeValid ? Icons.tune : Icons.lock_outline),
                    title: const Text('Pitch, Speed & EQ'),
                    subtitle: Text(premiumTimeValid ? (canPreview() ? 'Live adjustments · hear changes now' : 'Premium audio settings') : 'Subscribe or watch an ad in Settings'),
                    trailing: const Icon(Icons.chevron_right),
                    onTap: () async {
                      if (!premiumTimeValid) {
-                       await showDialog<void>(context: context, builder: (dialogContext) => AlertDialog(
+                       await showOrchidDialog<void>(context: context, builder: (dialogContext) => AlertDialog(
                          icon: const Icon(Icons.lock_outline),
                          title: const Text('Unlock Premium Tools'),
                          content: Text('To use Pitch, Speed & EQ, open Settings (SET) and subscribe or choose Watch Ad & Unlock for $premiumHours hours of temporary access. You can continue using the free features without watching an ad.'),
@@ -2927,7 +2929,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                        }
                        await _beginEffectPreview(preview);
                        if (!context.mounted || !premiumTimeValid) return;
-                       final value = await showDialog<PadEffects>(context: context,
+                       final value = await showOrchidDialog<PadEffects>(context: context,
                          builder: (_) => PadEffectsDialog(initial: beforeDialog, live: canPreview(),
                            onChanged: schedulePreview,
                            onRestart: (target) => restartPreview(preview, target)));
@@ -2954,10 +2956,10 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                        if (context.mounted) update(() => openingEffects = false);
                        else openingEffects = false;
                      }
-                   }),
+                   })),
                if (pad.file != null)
-                 ListTile(
-                   contentPadding: EdgeInsets.zero,
+                 OrchidPanel(child: ListTile(
+                   contentPadding: const EdgeInsets.symmetric(horizontal: 12),
                    leading: const Icon(Icons.content_cut),
                   title: const Text('Trim audio'),
                   subtitle: Text(trim.startMs == 0 && trim.endMs == null
@@ -2978,7 +2980,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                       // before opening so it cannot overlap with a performance.
                       await stopAll();
                       if (!context.mounted) return;
-                      final result = await showDialog<TrimRange>(
+                      final result = await showOrchidDialog<TrimRange>(
                         context: context,
                         builder: (_) => AudioTrimEditor(
                           path: pathFor(file), initial: trim, volume: volume),
@@ -2993,14 +2995,16 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                       else openingTrim = false;
                     }
                   },
-                ),
+                )),
+              const SizedBox(height: 8),
               Row(children: [
                 Expanded(child: OutlinedButton(onPressed: () => Navigator.pop(context, 'replace'), child: Text(pad.file == null ? 'Add audio' : 'Replace audio'))),
                 const SizedBox(width: 12),
-                Expanded(child: FilledButton(onPressed: () => Navigator.pop(context, 'save'), child: const Text('Save'))),
+                Expanded(child: OrchidAction(onPressed: () => Navigator.pop(context, 'save'), label: 'Save')),
               ]),
               if (pad.file != null)
-                Center(child: TextButton(onPressed: () => Navigator.pop(context, 'remove'), child: const Text('Remove audio'))),
+                Center(child: TextButton(style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
+                  onPressed: () => Navigator.pop(context, 'remove'), child: const Text('Remove audio'))),
                     ],
                   ),
                 )),
@@ -3148,7 +3152,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     setState(() => editing = true);
     _BoardSearchHit? result;
     try {
-      result = await showDialog<_BoardSearchHit>(
+      result = await showOrchidDialog<_BoardSearchHit>(
         context: context,
         builder: (context) => _BoardSearchDialog(hits: hits),
       );
@@ -3184,7 +3188,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
 
   Future<String?> askBankName({String initial = ''}) async {
     final controller = TextEditingController(text: initial);
-    final result = await showDialog<String>(
+    final result = await showOrchidDialog<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text(initial.isEmpty ? 'New bank' : 'Rename bank'),
@@ -3210,7 +3214,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     _clearPrepared();
     setState(() => editing = true);
     try {
-      final action = await showModalBottomSheet<String>(
+      final action = await showOrchidSheet<String>(
         context: context,
         useSafeArea: true, showDragHandle: true, isScrollControlled: true,
         builder: (sheetContext) => SafeArea(child: SizedBox(
@@ -3279,7 +3283,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         });
       } else if (action == 'delete' && banks.length > 1) {
         final bank = currentBank;
-        final confirm = await showDialog<bool>(
+        final confirm = await showOrchidDialog<bool>(
           context: context,
           builder: (dialogContext) => AlertDialog(
             title: Text('Delete ${bank.name}?'),
@@ -3728,7 +3732,8 @@ class _BoardSearchDialogState extends State<_BoardSearchDialog> {
   Widget build(BuildContext context) {
     return Dialog(
       insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-      child: SizedBox(width: 460, height: 480,
+      clipBehavior: Clip.antiAlias,
+      child: OrchidSurface(child: SizedBox(width: 460, height: 480,
         child: ListView.builder(
           padding: const EdgeInsets.all(12),
           itemCount: results.isEmpty ? 2 : results.length + 1,
@@ -3774,7 +3779,7 @@ class _BoardSearchDialogState extends State<_BoardSearchDialog> {
             );
           },
         ),
-      ),
+      )),
     );
   }
 }
