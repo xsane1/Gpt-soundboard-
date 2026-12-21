@@ -15,7 +15,7 @@ final class SoundboardEqDsp {
             this.treble = bounded(treble);
         }
         private static double bounded(double v) {
-            return Double.isFinite(v) ? Math.max(-6, Math.min(6, v)) : 0;
+            return Double.isFinite(v) ? Math.max(-9, Math.min(9, v)) : 0;
         }
         boolean same(Target t) {
             return bass == t.bass && mid == t.mid && treble == t.treble;

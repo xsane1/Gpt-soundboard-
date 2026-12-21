@@ -71,7 +71,7 @@ public final class SoundboardEqDspTest {
     private static void checkBandSeparation() {
         for (int rate : new int[]{44100, 48000, 96000}) {
             for (int band = 0; band < 3; band++) {
-                for (double gain : new double[]{-6, 6}) {
+                for (double gain : new double[]{-9, -6, 6, 9}) {
                     SoundboardEqDsp.Target target = new SoundboardEqDsp.Target(
                         band == 0 ? gain : 0, band == 1 ? gain : 0, band == 2 ? gain : 0);
                     double[] result = mixedResponse(rate, target);
@@ -93,6 +93,9 @@ public final class SoundboardEqDspTest {
 
     public static void main(String[] args) {
         checkBandSeparation();
+        SoundboardEqDsp.Target bounds = new SoundboardEqDsp.Target(99, -99, Double.NaN);
+        check(bounds.bass == 9 && bounds.mid == -9 && bounds.treble == 0,
+            "EQ gain bounds must accept ±9 dB and reject invalid input");
         SoundboardEqDsp dsp = new SoundboardEqDsp();
         dsp.configure(RATE, 2, SoundboardEqDsp.FLAT);
         ByteBuffer in = bytes(4096), out = bytes(4096);
@@ -111,6 +114,7 @@ public final class SoundboardEqDspTest {
         check(response(10000, treble) > 5.7, "treble boost did not increase highs");
         check(response(1000, new SoundboardEqDsp.Target(0, -6, 0)) < -5.8, "mid cut failed");
 
+        SoundboardEqDsp.Target maxBass = new SoundboardEqDsp.Target(9, 0, 0);
         // Rapid full-range EQ changes on a continuous stereo signal. Output
         // must contain exactly the same frames, with no drop, gap, or crosstalk.
         dsp.configure(RATE, 2, SoundboardEqDsp.FLAT);
@@ -125,8 +129,8 @@ public final class SoundboardEqDspTest {
                 in.putShort((short) 0);
             }
             in.flip();
-            SoundboardEqDsp.Target target = k % 3 == 0 ? bass :
-                (k % 3 == 1 ? new SoundboardEqDsp.Target(-6, 0, 0) : SoundboardEqDsp.FLAT);
+            SoundboardEqDsp.Target target = k % 3 == 0 ? maxBass :
+                (k % 3 == 1 ? new SoundboardEqDsp.Target(-9, 0, 0) : SoundboardEqDsp.FLAT);
             dsp.process(in, out, target);
             check(out.position() == block * 4 && !in.hasRemaining(), "live EQ dropped audio");
             out.flip();
@@ -140,12 +144,12 @@ public final class SoundboardEqDspTest {
         check(maxStep < 1500, "large discontinuity during live slider changes: " + maxStep);
 
         // High-level boost must not wrap signed PCM or alter a neutral path.
-        dsp.configure(RATE, 1, bass);
+        dsp.configure(RATE, 1, maxBass);
         in = bytes(96000);
         out = bytes(96000);
         for (int i = 0; i < RATE; i++) in.putShort((short) (30000 * Math.sin(2 * Math.PI * 50 * i / RATE)));
         in.flip();
-        dsp.process(in, out, bass);
+        dsp.process(in, out, maxBass);
         check(out.position() == 96000, "boosted output length differs");
         out.flip();
         int wraps = 0;

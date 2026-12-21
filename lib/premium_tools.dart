@@ -75,8 +75,8 @@ class PadEffects {
   factory PadEffects.fromJson(dynamic data) {
     if (data is! Map) return const PadEffects();
     return PadEffects(pitch: number(data['pitch'], 0, -12, 12),
-      speed: number(data['speed'], 1, .5, 2), bass: number(data['bass'], 0, -6, 6),
-      mid: number(data['mid'], 0, -6, 6), treble: number(data['treble'], 0, -6, 6));
+      speed: number(data['speed'], 1, .5, 2), bass: number(data['bass'], 0, -9, 9),
+      mid: number(data['mid'], 0, -9, 9), treble: number(data['treble'], 0, -9, 9));
   }
   Map<String, dynamic> toJson() => {'pitch': pitch, 'speed': speed, 'bass': bass, 'mid': mid, 'treble': treble};
 }
@@ -753,9 +753,9 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
 
   Widget _verticalFader(BuildContext context, String label, double value,
     ValueChanged<double> change, {
-    double min = -6, double max = 6, int divisions = 24,
+    double min = -9, double max = 9, int divisions = 36,
     String unit = 'dB', double neutral = 0,
-    List<String> marks = const ['+6', '0', '−6'],
+    List<String> marks = const ['+9', '0', '−9'],
   }) {
     // Match the reference mark to the actual slider position (unity speed
     // is 1.00×, not the midpoint of the 0.50×–2.00× range).
@@ -862,7 +862,7 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
         const Icon(Icons.graphic_eq_rounded, color: _goldLight, size: 20),
         const SizedBox(width: 7),
         Expanded(child: Text('3-band EQ', style: _type(16, weight: FontWeight.w800))),
-        Text('±6 dB', style: _type(12, color: _muted, numeric: true)),
+        Text('±9 dB', style: _type(12, color: _muted, numeric: true)),
       ]),
       const SizedBox(height: 10),
       LayoutBuilder(builder: (context, limits) {
@@ -870,14 +870,14 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
         // enlarged text sizes; no fader labels are allowed to collide.
         if (limits.maxWidth < 245 || MediaQuery.textScalerOf(context).scale(1) > 1.25) {
           return Column(children: [
-            _horizontalControl(context, 'Bass', Icons.equalizer, bass, -6, 6, 24, 'dB',
-              '−6 dB', '+6 dB', (v) => changeEffects(() => bass = v)),
+            _horizontalControl(context, 'Bass', Icons.equalizer, bass, -9, 9, 36, 'dB',
+              '−9 dB', '+9 dB', (v) => changeEffects(() => bass = v)),
             const SizedBox(height: 8),
-            _horizontalControl(context, 'Mid', Icons.equalizer, mid, -6, 6, 24, 'dB',
-              '−6 dB', '+6 dB', (v) => changeEffects(() => mid = v)),
+            _horizontalControl(context, 'Mid', Icons.equalizer, mid, -9, 9, 36, 'dB',
+              '−9 dB', '+9 dB', (v) => changeEffects(() => mid = v)),
             const SizedBox(height: 8),
-            _horizontalControl(context, 'Treble', Icons.equalizer, treble, -6, 6, 24, 'dB',
-              '−6 dB', '+6 dB', (v) => changeEffects(() => treble = v)),
+            _horizontalControl(context, 'Treble', Icons.equalizer, treble, -9, 9, 36, 'dB',
+              '−9 dB', '+9 dB', (v) => changeEffects(() => treble = v)),
           ]);
         }
         return Row(children: [
