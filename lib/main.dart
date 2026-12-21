@@ -3506,9 +3506,9 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
               colors: skin != 0 ? PremiumAppearance.chassis(skin, dark) : dark
                   ? const [Color(0xff34323c), Color(0xff1c1b22), Color(0xff25232c)]
                   : const [Color(0xfff7f8fc), Color(0xffdce1ec), Color(0xfff0f2f8)]),
-            border: Border.all(color: flight ? const Color(0xffaa1922) : studio ? const Color(0xff617e73) : metal ? const Color(0xffb6babe) : dark ? const Color(0xff494653) : Colors.white, width: flight ? 0 : studio ? 1 : 1.8),
+            border: Border.all(color: flight ? const Color(0xffaa1922) : studio ? const Color(0xff1c3460) : metal ? const Color(0xffb6babe) : dark ? const Color(0xff494653) : Colors.white, width: flight ? 0 : studio ? 1 : 1.8),
             boxShadow: studio ? const [
-              BoxShadow(color: Color(0x6623362c), offset: Offset(0, 4), blurRadius: 9),
+              BoxShadow(color: Color(0x661c3460), offset: Offset(0, 4), blurRadius: 9),
             ] : dark ? const [
               BoxShadow(color: Color(0xff09090c), offset: Offset(0, 4), blurRadius: 12),
               BoxShadow(color: Color(0xff41404a), offset: Offset(0, -2), blurRadius: 5),
@@ -3659,7 +3659,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                           unawaited(initialize());
                         }, child: const Text('Retry')),
                       ]))
-                    : CircularProgressIndicator(color: studio ? const Color(0xffb9dfb8) : null)) :
+                    : CircularProgressIndicator(color: studio ? const Color(0xffbdcce4) : null)) :
                     ScrollConfiguration(
                       behavior: ScrollConfiguration.of(context).copyWith(
                         scrollbars: false, overscroll: false,
@@ -4233,7 +4233,7 @@ class _FrostPadState extends State<FrostPad> with TickerProviderStateMixin {
     final pad = widget.pad;
     final lit = widget.lit || pressed;
     final dark = _isCharcoal(context);
-    final labelColor = studio ? const Color(0xffe1e7dd) : flight ? const Color(0xfff3f6fa) : metal ? const Color(0xffe0e3e5) : dark
+    final labelColor = studio ? const Color(0xffecf2fb) : flight ? const Color(0xfff3f6fa) : metal ? const Color(0xffe0e3e5) : dark
         ? const Color(0xffd9c7ff)
         : const Color(0xff29313e);
     final songLabel = _SlidingPadLabel(

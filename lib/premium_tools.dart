@@ -321,7 +321,7 @@ class PremiumAppearance {
   static List<Color> chassis(int skin, bool dark) => switch (skin) {
     1 => const [Color(0xffaa1922), Color(0xffd62d36), Color(0xff8e1218)],
     2 => const [Color(0xffa2a6a9), Color(0xff62676c), Color(0xff42474b), Color(0xff565b60), Color(0xff888d91)],
-    3 => const [Color(0xff45635a), Color(0xff28453e), Color(0xff1d3630)],
+    3 => const [Color(0xff254988), Color(0xff254988)],
     _ => dark ? const [Color(0xff292929), Color(0xff101010), Color(0xff242424)] : const [Color(0xffb4b8be), Color(0xff818892), Color(0xffc6c9cf)],
   };
   static Color padLight(int skin, Color original) => skin == 2 ? Color.lerp(original, Colors.white, .15)! : original;
@@ -404,10 +404,12 @@ class _PremiumThemeThumbnail extends StatelessWidget {
     if (skin == PremiumAppearance.studioSkin) {
       return Container(width: 83, height: 51, padding: const EdgeInsets.all(4),
         decoration: BoxDecoration(gradient: LinearGradient(colors: PremiumAppearance.chassis(skin, false)),
-          border: Border.all(color: const Color(0xff617e73)), borderRadius: BorderRadius.circular(6)),
+          border: Border.all(color: const Color(0xff1c3460)), borderRadius: BorderRadius.circular(6)),
         child: Column(children: [
-          const Text('SOUNDBOARD X', maxLines: 1, textScaler: TextScaler.noScaling,
-            style: TextStyle(color: Color(0xffedf1e9), fontSize: 5, height: 1)),
+          Container(height: 8, width: double.infinity, alignment: Alignment.center,
+            decoration: BoxDecoration(color: const Color(0xff242b35), borderRadius: BorderRadius.circular(2)),
+            child: const Text('SOUNDBOARD X', maxLines: 1, textScaler: TextScaler.noScaling,
+              style: TextStyle(color: Color(0xffedf1e9), fontSize: 5, height: 1))),
           const SizedBox(height: 2),
           Container(height: 8, decoration: BoxDecoration(color: const Color(0xff0c1714), borderRadius: BorderRadius.circular(2)),
             child: const Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -419,7 +421,7 @@ class _PremiumThemeThumbnail extends StatelessWidget {
           Expanded(child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
             for (var i = 0; i < 3; i++) Container(width: 15, height: 15,
               decoration: BoxDecoration(shape: BoxShape.circle, color: const Color(0xffb6bdad),
-                border: Border.all(color: i == 1 ? const Color(0xff7cfcc1) : const Color(0xff43574b), width: 2))),
+                border: Border.all(color: i == 1 ? const Color(0xff7cfcc1) : const Color(0xff303b36), width: 2))),
           ])),
         ]));
     }

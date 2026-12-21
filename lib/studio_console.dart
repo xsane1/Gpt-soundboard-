@@ -2,7 +2,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
 
-/// Eucalyptus studio console. The physical controls share the existing board
+/// Sapphire & Graphite studio console. The physical controls share the existing board
 /// callbacks; this skin does not own playback, banks or premium entitlement.
 class StudioDeckHeader extends StatelessWidget {
   const StudioDeckHeader({super.key, required this.bankName, required this.bankPosition,
@@ -18,13 +18,18 @@ class StudioDeckHeader extends StatelessWidget {
   final VoidCallback? onBank, onPrevious, onNext, onFind, onStop, onSettings;
 
   @override
-  Widget build(BuildContext context) => Padding(
+  Widget build(BuildContext context) => Container(
     padding: const EdgeInsets.fromLTRB(7, 9, 7, 8),
+    decoration: BoxDecoration(
+      color: const Color(0xff242b35),
+      borderRadius: BorderRadius.circular(7),
+      border: Border.all(color: const Color(0xff1a2028)),
+      boxShadow: const [BoxShadow(color: Color(0x660b172e), offset: Offset(0, 2), blurRadius: 4)]),
     child: Column(children: [
       const FittedBox(fit: BoxFit.scaleDown, child: Text.rich(
         TextSpan(text: 'SOUNDBOARD ', style: TextStyle(fontFamily: 'Roboto',
           color: Color(0xffedf1e9), fontSize: 17, height: 1.1, fontWeight: FontWeight.w900,
-          letterSpacing: 1.5), children: [TextSpan(text: 'X', style: TextStyle(color: Color(0xffc7e291)))]),
+          letterSpacing: 1.5), children: [TextSpan(text: 'X', style: TextStyle(color: Color(0xffed624e)))]),
         maxLines: 1, textScaler: TextScaler.noScaling)),
       const SizedBox(height: 13),
       Semantics(button: true, enabled: onBank != null,
@@ -36,13 +41,13 @@ class StudioDeckHeader extends StatelessWidget {
           child: SizedBox(height: 66, width: double.infinity,
             child: DecoratedBox(
               decoration: BoxDecoration(
-                color: const Color(0xff172b25),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: const Color(0xff637e70), width: .7),
+                color: const Color(0xff121816),
+                borderRadius: BorderRadius.circular(7),
+                border: Border.all(color: const Color(0xff69736e), width: .7),
                 boxShadow: const [BoxShadow(color: Color(0x6611221a),
                   offset: Offset(0, 2), blurRadius: 3)]),
               child: Padding(padding: const EdgeInsets.all(4),
-                child: ClipRRect(borderRadius: BorderRadius.circular(8),
+                child: ClipRRect(borderRadius: BorderRadius.circular(5),
                   child: Stack(fit: StackFit.expand, children: [
                     const DecoratedBox(decoration: BoxDecoration(
                       gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
@@ -140,10 +145,10 @@ class _StudioControlState extends State<_StudioControl> {
           decoration: BoxDecoration(
             gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
               colors: widget.stop
-                ? const [Color(0xffba7061), Color(0xff8f4239)]
-                : const [Color(0xff607970), Color(0xff354b42)]),
-            border: Border.all(color: widget.stop ? const Color(0xff72362f) : const Color(0xff23392e)),
-            borderRadius: BorderRadius.circular(10),
+                ? const [Color(0xffc25c4b), Color(0xff8b352d)]
+                : const [Color(0xff52595b), Color(0xff272c2e)]),
+            border: Border.all(color: widget.stop ? const Color(0xff72362f) : const Color(0xff151a1a)),
+            borderRadius: BorderRadius.circular(5),
             boxShadow: _pressed ? null : const [
               BoxShadow(color: Color(0xff172e24), offset: Offset(0, 2), blurRadius: 1),
               BoxShadow(color: Color(0x3311221a), offset: Offset(0, 3), blurRadius: 3),
@@ -231,9 +236,9 @@ class StudioPadFace extends StatelessWidget {
     child: MediaQuery.withNoTextScaling(child: Column(children: [
       SizedBox(height: 14, child: Stack(fit: StackFit.expand, children: [
         Center(child: Text('P${number.toString().padLeft(2, '0')}', maxLines: 1,
-          style: const TextStyle(fontFamily: 'monospace', color: Color(0xffb4c5b9),
+          style: const TextStyle(fontFamily: 'monospace', color: Color(0xffbdcce4),
             fontSize: 10, letterSpacing: .8, height: 1.1))),
-        if (loop) const Positioned(right: 0, top: 1, child: Icon(Icons.repeat, size: 10, color: Color(0xffb4c5b9))),
+        if (loop) const Positioned(right: 0, top: 1, child: Icon(Icons.repeat, size: 10, color: Color(0xffbdcce4))),
       ])),
       const SizedBox(height: 4),
       Expanded(child: Center(child: AspectRatio(aspectRatio: 1,
@@ -269,44 +274,44 @@ class _StudioDiscPainter extends CustomPainter {
     final outer = Rect.fromCircle(center: c, radius: r);
     final p = Paint();
     canvas.drawCircle(c.translate(0, 1.5), r, Paint()
-      ..color = const Color(0xff11221a)..maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.5));
+      ..color = const Color(0xff101820)..maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.5));
     canvas.drawCircle(c, r, p..shader = const LinearGradient(
       begin: Alignment.topLeft, end: Alignment.bottomRight,
-      colors: [Color(0xff6f8678), Color(0xff1b2d25), Color(0xff172820)],
+      colors: [Color(0xff444c4e), Color(0xff1b2022), Color(0xff11191d)],
       stops: [0, .46, 1]).createShader(outer));
     p.shader = null;
-    canvas.drawCircle(c, r - .5, p..color = const Color(0xff647e6f)
+    canvas.drawCircle(c, r - .5, p..color = const Color(0xff555e61)
       ..style = PaintingStyle.stroke..strokeWidth = .7);
     p.style = PaintingStyle.fill;
     final ringOuter = r * .82;
     final buttonR = r * .70;
     canvas.save();
     canvas.clipPath(Path()..addOval(outer));
-    canvas.drawCircle(c, ringOuter, p..color = const Color(0xff293b31));
+    canvas.drawCircle(c, ringOuter, p..color = const Color(0xff29332e));
     if (playing) {
       final intensity = .65 + .35 * Curves.easeInOut.transform(pulse?.value ?? 1.0);
-      final active = Color.lerp(const Color(0xff43574b), light, intensity)!;
+      final active = Color.lerp(const Color(0xff303b36), light, intensity)!;
       final glow = Paint()..style = PaintingStyle.stroke..strokeWidth = r * .12
         ..color = light.withValues(alpha: .55 * intensity)
         ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.8);
       canvas.drawCircle(c, (ringOuter + buttonR) / 2, glow);
       canvas.drawCircle(c, ringOuter, p..color = active);
     } else {
-      canvas.drawCircle(c, ringOuter - .5, p..color = const Color(0xff43574b));
+      canvas.drawCircle(c, ringOuter - .5, p..color = const Color(0xff303b36));
     }
     final center = c.translate(0, travel * 1.6);
     final cap = Rect.fromCircle(center: center, radius: buttonR);
-    canvas.drawCircle(c.translate(0, 1.5), buttonR, p..color = const Color(0xff15251a));
+    canvas.drawCircle(c.translate(0, 1.5), buttonR, p..color = const Color(0xff141a1d));
     final colors = assigned
-      ? [Color.lerp(const Color(0xffdadcce), const Color(0xffc1cbb9), travel)!,
-         const Color(0xffacae9e), const Color(0xff909789)]
-      : const [Color(0xff768a7c), Color(0xff50665a), Color(0xff3c5247)];
+      ? [Color.lerp(const Color(0xffe3e5dd), const Color(0xffd4d9d1), travel)!,
+         const Color(0xffc4c7bd), const Color(0xffadafa5)]
+      : const [Color(0xff777f81), Color(0xff505a5e), Color(0xff394448)];
     canvas.drawCircle(center, buttonR, p..shader = LinearGradient(
       begin: Alignment.topLeft, end: Alignment.bottomRight, colors: colors,
       stops: const [0, .55, 1]).createShader(cap));
     p.shader = null;
     canvas.drawCircle(center, buttonR - .35, p..style = PaintingStyle.stroke
-      ..strokeWidth = .7..color = assigned ? const Color(0xffa9b2a1) : const Color(0xff697d70));
+      ..strokeWidth = .7..color = assigned ? const Color(0xffb4b8af) : const Color(0xff606c70));
     canvas.drawCircle(center, buttonR * .72, p..strokeWidth = .5
       ..color = const Color(0x22ffffff));
     canvas.restore();
