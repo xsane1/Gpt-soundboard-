@@ -191,9 +191,13 @@ jobs:
         if: inputs.build_type != 'play-aab'
         env:
           LINT_PRINT_STACKTRACE: 'true'
-          # Use this APK only on a registered AdMob test device.
+          # Use these real ad unit IDs only on a registered AdMob test device.
           ADMOB_BANNER_ID: ${{ vars.ADMOB_BANNER_ID || 'ca-app-pub-2773244009790944/4701194033' }}
-        run: flutter build apk --release --no-pub --obfuscate --split-debug-info="$RUNNER_TEMP/soundboard-dart-symbols" --dart-define=USE_NEXT_GEN_SDK=true --dart-define="ADMOB_BANNER_ID=$ADMOB_BANNER_ID" --dart-define=ADMOB_REWARDED_ID=ca-app-pub-3940256099942544/5224354917
+          ADMOB_REWARDED_ID: 'ca-app-pub-2773244009790944/5894949063'
+        run: |
+          set -euo pipefail
+          [[ "$ADMOB_REWARDED_ID" =~ ^ca-app-pub-[0-9]{16}/[0-9]{10}$ ]] && [[ "$ADMOB_REWARDED_ID" != "$ADMOB_BANNER_ID" ]] || { echo "::error::Set a separate rewarded ad unit ID"; exit 1; }
+          flutter build apk --release --no-pub --obfuscate --split-debug-info="$RUNNER_TEMP/soundboard-dart-symbols" --dart-define=USE_NEXT_GEN_SDK=true --dart-define="ADMOB_BANNER_ID=$ADMOB_BANNER_ID" --dart-define="ADMOB_REWARDED_ID=$ADMOB_REWARDED_ID"
       - name: Verify test APK native alignment and manifest
         if: inputs.build_type != 'play-aab'
         run: |
@@ -211,7 +215,7 @@ jobs:
           PLAY_KEY_ALIAS: ${{ secrets.PLAY_KEY_ALIAS }}
           PLAY_KEY_PASSWORD: ${{ secrets.PLAY_KEY_PASSWORD }}
           ADMOB_BANNER_ID: ${{ vars.ADMOB_BANNER_ID || 'ca-app-pub-2773244009790944/4701194033' }}
-          ADMOB_REWARDED_ID: ${{ vars.ADMOB_REWARDED_ID }}
+          ADMOB_REWARDED_ID: ${{ vars.ADMOB_REWARDED_ID || 'ca-app-pub-2773244009790944/5894949063' }}
           SUBSCRIPTION_VERIFY_URL: ${{ vars.SUBSCRIPTION_VERIFY_URL }}
           VERSION_CODE: ${{ inputs.version_code }}
         run: |

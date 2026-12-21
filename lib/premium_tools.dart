@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 import 'package:just_audio/just_audio.dart';
 import 'orchid_ui.dart';
+import 'ad_delivery.dart';
 
 // In-process Premium expiry is expressed in Android elapsed-realtime
 // milliseconds, never the adjustable wall clock. The native record also
@@ -150,10 +151,15 @@ class PremiumReward {
   static bool get available => Platform.isAndroid && id.isNotEmpty;
   static RewardedAd? _cached;
   static DateTime? _cachedAt;
+  static final _cacheAge = Stopwatch();
+  static Timer? _cacheExpiry;
   static Future<void>? _loading;
   static int _generation = 0;
-  static bool _showing = false;
-  static DateTime? _lastFailure;
+  static bool _showing = false, _watching = false;
+  static int _watchGeneration = 0;
+  static void cancelPendingShow() {
+    if (!_showing) _watchGeneration++;
+  }
   static bool _foreground() => WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
 
   static void clear() {
@@ -161,18 +167,28 @@ class PremiumReward {
     final ad = _cached;
     _cached = null;
     _cachedAt = null;
+    _cacheAge..stop()..reset();
+    _cacheExpiry?.cancel();
+    _cacheExpiry = null;
     if (ad != null) unawaited(ad.dispose());
   }
 
-  static bool get _fresh => _cached != null && _cachedAt != null &&
-      DateTime.now().difference(_cachedAt!) < const Duration(minutes: 45);
+  // One cached ad, never older than 45 minutes. Check both monotonic and
+  // calendar age so adjusting the clock cannot ordinarily reuse stale ads.
+  static bool get _fresh {
+    final loaded = _cachedAt;
+    if (_cached == null || loaded == null) return false;
+    final age = DateTime.now().difference(loaded);
+    const life = Duration(minutes: 45);
+    return !age.isNegative && age < life && _cacheAge.elapsed < life;
+  }
+  static bool get readyToShow => _fresh && !_showing;
+  static Future<int?> retryAfterMs() => AdDelivery.reward.waitMs();
 
-  static Future<void> preload(bool Function() allowed, {bool explicit = false}) async {
+  static Future<void> preload(bool Function() allowed) async {
     if (!available || !allowed() || !_foreground() || _showing || _fresh) return;
     final pending = _loading;
     if (pending != null) { await pending; return; }
-    if (!explicit && _lastFailure != null &&
-        DateTime.now().difference(_lastFailure!) < const Duration(seconds: 30)) return;
     if (_cached != null) clear();
     final generation = _generation;
     final task = _load(allowed, generation);
@@ -183,61 +199,105 @@ class PremiumReward {
 
   static Future<void> _load(bool Function() allowed, int generation) async {
     bool valid() => generation == _generation && allowed() && _foreground();
+    bool requested = false;
+    RewardedAd? candidate;
     try {
       if (!await ConsentInformation.instance.canRequestAds() || !valid()) return;
-      await MobileAds.instance.initialize().timeout(const Duration(seconds: 15));
-      if (!valid()) return;
+      if ((await AdDelivery.reward.waitMs()) != 0 || !valid()) return;
+      if (!await AdDelivery.initialize() || !valid()) return;
+      if (!await ConsentInformation.instance.canRequestAds() || !valid()) return;
+      if (!await AdDelivery.reward.reserve() || !valid()) return;
+      requested = true;
       final loaded = Completer<RewardedAd?>();
-      await RewardedAd.load(adUnitId: id, request: const AdRequest(),
+      // Bound the entire SDK load wait, including callback failure. Dispose
+      // late completions rather than letting a timed-out request show an ad.
+      unawaited(RewardedAd.load(adUnitId: id, request: const AdRequest(),
         rewardedAdLoadCallback: RewardedAdLoadCallback(
           onAdLoaded: (value) {
             if (loaded.isCompleted) { unawaited(value.dispose()); }
             else { loaded.complete(value); }
           },
           onAdFailedToLoad: (_) { if (!loaded.isCompleted) loaded.complete(null); },
-        ));
-      final ad = await loaded.future.timeout(const Duration(seconds: 20), onTimeout: () {
+        )).catchError((Object _) {
+          if (!loaded.isCompleted) loaded.complete(null);
+        }));
+      candidate = await loaded.future.timeout(const Duration(seconds: 15), onTimeout: () {
         if (!loaded.isCompleted) loaded.complete(null);
         return null;
       });
-      if (ad == null) { _lastFailure = DateTime.now(); return; }
-      if (!valid() || !await ConsentInformation.instance.canRequestAds() || !valid()) {
-        await ad.dispose(); return;
-      }
-      _cached = ad;
+      if (candidate == null) { await AdDelivery.reward.failed(); return; }
+      await AdDelivery.reward.succeeded();
+      requested = false;
+      if (!valid() || !await ConsentInformation.instance.canRequestAds() || !valid()) return;
+      _cached = candidate;
+      candidate = null;
       _cachedAt = DateTime.now();
-      _lastFailure = null;
-    } catch (_) { _lastFailure = DateTime.now(); }
+      _cacheAge..reset()..start();
+      _cacheExpiry?.cancel();
+      _cacheExpiry = Timer(const Duration(minutes: 45), clear);
+    } catch (_) {
+      if (requested) await AdDelivery.reward.failed();
+    } finally {
+      if (candidate != null) await candidate.dispose();
+    }
   }
 
-  static Future<bool> watch(bool Function() canShow, {Future<bool> Function()? beforeShow}) async {
-    if (!available || !canShow() || _showing || !_foreground()) return false;
+  static Future<bool> watch(bool Function() canShow, {Future<bool> Function()? beforeShow,
+      required Future<bool> Function() onEarned}) async {
+    if (!available || !canShow() || _watching || _showing || !_foreground()) return false;
+    _watching = true;
+    final generation = ++_watchGeneration;
+    bool valid() => generation == _watchGeneration && canShow();
     RewardedAd? ad;
+    Future<bool>? grant;
+    bool failedToShow = false;
     try {
       if (!await ConsentInformation.instance.canRequestAds()) return false;
-      await preload(canShow, explicit: true);
-      if (!_fresh || _showing || !canShow() || !_foreground()) return false;
-      if (!await ConsentInformation.instance.canRequestAds() || !canShow() || !_fresh || _showing || !_foreground()) return false;
-      // The caller may safely stop confirmed live playback now, rather than
-      // interrupting a performance before we know whether an ad loaded.
+      // Never bypass the failure cooldown, even after another explicit tap.
+      await preload(valid);
+      if (!_fresh || _showing || !valid() || !_foreground()) return false;
+      if (!await ConsentInformation.instance.canRequestAds() || !valid() || !_fresh || _showing || !_foreground()) return false;
       if (beforeShow != null && !await beforeShow()) return false;
-      if (!canShow() || !_fresh || _showing || !_foreground()) return false;
-      if (!await ConsentInformation.instance.canRequestAds() || !canShow() || !_fresh || _showing || !_foreground()) return false;
+      if (!valid() || !_fresh || _showing || !_foreground()) return false;
+      if (!await ConsentInformation.instance.canRequestAds() || !valid() || !_fresh || _showing || !_foreground()) return false;
       ad = _cached;
       _cached = null;
       _cachedAt = null;
+      _cacheAge..stop()..reset();
+      _cacheExpiry?.cancel();
+      _cacheExpiry = null;
       if (ad == null) return false;
       _showing = true;
-      final dismissed = Completer<bool>();
-      var earned = false;
+      final dismissed = Completer<void>();
+      final rewardArrived = Completer<void>();
       ad.fullScreenContentCallback = FullScreenContentCallback<RewardedAd>(
-        onAdDismissedFullScreenContent: (_) { if (!dismissed.isCompleted) dismissed.complete(earned); },
-        onAdFailedToShowFullScreenContent: (_, error) { if (!dismissed.isCompleted) dismissed.complete(false); },
+        onAdDismissedFullScreenContent: (_) {
+          if (!dismissed.isCompleted) dismissed.complete();
+        },
+        onAdFailedToShowFullScreenContent: (_, error) {
+          failedToShow = true;
+          unawaited(AdDelivery.reward.failed());
+          if (!dismissed.isCompleted) dismissed.complete();
+        },
       );
-      await ad.show(onUserEarnedReward: (_, reward) { earned = true; });
-      return await dismissed.future;
-    } catch (_) { return false; }
-    finally {
+      // The official reward callback alone earns time. Persist immediately
+      // (once), rather than relying on dismissal order or an ad click.
+      await ad.show(onUserEarnedReward: (_, reward) {
+        grant ??= Future<bool>.sync(onEarned).catchError((Object _) => false);
+        if (!rewardArrived.isCompleted) rewardArrived.complete();
+      });
+      await dismissed.future;
+      // Some mediated SDKs deliver the reward just after dismissal.
+      if (grant == null && !failedToShow) {
+        await rewardArrived.future.timeout(const Duration(seconds: 3), onTimeout: () {});
+      }
+      return await (grant ?? Future<bool>.value(false));
+    } catch (_) {
+      if (grant != null) return await grant!;
+      if (ad != null && !failedToShow) unawaited(AdDelivery.reward.failed());
+      return false;
+    } finally {
+      _watching = false;
       if (ad != null) {
         _showing = false;
         await ad.dispose();
@@ -519,7 +579,7 @@ class _PremiumAppearanceDialogState extends State<PremiumAppearanceDialog> {
                     ]),
                     const SizedBox(height: 7),
                     Text(limitReached ? 'All extensions used. Enjoy your remaining access. A new cycle starts after expiry.'
-                      : 'Watch one optional rewarded ad to add ${PremiumReward.hoursPerAd} hours. ${PremiumReward.maxAds - rewardCount} extensions left. Up to ${PremiumReward.maxHours} hours per access period. Banner ads remain.',
+                      : 'Watch one optional rewarded ad session (may include two videos) to add ${PremiumReward.hoursPerAd} hours. ${PremiumReward.maxAds - rewardCount} extensions left. Up to ${PremiumReward.maxHours} hours per access period. Banner ads remain.',
                       style: TextStyle(color: _muted, fontSize: 12, height: 1.4)),
                     const SizedBox(height: 10),
                     FilledButton.icon(

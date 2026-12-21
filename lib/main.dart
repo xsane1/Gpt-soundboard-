@@ -19,6 +19,7 @@ import 'subscription_access.dart';
 import 'metal_console.dart';
 import 'flight_case.dart';
 import 'orchid_ui.dart';
+import 'ad_delivery.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -406,7 +407,8 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     _padBannerPermission.value = Platform.isAndroid && adsAllowed &&
         remoteAdsEnabled && !subscription.adFree;
   }
-  bool rewardedEnabled = true;
+  // Wait for the activated Firebase/default decision before any reward request.
+  bool rewardedEnabled = false;
   static const int premiumHours = PremiumReward.hoursPerAd;
   int premiumUntil = 0, premiumRewardCount = 0;
   bool premiumRewardBusy = false;
@@ -582,7 +584,8 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
 
   // Playback is not an ad-availability gate. Confirm the user's choice
   // first, then stop sounds only once a rewarded ad is actually ready to show.
-  Future<bool?> _watchPremiumReward(bool Function() allowed) async {
+  Future<bool?> _watchPremiumReward(bool Function() allowed, {
+    required Future<bool> Function() onEarned, bool showLoading = false}) async {
     if (!mounted || !allowed()) return false;
     if (!audioIdle) {
       final confirmed = await showOrchidDialog<bool>(
@@ -601,11 +604,39 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       if (confirmed != true) return null;
     }
     if (!mounted || !allowed()) return false;
-    return PremiumReward.watch(allowed, beforeShow: () async {
-      if (!mounted || !allowed()) return false;
-      if (!audioIdle) await stopAll();
-      return mounted && audioIdle && allowed();
-    });
+    bool cancelled = false, loadingClosed = false;
+    ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? loading;
+    if (showLoading && !PremiumReward.readyToShow) {
+      final messenger = ScaffoldMessenger.of(context);
+      messenger.clearSnackBars();
+      messenger.removeCurrentSnackBar();
+      final notice = messenger.showSnackBar(SnackBar(
+        content: const Text('Loading rewarded ad…'),
+        duration: const Duration(seconds: 35),
+        action: SnackBarAction(label: 'Cancel', onPressed: () => cancelled = true),
+      ));
+      loading = notice;
+      unawaited(notice.closed.then<void>((_) { loadingClosed = true; }));
+    }
+    void closeLoading() {
+      final notice = loading;
+      if (!cancelled && !loadingClosed && notice != null && mounted) {
+        loadingClosed = true;
+        notice.close();
+      }
+    }
+    bool canShow() => !cancelled && mounted && allowed();
+    try {
+      final earned = await PremiumReward.watch(canShow, onEarned: onEarned, beforeShow: () async {
+        closeLoading();
+        if (!canShow()) return false;
+        if (!audioIdle) await stopAll();
+        return audioIdle && canShow();
+      });
+      return cancelled ? null : earned;
+    } finally {
+      closeLoading();
+    }
   }
 
   Future<DateTime?> extendPremium() async {
@@ -627,17 +658,24 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       bool allowed() => mounted && editing && !stopping && rewardTimeValid &&
           rewardedEnabled && adsAllowed && !subscription.adFree &&
           premiumRewardCount == previousCount && previousCount < PremiumReward.maxAds && premiumUntil == previousUntil;
-      final earned = await _watchPremiumReward(allowed);
+      int? grantedUntil;
+      final earned = await _watchPremiumReward(allowed, onEarned: () async {
+        if (!await PremiumClock.sync()) return false;
+        final until = math.max(previousUntil, PremiumClock.nowMs) +
+            Duration(hours: premiumHours).inMilliseconds;
+        final saved = await storePremiumAccess(until, previousCount + 1);
+        if (saved) grantedUntil = until;
+        return saved;
+      });
       if (!mounted || earned == null) return null;
-      if (!earned) { message('Extension not earned. Your existing access remains.'); return null; }
-      if (!await PremiumClock.sync() || !mounted) return null;
-      final until = math.max(previousUntil, PremiumClock.nowMs) +
-          Duration(hours: premiumHours).inMilliseconds;
-      if (!await storePremiumAccess(until, previousCount + 1)) {
-        if (mounted) message('Could not save premium extension.');
+      if (!earned || grantedUntil == null) {
+        final wait = await PremiumReward.retryAfterMs();
+        if (mounted) message(wait != null && wait > 0
+          ? 'Extension unavailable or not earned. Try again in ${(wait / 1000).ceil()}s. Existing access remains.'
+          : 'Extension unavailable or not earned. Your existing access remains.');
         return null;
       }
-      return DateTime.fromMillisecondsSinceEpoch(until);
+      return DateTime.fromMillisecondsSinceEpoch(grantedUntil!);
     } finally { premiumRewardBusy = false; }
   }
 
@@ -698,22 +736,19 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       if (premiumTimeValid) return true;
       bool allowed() => mounted && editing && !stopping && !rewardTimeValid &&
           !premiumRestorePending && rewardedEnabled && adsAllowed && !subscription.adFree;
-      final earned = await _watchPremiumReward(allowed);
+      final earned = await _watchPremiumReward(allowed, showLoading: true, onEarned: () async {
+        if (!await PremiumClock.sync()) return false;
+        final until = PremiumClock.nowMs + Duration(hours: premiumHours).inMilliseconds;
+        return storePremiumAccess(until, 1);
+      });
       if (!mounted) return false;
       if (premiumTimeValid) return true;
       if (earned == null) return null;
       if (!earned) {
-        message('Reward not earned or ad unavailable. Free tools remain available.');
-        return false;
-      }
-      if (!await PremiumClock.sync() || !mounted) {
-        if (mounted) message('Could not read the local premium timer.');
-        return false;
-      }
-      if (premiumTimeValid) return true;
-      final until = PremiumClock.nowMs + Duration(hours: premiumHours).inMilliseconds;
-      if (!await storePremiumAccess(until, 1)) {
-        if (mounted) message('Could not save premium access.');
+        final wait = await PremiumReward.retryAfterMs();
+        if (mounted) message(wait != null && wait > 0
+          ? 'Reward not earned or ad unavailable. Try again in ${(wait / 1000).ceil()}s. Free tools remain available.'
+          : 'Reward not earned or ad unavailable. Free tools remain available.');
         return false;
       }
       return true;
@@ -863,6 +898,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
           if (!rewardedEnabled) PremiumReward.clear();
         }
         _syncPadBannerPermission();
+        _warmAdSdk();
       }, onError: (Object _) {
         // Keep the last known decision, including OFF, if the channel fails.
       });
@@ -876,6 +912,9 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.hidden || state == AppLifecycleState.paused) {
+      // A pending load must not pop up an ad after the user leaves the app.
+      // An already showing ad still delivers its real reward callback.
+      PremiumReward.cancelPendingShow();
       // Release unused decoded images without affecting active audio or saved banks.
       PaintingBinding.instance.imageCache.clear();
       _clearPrepared();
@@ -886,12 +925,14 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         if (premiumRestorePending || premiumAnchorPending) unawaited(restorePremiumTimer());
       }));
       unawaited(subscription.refresh());
+      _warmAdSdk();
       _scheduleWarm(soloPad);
     }
   }
 
   @override
   void didHaveMemoryPressure() {
+    PremiumReward.clear();
     _clearPrepared();
     PaintingBinding.instance.imageCache.clear();
     // These are derived metadata only. Do not interrupt playback or an import
@@ -899,6 +940,13 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     if (!editing && !stopping && pending.isEmpty && active.isEmpty && players.isEmpty) {
       verifiedAudioFiles.clear();
       _audioLengths.clear();
+    }
+  }
+
+  void _warmAdSdk() {
+    if (mounted && Platform.isAndroid && adsAllowed && (remoteAdsEnabled || rewardedEnabled) &&
+        !subscription.adFree && WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+      unawaited(AdDelivery.initialize().then<void>((_) {}));
     }
   }
 
@@ -914,6 +962,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       });
       if (mounted) _syncPadBannerPermission();
       if (!allowed) PremiumReward.clear();
+      else _warmAdSdk();
     } catch (_) {
       if (mounted) {
         setState(() => adsAllowed = false);
@@ -1075,7 +1124,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
             const SizedBox(height: 3),
             Text(unlocked ? premiumRemaining(DateTime.fromMillisecondsSinceEpoch(premiumUntil))
               : restoring ? 'Connect to the internet to restore your saved time. No new ad needed.'
-              : '$premiumHours-hour access per ad · Up to ${PremiumReward.maxHours}h per access period · Banner ads remain',
+              : '$premiumHours-hour access per ad session (may include two videos) · Up to ${PremiumReward.maxHours}h per access period · Banner ads remain',
               style: TextStyle(color: muted, fontSize: 12)),
           ])),
         ]),
@@ -1258,7 +1307,8 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       message('Could not open settings.');
       await readAdConsent();
     } finally {
-      PremiumReward.clear();
+      // Reuse one fresh rewarded preload across Settings reopens. It is
+      // cleared on consent revocation, remote disable, paid access or disposal.
       if (mounted) { setState(() => editing = false); _scheduleWarm(soloPad); }
     }
   }
@@ -3817,28 +3867,19 @@ class _PadEditorBanner extends StatefulWidget {
 class _PadEditorBannerState extends State<_PadEditorBanner> with WidgetsBindingObserver {
   static const _productionBannerId = String.fromEnvironment('ADMOB_BANNER_ID');
   static const _testBannerId = 'ca-app-pub-3940256099942544/6300978111';
-  static const _retryDelays = <int>[60, 120, 240];
-  static const _freshRequestGapMs = 60000;
-  // Opening different pads or returning from a child editor must not create
-  // a fresh retry cycle. Share the monotonic request gate across this process.
-  static final _requestClock = Stopwatch()..start();
-  static int _nextRequestAt = 0;
-  static int _failures = 0;
-  static Future<InitializationStatus>? _initialization;
   BannerAd? _banner;
   bool _loaded = false;
-  bool _requesting = false;
-  Timer? _retry;
+  bool _scheduling = false, _attemptedThisVisit = false;
+  Timer? _retry, _loadTimeout;
 
-  bool get _foreground => WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed ||
-      WidgetsBinding.instance.lifecycleState == null;
+  bool get _foreground => WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
   bool get _eligible => mounted && _foreground && widget.allowed();
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _schedule(allowNewCycle: true);
+    unawaited(_schedule());
   }
 
   @override
@@ -3846,68 +3887,60 @@ class _PadEditorBannerState extends State<_PadEditorBanner> with WidgetsBindingO
     if (state != AppLifecycleState.resumed) {
       _retry?.cancel();
       _retry = null;
-    } else {
-      _schedule(allowNewCycle: true);
+    } else if (_banner == null) {
+      // A later eligible visit may retry, but the stored gate always applies.
+      _attemptedThisVisit = false;
+      unawaited(_schedule());
     }
     if (mounted) setState(() {});
   }
 
-  void _schedule({bool allowNewCycle = false}) {
-    if (!_eligible || _loaded || _banner != null || _requesting || _retry != null) return;
-    final now = _requestClock.elapsedMilliseconds;
-    if (_failures > _retryDelays.length) {
-      // Exhaustion stays across rapid opens. Start again only after a
-      // five-minute cooldown and a later editor entry or app resume.
-      if (!allowNewCycle || now < _nextRequestAt) return;
-      _failures = 0;
-    }
-    final wait = _nextRequestAt - now;
-    if (wait > 0) {
-      _retry = Timer(Duration(milliseconds: wait), () {
-        _retry = null;
-        if (_eligible) _schedule();
-      });
-    } else {
-      unawaited(_load());
+  Future<void> _schedule() async {
+    if (!_eligible || _loaded || _banner != null || _attemptedThisVisit ||
+        _scheduling || _retry != null) return;
+    _scheduling = true;
+    try {
+      final wait = await AdDelivery.banner.waitMs();
+      if (!_eligible || wait == null) return;
+      if (wait > 0) {
+        _retry = Timer(Duration(milliseconds: wait), () {
+          _retry = null;
+          if (_eligible) unawaited(_schedule());
+        });
+        return;
+      }
+      _attemptedThisVisit = true;
+      await _load();
+    } finally {
+      _scheduling = false;
     }
   }
 
   void _failed(BannerAd? banner, Object error) {
     if (!mounted || (banner != null && !identical(_banner, banner))) return;
     debugPrint('Soundboard banner load failed: $error');
-    final wasLoaded = _loaded;
+    _loadTimeout?.cancel();
+    _loadTimeout = null;
+    unawaited(AdDelivery.banner.failed());
+    // If a displayed banner's own SDK refresh fails, leave that banner
+    // alone. Its automatic refresh is configured in AdMob, not in Dart.
+    if (_loaded) return;
     _banner = null;
-    _failures++;
-    final seconds = _failures > _retryDelays.length ? 300 : _retryDelays[_failures - 1];
-    _nextRequestAt = math.max(_nextRequestAt,
-      _requestClock.elapsedMilliseconds + seconds * 1000);
+    if (banner != null) unawaited(banner.dispose());
+    // No manual retry loop while the same editor is open. A later editor
+    // entry/resume can request again only after the persistent cooldown.
     setState(() => _loaded = false);
-    if (banner != null) {
-      if (wasLoaded) {
-        WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(banner.dispose()));
-      } else {
-        unawaited(banner.dispose());
-      }
-    }
-    _schedule();
   }
 
   Future<void> _load() async {
-    if (!_eligible || _requesting || _banner != null ||
-        _failures > _retryDelays.length || _requestClock.elapsedMilliseconds < _nextRequestAt) return;
-    _requesting = true;
+    if (!_eligible || _banner != null) return;
+    bool requested = false;
     try {
       if (!await ConsentInformation.instance.canRequestAds() || !_eligible) return;
-      try {
-        await (_initialization ??= MobileAds.instance.initialize());
-      } catch (_) {
-        _initialization = null;
-        rethrow;
-      }
-      if (!_eligible || !await ConsentInformation.instance.canRequestAds() || !_eligible) return;
-      final now = _requestClock.elapsedMilliseconds;
-      if (now < _nextRequestAt) return;
-      _nextRequestAt = now + _freshRequestGapMs;
+      if (!await AdDelivery.initialize() || !_eligible) return;
+      if (!await ConsentInformation.instance.canRequestAds() || !_eligible) return;
+      if (!await AdDelivery.banner.reserve() || !_eligible) return;
+      requested = true;
       final banner = BannerAd(
         adUnitId: _productionBannerId.isNotEmpty ? _productionBannerId : _testBannerId,
         size: AdSize.banner,
@@ -3915,12 +3948,11 @@ class _PadEditorBannerState extends State<_PadEditorBanner> with WidgetsBindingO
         listener: BannerAdListener(
           onAdLoaded: (ad) {
             if (!mounted || !identical(_banner, ad)) return;
-            _retry?.cancel();
-            _retry = null;
-            _failures = 0;
-            // Also respect the interval after an SDK-managed refresh.
-            _nextRequestAt = math.max(_nextRequestAt,
-              _requestClock.elapsedMilliseconds + _freshRequestGapMs);
+            _loadTimeout?.cancel();
+            _loadTimeout = null;
+            // A later editor entry may not request again immediately after
+            // this initial load or after a subsequent SDK-managed refresh.
+            unawaited(AdDelivery.banner.succeeded(extendFromDisplay: true));
             setState(() => _loaded = true);
           },
           onAdFailedToLoad: (ad, error) {
@@ -3929,13 +3961,18 @@ class _PadEditorBannerState extends State<_PadEditorBanner> with WidgetsBindingO
         ),
       );
       _banner = banner;
-      await banner.load();
+      _loadTimeout = Timer(const Duration(seconds: 15), () {
+        if (mounted && identical(_banner, banner) && !_loaded) {
+          _failed(banner, 'Banner load timeout');
+        }
+      });
+      await banner.load().timeout(const Duration(seconds: 15));
     } catch (error) {
-      if (mounted) _failed(_banner, error);
-    } finally {
-      _requesting = false;
-      if (mounted && !_loaded && _banner == null && _eligible && _failures > 0) {
-        _schedule();
+      if (mounted && requested && _banner != null) _failed(_banner, error);
+      else if (requested && mounted && _loadTimeout != null) {
+        _loadTimeout?.cancel();
+        _loadTimeout = null;
+        unawaited(AdDelivery.banner.failed());
       }
     }
   }
@@ -3944,7 +3981,7 @@ class _PadEditorBannerState extends State<_PadEditorBanner> with WidgetsBindingO
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _retry?.cancel();
-    _retry = null;
+    _loadTimeout?.cancel();
     final banner = _banner;
     _banner = null;
     if (banner != null) unawaited(banner.dispose());
