@@ -752,7 +752,15 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
   );
 
   Widget _verticalFader(BuildContext context, String label, double value,
-    ValueChanged<double> change) => Expanded(
+    ValueChanged<double> change, {
+    double min = -6, double max = 6, int divisions = 24,
+    String unit = 'dB', double neutral = 0,
+    List<String> marks = const ['+6', '0', '−6'],
+  }) {
+    // Match the reference mark to the actual slider position (unity speed
+    // is 1.00×, not the midpoint of the 0.50×–2.00× range).
+    final referenceAlignment = 1 - 2 * (neutral - min) / (max - min);
+    return Expanded(
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 9),
         decoration: BoxDecoration(
@@ -763,21 +771,22 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
         child: Column(children: [
           Text(label, style: _type(13, weight: FontWeight.w700)),
           const SizedBox(height: 6),
-          FittedBox(fit: BoxFit.scaleDown, child: _readout(value, 'dB', size: 12)),
+          FittedBox(fit: BoxFit.scaleDown, child: _readout(value, unit, size: 12)),
           const SizedBox(height: 6),
           SizedBox(height: 144, child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              // The centre of the travel is 0 dB; the scale is independent
-              // of the gain value and always stays visible.
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 11),
-                child: Column(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-                  for (final mark in ['+6', '0', '−6'])
-                    Text(mark, style: _type(10,
-                      color: mark == '0' ? _goldLight : _muted, numeric: true)),
-                ]),
-              ),
+              // Keep the top, neutral and bottom scale marks visible.
+              SizedBox(width: unit == '×' ? 34 : (unit == 'ST' ? 25 : 18),
+                height: 122, child: Stack(children: [
+                  for (var i = 0; i < marks.length; i++)
+                    Align(
+                      alignment: Alignment(0, i == 0 ? -1 : (i == 1 ? referenceAlignment : 1)),
+                      child: Text(marks[i], style: _type(10,
+                        color: i == 1 ? _goldLight : _muted, numeric: true)),
+                    ),
+                ])),
+
               const SizedBox(width: 1),
               SizedBox(width: 44, height: 144, child: Stack(
                 alignment: Alignment.center, children: [
@@ -789,16 +798,20 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
                       border: Border.all(color: const Color(0xff42444a)),
                     ),
                   )),
-                  IgnorePointer(child: Container(
-                    width: 33, height: 1,
-                    color: const Color(0xffad9138),
+                  IgnorePointer(child: SizedBox(
+                    width: 33, height: 110,
+                    child: Align(
+                      alignment: Alignment(0, referenceAlignment),
+                      child: Container(width: 33, height: 1,
+                        color: const Color(0xffad9138)),
+                    ),
                   )),
                   Directionality(textDirection: TextDirection.ltr,
                     child: RotatedBox(quarterTurns: 3,
                       child: SliderTheme(data: _sliderStyle(context, fader: true),
                         child: Slider(
-                          value: value, min: -6, max: 6, divisions: 24,
-                          semanticFormatterCallback: (v) => '$label, ${_formatted(v, 'dB')}',
+                          value: value, min: min, max: max, divisions: divisions,
+                          semanticFormatterCallback: (v) => '$label, ${_formatted(v, unit)}',
                           onChanged: restarting ? null : change,
                         ),
                       ),
@@ -811,6 +824,36 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
         ]),
       ),
     );
+  }
+
+  Widget _pitchAndSpeed(BuildContext context) => _panel(
+    padding: const EdgeInsets.all(10),
+    child: LayoutBuilder(builder: (context, limits) {
+      // Use the same accessibility fallback as the EQ section.
+      if (limits.maxWidth < 190 || MediaQuery.textScalerOf(context).scale(1) > 1.25) {
+        return Column(children: [
+          _horizontalControl(context, 'Pitch', Icons.music_note_rounded,
+            pitch, -12, 12, 48, 'ST', '−12 ST', '+12 ST',
+            (v) => changeEffects(() => pitch = v)),
+          const SizedBox(height: 8),
+          _horizontalControl(context, 'Speed', Icons.speed_rounded,
+            speed, .5, 2, 30, '×', '0.50×', '2.00×',
+            (v) => changeEffects(() => speed = v)),
+        ]);
+      }
+      return Row(children: [
+        _verticalFader(context, 'Pitch', pitch,
+          (v) => changeEffects(() => pitch = v),
+          min: -12, max: 12, divisions: 48, unit: 'ST',
+          marks: const ['+12', '0', '−12']),
+        const SizedBox(width: 6),
+        _verticalFader(context, 'Speed', speed,
+          (v) => changeEffects(() => speed = v),
+          min: .5, max: 2, divisions: 30, unit: '×',
+          neutral: 1, marks: const ['2.00', '1.00', '0.50']),
+      ]);
+    }),
+  );
 
   Widget _equalizer(BuildContext context) => _panel(
     padding: const EdgeInsets.all(10),
@@ -931,16 +974,7 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
                     _restartControl(),
                     const SizedBox(height: 10),
                   ],
-                  _panel(child: Column(children: [
-                    _horizontalControl(context, 'Pitch', Icons.music_note_rounded,
-                      pitch, -12, 12, 48, 'ST', '−12 ST', '+12 ST',
-                      (v) => changeEffects(() => pitch = v)),
-                    const Padding(padding: EdgeInsets.symmetric(vertical: 7),
-                      child: Divider(height: 1, color: _border)),
-                    _horizontalControl(context, 'Speed', Icons.speed_rounded,
-                      speed, .5, 2, 30, '×', '0.50×', '2.00×',
-                      (v) => changeEffects(() => speed = v)),
-                  ])),
+                  _pitchAndSpeed(context),
                   const SizedBox(height: 10),
                   _equalizer(context),
                   const SizedBox(height: 8),
