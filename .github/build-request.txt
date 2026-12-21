@@ -1,3 +1,2 @@
-Test APK requested 2026-12-21 IST
-Includes the approved Percussion Pro matte-black chassis, shallow recessed LCD deck, real selected-bank signal meter, smooth rubber pads, LED-only 680 ms playback pulse and neutral physical pad press. Includes all earlier premium-tools-test changes.
-Base: 0ac438f4a4f5afded97d87d00a165a555801b188
+Signed AAB requested for Google Play Internal Testing, version code 3 (confirmed by developer), 2026-12-21 IST.
+Latest premium-tools-test source. Run required server health and signing preflight. No production publishing.

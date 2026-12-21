@@ -1,32 +1,58 @@
-name: Android APK
+name: Soundboard X Internal Test AAB
 on:
-  # Ordinary code commits do not build APKs. Update the request file only
-  # for an explicitly requested build, or use Run workflow in GitHub Actions.
   push:
-    branches: [premium-tools-test]
+    branches: [premium-internal-test]
     paths:
       - '.github/build-request.txt'
   workflow_dispatch:
-    inputs:
-      build_type:
-        description: Build test APK or signed Google Play AAB
-        type: choice
-        options:
-          - test-apk
-          - play-aab
-        default: test-apk
-      version_code:
-        description: For Play AAB, unused version code higher than the last uploaded release
-        type: string
-        required: false
 permissions:
-  contents: write
+  contents: read
+env:
+  VERSION_CODE: '3'
 jobs:
   build:
-    if: github.ref_name != 'premium-tools-test' || inputs.build_type != 'play-aab'
+    if: github.ref_name == 'premium-internal-test'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - name: Verify paid billing readiness before building
+        env:
+          SUBSCRIPTION_VERIFY_URL: ${{ vars.SUBSCRIPTION_VERIFY_URL }}
+          KEYSTORE_BASE64: ${{ secrets.PLAY_KEYSTORE_BASE64 }}
+          PLAY_KEYSTORE_PASSWORD: ${{ secrets.PLAY_KEYSTORE_PASSWORD }}
+          PLAY_KEY_ALIAS: ${{ secrets.PLAY_KEY_ALIAS }}
+          PLAY_KEY_PASSWORD: ${{ secrets.PLAY_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for key in KEYSTORE_BASE64 PLAY_KEYSTORE_PASSWORD PLAY_KEY_ALIAS PLAY_KEY_PASSWORD; do
+            if [ -z "${!key:-}" ]; then
+              echo "::error::Missing required Play signing configuration: $key"
+              exit 1
+            fi
+          done
+          python3 - <<'PY'
+          import json, os, urllib.parse, urllib.request
+          value = os.environ.get("SUBSCRIPTION_VERIFY_URL", "")
+          try:
+              endpoint = urllib.parse.urlsplit(value)
+              valid = (endpoint.scheme == "https" and endpoint.hostname and not endpoint.username
+                       and not endpoint.password and not endpoint.query and not endpoint.fragment
+                       and endpoint.path == "/v1/subscriptions/verify")
+          except ValueError:
+              valid = False
+          if not valid:
+              raise SystemExit("SUBSCRIPTION_VERIFY_URL missing or invalid; paid purchases are not enabled.")
+          health_url = urllib.parse.urlunsplit((endpoint.scheme, endpoint.netloc, "/health", "", ""))
+          try:
+              with urllib.request.urlopen(health_url, timeout=15) as response:
+                  result = json.loads(response.read(32768))
+                  ready = isinstance(result, dict) and result.get("ready") is True
+          except Exception:
+              raise SystemExit("Subscription service health check failed; payment testing is not ready.") from None
+          if not ready:
+              raise SystemExit("Subscription service reports not ready; do not start paid checkout.")
+          print("Subscription verifier configured and health endpoint reports ready. Play purchase validation still requires device testing.")
+          PY
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -101,7 +127,6 @@ jobs:
           "$manager" --sdk_root="$sdk_root" --version
           "$manager" --sdk_root="$sdk_root" 'platforms;android-36' 'build-tools;35.0.0' 'build-tools;36.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
       - name: Prepare Play upload signing
-        if: inputs.build_type == 'play-aab'
         env:
           KEYSTORE_BASE64: ${{ secrets.PLAY_KEYSTORE_BASE64 }}
           PLAY_KEYSTORE_PASSWORD: ${{ secrets.PLAY_KEYSTORE_PASSWORD }}
@@ -109,7 +134,6 @@ jobs:
           PLAY_KEY_PASSWORD: ${{ secrets.PLAY_KEY_PASSWORD }}
           ADMOB_APP_ID: ${{ vars.ADMOB_APP_ID || 'ca-app-pub-2773244009790944~6205847392' }}
           ADMOB_BANNER_ID: ${{ vars.ADMOB_BANNER_ID || 'ca-app-pub-2773244009790944/4701194033' }}
-          VERSION_CODE: ${{ inputs.version_code }}
         run: |
           set -euo pipefail
           for key in KEYSTORE_BASE64 PLAY_KEYSTORE_PASSWORD PLAY_KEY_ALIAS PLAY_KEY_PASSWORD ADMOB_APP_ID ADMOB_BANNER_ID VERSION_CODE; do
@@ -187,29 +211,7 @@ jobs:
           cat android/gradle/wrapper/gradle-wrapper.properties
       - name: Analyze
         run: flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings
-      - name: Build APK
-        if: inputs.build_type != 'play-aab'
-        env:
-          LINT_PRINT_STACKTRACE: 'true'
-          # Use these real ad unit IDs only on a registered AdMob test device.
-          ADMOB_BANNER_ID: ${{ vars.ADMOB_BANNER_ID || 'ca-app-pub-2773244009790944/4701194033' }}
-          ADMOB_REWARDED_ID: 'ca-app-pub-2773244009790944/5894949063'
-        run: |
-          set -euo pipefail
-          [[ "$ADMOB_REWARDED_ID" =~ ^ca-app-pub-[0-9]{16}/[0-9]{10}$ ]] && [[ "$ADMOB_REWARDED_ID" != "$ADMOB_BANNER_ID" ]] || { echo "::error::Set a separate rewarded ad unit ID"; exit 1; }
-          flutter build apk --release --no-pub --obfuscate --split-debug-info="$RUNNER_TEMP/soundboard-dart-symbols" --dart-define=USE_NEXT_GEN_SDK=true --dart-define="ADMOB_BANNER_ID=$ADMOB_BANNER_ID" --dart-define="ADMOB_REWARDED_ID=$ADMOB_REWARDED_ID"
-      - name: Verify test APK native alignment and manifest
-        if: inputs.build_type != 'play-aab'
-        run: |
-          apk=build/app/outputs/flutter-apk/app-release.apk
-          python3 scripts/check_native_alignment.py "$apk"
-          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 -v 4 "$apk"
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > /tmp/soundboard-badging.txt
-          grep -F "targetSdkVersion:'36'" /tmp/soundboard-badging.txt
-          grep -F "package: name='com.soundboardx'" /tmp/soundboard-badging.txt
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump permissions "$apk"
       - name: Build signed Google Play App Bundle
-        if: inputs.build_type == 'play-aab'
         env:
           PLAY_KEYSTORE_PASSWORD: ${{ secrets.PLAY_KEYSTORE_PASSWORD }}
           PLAY_KEY_ALIAS: ${{ secrets.PLAY_KEY_ALIAS }}
@@ -217,8 +219,8 @@ jobs:
           ADMOB_BANNER_ID: ${{ vars.ADMOB_BANNER_ID || 'ca-app-pub-2773244009790944/4701194033' }}
           ADMOB_REWARDED_ID: ${{ vars.ADMOB_REWARDED_ID || 'ca-app-pub-2773244009790944/5894949063' }}
           SUBSCRIPTION_VERIFY_URL: ${{ vars.SUBSCRIPTION_VERIFY_URL }}
-          VERSION_CODE: ${{ inputs.version_code }}
         run: |
+          set -euo pipefail
           if [[ -n "$ADMOB_REWARDED_ID" ]]; then
             [[ "$ADMOB_REWARDED_ID" =~ ^ca-app-pub-[0-9]{16}/[0-9]{10}$ ]] && [[ "$ADMOB_REWARDED_ID" != ca-app-pub-3940256099942544/* ]] && [[ "$ADMOB_REWARDED_ID" != "$ADMOB_BANNER_ID" ]] || { echo "::error::Set a separate production rewarded ad unit ID"; exit 1; }
           fi
@@ -226,14 +228,14 @@ jobs:
           aab=build/app/outputs/bundle/release/app-release.aab
           python3 scripts/check_native_alignment.py "$aab"
           jarsigner -verify "$aab"
-          cp "$aab" SoundboardX-Play.aab
+          cp "$aab" SoundboardX-Internal-v3.aab
           # Compare the AAB signer's certificate with the exported upload key.
           python3 - <<'PY'
           import hashlib, ssl, subprocess
           from pathlib import Path
           expected = ssl.PEM_cert_to_DER_cert(Path("upload_certificate.pem").read_text())
           output = subprocess.check_output(
-              ["keytool", "-printcert", "-rfc", "-jarfile", "SoundboardX-Play.aab"],
+              ["keytool", "-printcert", "-rfc", "-jarfile", "SoundboardX-Internal-v3.aab"],
               text=True,
           )
           begin = "-----BEGIN CERTIFICATE-----"
@@ -246,7 +248,7 @@ jobs:
           print("Verified AAB signer matches upload certificate.")
           PY
           printf 'Package: com.soundboardx\nVersion code: %s\nCommit: %s\n' "$VERSION_CODE" "$GITHUB_SHA" > release-info.txt
-          sha256sum SoundboardX-Play.aab >> release-info.txt
+          sha256sum SoundboardX-Internal-v3.aab >> release-info.txt
       - name: Verify Dart obfuscation symbols
         run: |
           set -euo pipefail
@@ -265,11 +267,10 @@ jobs:
           mapping=build/app/outputs/mapping/release/mapping.txt
           test -s "$mapping" || { echo "::error::Release R8 mapping.txt is missing"; exit 1; }
           cp "$mapping" mapping.txt
-          if [ "${{ inputs.build_type }}" = "play-aab" ]; then
-            python3 - <<'PY'
+          python3 - <<'PY'
           import zipfile
           from pathlib import Path
-          with zipfile.ZipFile("SoundboardX-Play.aab") as bundle:
+          with zipfile.ZipFile("SoundboardX-Internal-v3.aab") as bundle:
               entry = "BUNDLE-METADATA/com.android.tools.build.obfuscation/proguard.map"
               if entry not in bundle.namelist():
                   raise SystemExit("AAB is missing embedded R8 mapping")
@@ -277,14 +278,12 @@ jobs:
                   raise SystemExit("Embedded mapping differs from the release mapping")
           print("Verified release R8 mapping is embedded in the AAB.")
           PY
-          fi
-      - name: Upload signed Play release package
-        if: inputs.build_type == 'play-aab'
+      - name: Upload internal-test AAB artifact (no Play publishing)
         uses: actions/upload-artifact@v4
         with:
-          name: SoundboardX-Play
+          name: SoundboardX-Internal-v3
           path: |
-            SoundboardX-Play.aab
+            SoundboardX-Internal-v3.aab
             mapping.txt
             upload_certificate.pem
             upload_certificate_fingerprints.txt
@@ -294,26 +293,3 @@ jobs:
       - name: Clean signing material
         if: always()
         run: rm -f "$RUNNER_TEMP/soundboard-upload.jks"
-      - name: Upload premium test APK
-        if: github.ref_name == 'premium-tools-test' && inputs.build_type != 'play-aab'
-        uses: actions/upload-artifact@v4
-        with:
-          name: SoundboardX-Premium-Test
-          path: build/app/outputs/flutter-apk/app-release.apk
-          retention-days: 7
-          if-no-files-found: error
-      - name: Publish APK to GitHub Releases
-        if: github.ref_name == 'main' && inputs.build_type != 'play-aab'
-        env:
-          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
-        run: |
-          cp build/app/outputs/flutter-apk/app-release.apk SoundboardX.apk
-          tag="build-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          # Creating a release for an older workflow commit can require extra token permissions.
-          # Publish only if the built commit is still the default branch tip.
-          head_sha="$(git ls-remote origin refs/heads/main | cut -f1)"
-          if [ "$head_sha" != "$GITHUB_SHA" ]; then
-            echo "::error::This build is not from the current main commit. Start a new manual build on main."
-            exit 1
-          fi
-          gh release create "$tag" SoundboardX.apk pubspec.lock pubspec.sha256 --repo "$GITHUB_REPOSITORY" --target main --title "Soundboard X build ${GITHUB_RUN_NUMBER}" --notes "Android APK built from commit ${GITHUB_SHA}." --latest
