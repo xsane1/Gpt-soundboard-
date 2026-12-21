@@ -2796,7 +2796,12 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                     blocked: openingTrim || openingEffects),
                 ],
                 Flexible(key: const ValueKey('pad-editor-form'), child: SingleChildScrollView(
-                  padding: const EdgeInsets.symmetric(horizontal: 24),
+                  // The outlined field's floating label paints above its top
+                  // border. Give it room inside the clipped scroll viewport
+                  // when the fixed banner/title are outside the form.
+                  padding: EdgeInsets.fromLTRB(24,
+                    reserve ? MediaQuery.textScalerOf(context).scale(14) : 0,
+                    24, 0),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
