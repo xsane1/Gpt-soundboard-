@@ -1,0 +1,319 @@
+import 'dart:math' as math;
+import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
+
+/// Eucalyptus studio console. The physical controls share the existing board
+/// callbacks; this skin does not own playback, banks or premium entitlement.
+class StudioDeckHeader extends StatelessWidget {
+  const StudioDeckHeader({super.key, required this.bankName, required this.bankPosition,
+    required this.bankCount, required this.bankId, required this.signal,
+    required this.playingHere, required this.playingBefore, required this.playingAfter,
+    required this.playingAny, this.onBank, this.onPrevious, this.onNext, this.onFind,
+    this.onStop, this.onSettings, this.keepFaceEnabled = false});
+
+  final String bankName;
+  final int bankPosition, bankCount, bankId;
+  final ValueListenable<(int, double?)?> signal;
+  final bool playingHere, playingBefore, playingAfter, playingAny, keepFaceEnabled;
+  final VoidCallback? onBank, onPrevious, onNext, onFind, onStop, onSettings;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(7, 9, 7, 8),
+    child: Column(children: [
+      const FittedBox(fit: BoxFit.scaleDown, child: Text.rich(
+        TextSpan(text: 'SOUNDBOARD ', style: TextStyle(fontFamily: 'Roboto',
+          color: Color(0xffedf1e9), fontSize: 17, height: 1.1, fontWeight: FontWeight.w900,
+          letterSpacing: 1.5), children: [TextSpan(text: 'X', style: TextStyle(color: Color(0xffc7e291)))]),
+        maxLines: 1, textScaler: TextScaler.noScaling)),
+      const SizedBox(height: 13),
+      Semantics(button: true, enabled: onBank != null,
+        label: 'Bank $bankPosition of $bankCount, $bankName. ${playingHere ? "Audio playing. " : ""}Manage banks',
+        excludeSemantics: true,
+        onTap: onBank, onLongPress: onBank,
+        child: GestureDetector(behavior: HitTestBehavior.opaque,
+          onTap: onBank, onLongPress: onBank,
+          child: SizedBox(height: 66, width: double.infinity,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: const Color(0xff172b25),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xff637e70), width: .7),
+                boxShadow: const [BoxShadow(color: Color(0x6611221a),
+                  offset: Offset(0, 2), blurRadius: 3)]),
+              child: Padding(padding: const EdgeInsets.all(4),
+                child: ClipRRect(borderRadius: BorderRadius.circular(8),
+                  child: Stack(fit: StackFit.expand, children: [
+                    const DecoratedBox(decoration: BoxDecoration(
+                      gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
+                        colors: [Color(0xff152c24), Color(0xff0c1714)]))),
+                    Positioned.fill(child: RepaintBoundary(child: CustomPaint(
+                      painter: _StudioBankSignalPainter(bankId: bankId, playing: playingHere, signal: signal)))),
+                    Padding(padding: const EdgeInsets.symmetric(horizontal: 22),
+                      child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                        Text('BANK ${bankPosition.toString().padLeft(2, '0')}/${bankCount.toString().padLeft(2, '0')} · 50 PADS',
+                          textAlign: TextAlign.center, maxLines: 1, overflow: TextOverflow.ellipsis,
+                          textScaler: TextScaler.noScaling,
+                          style: const TextStyle(fontFamily: 'monospace', fontSize: 9, height: 1.1,
+                            color: Color(0xffa5bfa9), letterSpacing: .5)),
+                        const SizedBox(height: 6),
+                        Text(bankName.toUpperCase(), textAlign: TextAlign.center,
+                          maxLines: 1, overflow: TextOverflow.ellipsis, textScaler: TextScaler.noScaling,
+                          style: const TextStyle(fontFamily: 'Roboto', fontWeight: FontWeight.w800,
+                            letterSpacing: .7, fontSize: 15, height: 1.1, color: Color(0xffeff6e9))),
+                      ])),
+                  ])),
+              ),
+            ),
+          ),
+        ),
+      ),
+      const SizedBox(height: 12),
+      SizedBox(height: 46, child: Row(children: [
+        Expanded(child: _StudioControl(label: playingBefore ? 'Previous bank. Audio playing in earlier banks' : 'Previous bank',
+          onTap: onPrevious, keepFaceEnabled: keepFaceEnabled,
+          child: Icon(Icons.chevron_left, color: playingBefore ? const Color(0xff7cfcc1) : const Color(0xffdfebe0), size: 23))),
+        const SizedBox(width: 5),
+        Expanded(child: _StudioControl(label: 'Search banks and sounds', onTap: onFind,
+          keepFaceEnabled: keepFaceEnabled,
+          child: const Icon(Icons.search, size: 20, color: Color(0xffdfebe0)))),
+        const SizedBox(width: 5),
+        Expanded(flex: 2, child: _StudioControl(label: 'Stop all sounds', onTap: onStop, stop: true,
+          keepFaceEnabled: keepFaceEnabled, child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(Icons.stop, size: 15, color: playingAny ? const Color(0xffffe4dd) : const Color(0xffedc4bb)),
+            const SizedBox(width: 4),
+            const Text('STOP', maxLines: 1, textScaler: TextScaler.noScaling,
+              style: TextStyle(fontSize: 11, fontFamily: 'Roboto', letterSpacing: .6,
+                fontWeight: FontWeight.w800, color: Color(0xfffff2ed))),
+          ]))),
+        const SizedBox(width: 5),
+        Expanded(child: _StudioControl(label: 'Setup', onTap: onSettings,
+          keepFaceEnabled: keepFaceEnabled,
+          child: const Icon(Icons.settings, size: 20, color: Color(0xffdfebe0)))),
+        const SizedBox(width: 5),
+        Expanded(child: _StudioControl(label: playingAfter ? 'Next bank. Audio playing in later banks' : 'Next bank',
+          onTap: onNext, keepFaceEnabled: keepFaceEnabled,
+          child: Icon(Icons.chevron_right, color: playingAfter ? const Color(0xff7cfcc1) : const Color(0xffdfebe0), size: 23))),
+      ])),
+    ]),
+  );
+}
+
+class _StudioControl extends StatefulWidget {
+  const _StudioControl({required this.label, this.onTap, required this.child,
+    this.stop = false, this.keepFaceEnabled = false});
+  final String label;
+  final VoidCallback? onTap;
+  final Widget child;
+  final bool stop, keepFaceEnabled;
+
+  @override
+  State<_StudioControl> createState() => _StudioControlState();
+}
+
+class _StudioControlState extends State<_StudioControl> {
+  bool _pressed = false;
+
+  void _press(bool value) {
+    if (_pressed != value && mounted) setState(() => _pressed = value);
+  }
+
+  @override
+  void didUpdateWidget(covariant _StudioControl oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.onTap == null) _pressed = false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = widget.onTap != null;
+    return Semantics(button: true, enabled: enabled, label: widget.label,
+      excludeSemantics: true, onTap: widget.onTap,
+      child: GestureDetector(behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        onTapDown: enabled ? (_) => _press(true) : null,
+        onTapUp: enabled ? (_) => _press(false) : null,
+        onTapCancel: enabled ? () => _press(false) : null,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 70),
+          margin: EdgeInsets.only(top: _pressed ? 2 : 0, bottom: _pressed ? 0 : 2),
+          decoration: BoxDecoration(
+            gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
+              colors: widget.stop
+                ? const [Color(0xffba7061), Color(0xff8f4239)]
+                : const [Color(0xff607970), Color(0xff354b42)]),
+            border: Border.all(color: widget.stop ? const Color(0xff72362f) : const Color(0xff23392e)),
+            borderRadius: BorderRadius.circular(10),
+            boxShadow: _pressed ? null : const [
+              BoxShadow(color: Color(0xff172e24), offset: Offset(0, 2), blurRadius: 1),
+              BoxShadow(color: Color(0x3311221a), offset: Offset(0, 3), blurRadius: 3),
+            ]),
+          alignment: Alignment.center,
+          child: Opacity(opacity: enabled || widget.keepFaceEnabled ? 1 : .52,
+            child: FittedBox(fit: BoxFit.scaleDown, child: widget.child)),
+        ),
+      ),
+    );
+  }
+}
+
+/// Match the reserved dual green studio signal columns. Both sides use the
+/// same selected-bank source PCM envelope, never other banks or random levels.
+class _StudioBankSignalPainter extends CustomPainter {
+  _StudioBankSignalPainter({required this.bankId, required this.playing, required this.signal})
+      : super(repaint: signal);
+  final int bankId;
+  final bool playing;
+  final ValueListenable<(int, double?)?> signal;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.width < 32 || size.height <= 26) return;
+    final snapshot = signal.value;
+    final amplitude = snapshot != null && snapshot.$1 == bankId ? snapshot.$2 : null;
+    // The first green segment is a playback indicator; upper segments track
+    // source level. If PCM is unavailable, show playback only, not fake peaks.
+    final db = amplitude != null && amplitude > .0001 ?
+      20 * math.log(amplitude) / math.ln10 : -80.0;
+    final level = playing ? (1 + 6 * ((db + 42) / 42).clamp(0.0, 1.0)).toDouble() : 0.0;
+    final h = (size.height - 14 - 2 * 6) / 7;
+    final paint = Paint();
+    for (final x in [7.0, size.width - 12]) {
+      for (var i = 0; i < 7; i++) {
+        final r = Rect.fromLTWH(x, size.height - 7 - h - i * (h + 2), 5, h);
+        final segment = RRect.fromRectAndRadius(r, const Radius.circular(1));
+        final amount = (level - i).clamp(0.0, 1.0).toDouble();
+        if (amount > 0) {
+          canvas.drawRRect(segment, Paint()
+            ..color = const Color(0xff38eb93).withValues(alpha: .42 * amount)
+            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.0));
+        }
+        canvas.drawRRect(segment, paint
+          ..color = Color.lerp(const Color(0xff304a3c), const Color(0xff5ff0af), amount)!);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _StudioBankSignalPainter oldDelegate) =>
+    oldDelegate.bankId != bankId || oldDelegate.playing != playing || oldDelegate.signal != signal;
+}
+
+String _roman(int value) {
+  var remaining = value;
+  final result = StringBuffer();
+  for (final (number, symbol) in const [(50, 'L'), (40, 'XL'), (10, 'X'), (9, 'IX'),
+    (5, 'V'), (4, 'IV'), (1, 'I')]) {
+    while (remaining >= number) {
+      result.write(symbol);
+      remaining -= number;
+    }
+  }
+  return result.toString();
+}
+
+/// Entire cell is clickable in the shared FrostPad. Only the round actuator
+/// itself and its fitted LED ring are painted here; labels keep their own row.
+class StudioPadFace extends StatelessWidget {
+  const StudioPadFace({super.key, required this.number, required this.assigned,
+    required this.playing, required this.travel, required this.light,
+    required this.label, required this.loop, this.pulse});
+  final int number;
+  final bool assigned, playing, loop;
+  final double travel;
+  final Color light;
+  final Widget label;
+  final Animation<double>? pulse;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(2, 1, 2, 2),
+    child: MediaQuery.withNoTextScaling(child: Column(children: [
+      SizedBox(height: 14, child: Stack(fit: StackFit.expand, children: [
+        Center(child: Text('P${number.toString().padLeft(2, '0')}', maxLines: 1,
+          style: const TextStyle(fontFamily: 'monospace', color: Color(0xffb4c5b9),
+            fontSize: 10, letterSpacing: .8, height: 1.1))),
+        if (loop) const Positioned(right: 0, top: 1, child: Icon(Icons.repeat, size: 10, color: Color(0xffb4c5b9))),
+      ])),
+      const SizedBox(height: 4),
+      Expanded(child: Center(child: AspectRatio(aspectRatio: 1,
+        child: RepaintBoundary(child: CustomPaint(
+          painter: _StudioDiscPainter(assigned: assigned, playing: playing,
+            travel: travel, light: light, pulse: pulse),
+          child: Center(child: assigned ? FittedBox(fit: BoxFit.scaleDown,
+            child: Padding(padding: const EdgeInsets.all(18), child: Text(_roman(number),
+              style: const TextStyle(fontFamily: 'Roboto', fontSize: 17, height: 1,
+                fontWeight: FontWeight.w700, color: Color(0xff616c59))))) : const SizedBox.shrink()),
+        )),
+      ))),
+      const SizedBox(height: 5),
+      SizedBox(height: 17, width: double.infinity,
+        child: assigned ? Center(child: label) : const SizedBox.shrink()),
+    ])),
+  );
+}
+
+class _StudioDiscPainter extends CustomPainter {
+  _StudioDiscPainter({required this.assigned, required this.playing,
+    required this.travel, required this.light, this.pulse}) : super(repaint: pulse);
+  final bool assigned, playing;
+  final double travel;
+  final Color light;
+  final Animation<double>? pulse;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final r = math.min(size.width, size.height) / 2 - 2;
+    if (r < 4) return;
+    final c = size.center(Offset.zero);
+    final outer = Rect.fromCircle(center: c, radius: r);
+    final p = Paint();
+    canvas.drawCircle(c.translate(0, 1.5), r, Paint()
+      ..color = const Color(0xff11221a)..maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.5));
+    canvas.drawCircle(c, r, p..shader = const LinearGradient(
+      begin: Alignment.topLeft, end: Alignment.bottomRight,
+      colors: [Color(0xff6f8678), Color(0xff1b2d25), Color(0xff172820)],
+      stops: [0, .46, 1]).createShader(outer));
+    p.shader = null;
+    canvas.drawCircle(c, r - .5, p..color = const Color(0xff647e6f)
+      ..style = PaintingStyle.stroke..strokeWidth = .7);
+    p.style = PaintingStyle.fill;
+    final ringOuter = r * .82;
+    final buttonR = r * .70;
+    canvas.save();
+    canvas.clipPath(Path()..addOval(outer));
+    canvas.drawCircle(c, ringOuter, p..color = const Color(0xff293b31));
+    if (playing) {
+      final intensity = .65 + .35 * Curves.easeInOut.transform(pulse?.value ?? 1.0);
+      final active = Color.lerp(const Color(0xff43574b), light, intensity)!;
+      final glow = Paint()..style = PaintingStyle.stroke..strokeWidth = r * .12
+        ..color = light.withValues(alpha: .55 * intensity)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.8);
+      canvas.drawCircle(c, (ringOuter + buttonR) / 2, glow);
+      canvas.drawCircle(c, ringOuter, p..color = active);
+    } else {
+      canvas.drawCircle(c, ringOuter - .5, p..color = const Color(0xff43574b));
+    }
+    final center = c.translate(0, travel * 1.6);
+    final cap = Rect.fromCircle(center: center, radius: buttonR);
+    canvas.drawCircle(c.translate(0, 1.5), buttonR, p..color = const Color(0xff15251a));
+    final colors = assigned
+      ? [Color.lerp(const Color(0xffdadcce), const Color(0xffc1cbb9), travel)!,
+         const Color(0xffacae9e), const Color(0xff909789)]
+      : const [Color(0xff768a7c), Color(0xff50665a), Color(0xff3c5247)];
+    canvas.drawCircle(center, buttonR, p..shader = LinearGradient(
+      begin: Alignment.topLeft, end: Alignment.bottomRight, colors: colors,
+      stops: const [0, .55, 1]).createShader(cap));
+    p.shader = null;
+    canvas.drawCircle(center, buttonR - .35, p..style = PaintingStyle.stroke
+      ..strokeWidth = .7..color = assigned ? const Color(0xffa9b2a1) : const Color(0xff697d70));
+    canvas.drawCircle(center, buttonR * .72, p..strokeWidth = .5
+      ..color = const Color(0x22ffffff));
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _StudioDiscPainter oldDelegate) =>
+    oldDelegate.assigned != assigned || oldDelegate.playing != playing ||
+    oldDelegate.travel != travel || oldDelegate.light != light || oldDelegate.pulse != pulse;
+}

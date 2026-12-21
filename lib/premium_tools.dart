@@ -311,6 +311,7 @@ class PremiumAppearance {
   final int skin;
   static const int metalSkin = 2;
   static const int flightSkin = 1;
+  static const int studioSkin = 3;
   // Each physical chassis has one fixed appearance, independent of the
   // shared light editor palette. Carbon Black uses its existing dark finish.
   static bool usesDarkBoard(int skin) => skin == 4;
@@ -320,7 +321,7 @@ class PremiumAppearance {
   static List<Color> chassis(int skin, bool dark) => switch (skin) {
     1 => const [Color(0xffaa1922), Color(0xffd62d36), Color(0xff8e1218)],
     2 => const [Color(0xffa2a6a9), Color(0xff62676c), Color(0xff42474b), Color(0xff565b60), Color(0xff888d91)],
-    3 => dark ? const [Color(0xff263e41), Color(0xff16282d), Color(0xff344a4b)] : const [Color(0xffdcebe9), Color(0xffaabfc2), Color(0xffe7eeee)],
+    3 => const [Color(0xff45635a), Color(0xff28453e), Color(0xff1d3630)],
     _ => dark ? const [Color(0xff292929), Color(0xff101010), Color(0xff242424)] : const [Color(0xffb4b8be), Color(0xff818892), Color(0xffc6c9cf)],
   };
   static Color padLight(int skin, Color original) => skin == 2 ? Color.lerp(original, Colors.white, .15)! : original;
@@ -400,6 +401,28 @@ class _PremiumThemeThumbnail extends StatelessWidget {
   @override Widget build(BuildContext context) {
     final metal = skin == PremiumAppearance.metalSkin;
     final flight = skin == PremiumAppearance.flightSkin;
+    if (skin == PremiumAppearance.studioSkin) {
+      return Container(width: 83, height: 51, padding: const EdgeInsets.all(4),
+        decoration: BoxDecoration(gradient: LinearGradient(colors: PremiumAppearance.chassis(skin, false)),
+          border: Border.all(color: const Color(0xff617e73)), borderRadius: BorderRadius.circular(6)),
+        child: Column(children: [
+          const Text('SOUNDBOARD X', maxLines: 1, textScaler: TextScaler.noScaling,
+            style: TextStyle(color: Color(0xffedf1e9), fontSize: 5, height: 1)),
+          const SizedBox(height: 2),
+          Container(height: 8, decoration: BoxDecoration(color: const Color(0xff0c1714), borderRadius: BorderRadius.circular(2)),
+            child: const Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              SizedBox(width: 3, child: ColoredBox(color: Color(0xff50ecad))),
+              Center(child: Text('BANK 02', textScaler: TextScaler.noScaling, style: TextStyle(color: Color(0xffeff6e9), fontSize: 5, height: 1))),
+              SizedBox(width: 3, child: ColoredBox(color: Color(0xff50ecad))),
+            ])),
+          const SizedBox(height: 3),
+          Expanded(child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
+            for (var i = 0; i < 3; i++) Container(width: 15, height: 15,
+              decoration: BoxDecoration(shape: BoxShape.circle, color: const Color(0xffb6bdad),
+                border: Border.all(color: i == 1 ? const Color(0xff7cfcc1) : const Color(0xff43574b), width: 2))),
+          ])),
+        ]));
+    }
     final chassis = PremiumAppearance.chassis(skin, dark);
     final pad = flight ? const Color(0xff2e415a) : metal ? const Color(0xff333639)
       : PremiumAppearance.padTint(skin, dark ? const Color(0xff34323c) : const Color(0xffc4b5dc), dark);

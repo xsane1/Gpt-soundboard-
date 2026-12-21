@@ -207,9 +207,10 @@ typedef MeterTrack = ({String path, int positionMs, double volume, int bankId});
 /// Local source-level indicator. No microphone, audio output capture or
 /// random animation; the playback clock indexes actual decoded PCM windows.
 class MetalLevelMeter extends StatefulWidget {
-  const MetalLevelMeter({super.key, required this.running, required this.tracks, this.flight = false, this.bankId, this.onBankSignal});
+  const MetalLevelMeter({super.key, required this.running, required this.tracks, this.flight = false, this.bankId, this.onBankSignal, this.signalOnly = false});
   final bool flight;
   final bool running;
+  final bool signalOnly;
   final List<MeterTrack> Function() tracks;
   final int? bankId;
   final void Function(int bankId, double? amplitude)? onBankSignal;
@@ -249,7 +250,7 @@ class _MetalLevelMeterState extends State<MetalLevelMeter> with WidgetsBindingOb
   @override
   void didUpdateWidget(covariant MetalLevelMeter oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.flight != widget.flight) {
+    if (oldWidget.flight != widget.flight || oldWidget.signalOnly != widget.signalOnly) {
       _timer?.cancel(); _timer = null;
       _windows.clear(); _failed.clear(); _envelope = 0; _source = null; _level.value = 0;
       _resetFlight();
@@ -321,7 +322,7 @@ class _MetalLevelMeterState extends State<MetalLevelMeter> with WidgetsBindingOb
 
   void _sync() {
     if (widget.running && _foreground) {
-      if (widget.flight && !_flightTicker.isActive) {
+      if (widget.flight && !widget.signalOnly && !_flightTicker.isActive) {
         _lastFrame = Duration.zero;
         _flightTicker.start();
       }
@@ -432,7 +433,7 @@ class _MetalLevelMeterState extends State<MetalLevelMeter> with WidgetsBindingOb
     super.dispose();
   }
   @override
-  Widget build(BuildContext context) => RepaintBoundary(
+  Widget build(BuildContext context) => widget.signalOnly ? const SizedBox.shrink() : RepaintBoundary(
     child: widget.flight ? Semantics(label: 'Two synchronized source audio level dots', child: Column(mainAxisSize: MainAxisSize.min, children: [
       SizedBox(width: 31, height: 76, child: CustomPaint(painter: _FlightDotPainter(_flightLevel))),
       const SizedBox(height: 3),
