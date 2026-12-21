@@ -3557,7 +3557,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       return Column(mainAxisSize: MainAxisSize.min, children: [
         // Use the fast PCM meter engine without a duplicate master display.
         MetalLevelMeter(running: !stopping && playingHere, tracks: studioMeterTracks,
-          flight: true, signalOnly: true, bankId: currentBankId, onBankSignal: updateFlightBankSignal),
+          flight: true, signalOnly: true, bankTrace: true, bankId: currentBankId, onBankSignal: updateFlightBankSignal),
         StudioDeckHeader(bankName: currentBank.name, bankPosition: position + 1,
           bankCount: banks.length, bankId: currentBankId, signal: _flightBankSignal,
           playingHere: playingHere, playingBefore: playingBefore, playingAfter: playingAfter,

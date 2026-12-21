@@ -55,7 +55,7 @@ class StudioDeckHeader extends StatelessWidget {
                         colors: [Color(0xff152129), Color(0xff0b141a)]))),
                     Positioned.fill(child: RepaintBoundary(child: _StudioSignalTrace(
                       bankId: bankId, playing: playingHere, signal: signal))),
-                    Padding(padding: const EdgeInsets.fromLTRB(12, 0, 12, 15),
+                    Padding(padding: const EdgeInsets.fromLTRB(12, 0, 12, 18),
                       child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
                         Text('BANK ${bankPosition.toString().padLeft(2, '0')}/${bankCount.toString().padLeft(2, '0')} · 50 PADS',
                           textAlign: TextAlign.center, maxLines: 1, overflow: TextOverflow.ellipsis,
@@ -281,6 +281,8 @@ class _StudioSignalTraceState extends State<_StudioSignalTrace>
   int _sinceSample = 0;
   bool _foreground = true;
   bool _reduceMotion = false;
+  double? _traceReferenceDb;
+  double _traceDeviationDb = 1.0;
 
   @override
   void initState() {
@@ -294,15 +296,33 @@ class _StudioSignalTraceState extends State<_StudioSignalTrace>
   double _sourceLevel() {
     final snapshot = widget.signal.value;
     final amplitude = snapshot != null && snapshot.$1 == widget.bankId ? snapshot.$2 : null;
-    if (amplitude == null || !amplitude.isFinite) return 0;
-    // Keep quiet passages visible without inventing signal. The trace is a
-    // level envelope, not the instantaneous bipolar PCM waveform.
-    return math.pow(amplitude.clamp(0.0, 1.0), .72).toDouble();
+    if (amplitude == null || !amplitude.isFinite || amplitude <= .0018) {
+      // Missing data and genuine silence must stay flat, never create a beat.
+      _traceReferenceDb = null;
+      _traceDeviationDb = 1.0;
+      return 0;
+    }
+    // Display relative RMS dynamics, not an absolute dBFS meter. Loud
+    // mastered recordings otherwise sit almost permanently near the top.
+    // Track a slow local reference and a bounded contrast range, retaining
+    // the actual timing of every measured rise/fall even at high volume.
+    final db = 20 * math.log(amplitude.clamp(.0001, 1.0)) / math.ln10;
+    final reference = _traceReferenceDb ?? db - 1.5;
+    final difference = db - reference;
+    final range = math.max(1.1, _traceDeviationDb * 1.75);
+    final level = (.46 + .56 * difference / range).clamp(.015, .98).toDouble();
+    final gate = ((db + 55) / 17).clamp(0.0, 1.0).toDouble();
+    final alpha = _reduceMotion ? .15 : .05;
+    _traceReferenceDb = reference + difference * alpha;
+    _traceDeviationDb += (difference.abs() - _traceDeviationDb) * alpha;
+    return level * gate;
   }
 
   void _reset() {
     _lastFrame = null;
     _sinceSample = 0;
+    _traceReferenceDb = null;
+    _traceDeviationDb = 1.0;
     _history.reset();
   }
 
@@ -424,7 +444,7 @@ class _StudioTracePainter extends CustomPainter {
     final left = size.width * .10;
     final right = size.width * .90;
     final bottom = size.height - 4;
-    final height = math.min(13.0, size.height * .23);
+    final height = math.min(15.0, size.height * .27);
     final band = Rect.fromLTRB(left, bottom - height - 1, right, bottom + 1);
     canvas.save();
     canvas.clipRect(band);
@@ -449,7 +469,7 @@ class _StudioTracePainter extends CustomPainter {
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.15
         ..strokeCap = StrokeCap.round
-        ..strokeJoin = StrokeJoin.round
+        ..strokeJoin = StrokeJoin.miter
         ..shader = const LinearGradient(
           colors: [Color(0x0082ddff), Color(0xff82ddff), Color(0xff82ddff), Color(0x0082ddff)],
           stops: [0, .08, .92, 1]).createShader(band));

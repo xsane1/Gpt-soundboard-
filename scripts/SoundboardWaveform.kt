@@ -55,7 +55,8 @@ object SoundboardWaveform {
 
     // A short, position-indexed PCM envelope, independent of playback.
     // Shares the one-decoder gate with the trim overview.
-    fun readMeter(activity: Activity, path: String?, startMs: Long, result: MethodChannel.Result, fast: Boolean = false) {
+    fun readMeter(activity: Activity, path: String?, startMs: Long, result: MethodChannel.Result,
+                  fast: Boolean = false, rmsOnly: Boolean = false) {
         if (!analyzing.compareAndSet(false, true)) {
             result.success(null)
             return
@@ -66,7 +67,7 @@ object SoundboardWaveform {
                 val root = File(activity.applicationInfo.dataDir).canonicalFile
                 require(file.path.startsWith(root.path + File.separator) && file.isFile)
                 require(startMs in 0L..86_400_000L)
-                val levels = decode(file.path, startMs * 1000L, fast).peaks
+                val levels = decode(file.path, startMs * 1000L, fast, rmsOnly).peaks
                 activity.runOnUiThread { result.success(levels.toList()) }
             } catch (_: Exception) {
                 activity.runOnUiThread { result.success(null) }
@@ -76,7 +77,8 @@ object SoundboardWaveform {
         }.apply { priority = if (fast) Thread.NORM_PRIORITY - 1 else Thread.MIN_PRIORITY }.start()
     }
 
-    private fun decode(path: String, meterStart: Long? = null, fast: Boolean = false): Waveform {
+    private fun decode(path: String, meterStart: Long? = null, fast: Boolean = false,
+                       rmsOnly: Boolean = false): Waveform {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
         var started = false
@@ -161,13 +163,20 @@ object SoundboardWaveform {
                             var frame = 0L
                             while (buffer.remaining() >= frameBytes) {
                                 var peak = 0.0
+                                var square = 0.0
                                 repeat(channels) {
                                     val amplitude = when (encoding) {
                                         AudioFormat.ENCODING_PCM_FLOAT -> abs(buffer.float.toDouble())
                                         AudioFormat.ENCODING_PCM_8BIT -> abs((buffer.get().toInt() and 255) - 128) / 128.0
                                         else -> abs(buffer.short.toInt()) / 32768.0
                                     }
-                                    if (amplitude.isFinite()) peak = max(peak, amplitude)
+                                    if (amplitude.isFinite()) {
+                                        peak = max(peak, amplitude)
+                                        if (rmsOnly) {
+                                            val value = amplitude.coerceIn(0.0, 1.0)
+                                            square += value * value
+                                        }
+                                    }
                                 }
                                 val time = max(0L, info.presentationTimeUs + frame * 1000000L / rate)
                                 frame++
@@ -178,7 +187,7 @@ object SoundboardWaveform {
                                 peaks[bin] = max(peaks[bin], value)
                                 covered?.set(bin, true)
                                 if (energy != null && counts != null) {
-                                    energy[bin] += value * value
+                                    energy[bin] += if (rmsOnly) square / channels else value * value
                                     counts[bin]++
                                 }
                                 decoded = true
@@ -196,7 +205,11 @@ object SoundboardWaveform {
                     val rms = if (counts[i] > 0) kotlin.math.sqrt(energy[i] / counts[i]) else 0.0
                     // Fast peaks give kick/transient response; RMS prevents a
                     // constant full bar on heavily limited songs.
-                    peaks[i] = max(rms, peaks[i] * (if (fast) 0.70 else 0.45)).coerceIn(0.0, 1.0)
+                    // The studio history keeps real 25 ms RMS variation.
+                    // A fraction of the peak floors many compressed songs
+                    // near a constant value; other themes still need it.
+                    peaks[i] = (if (rmsOnly) rms else max(rms, peaks[i] * (if (fast) 0.70 else 0.45)))
+                        .coerceIn(0.0, 1.0)
                 }
             }
             // Unobserved regions are not fabricated silence.

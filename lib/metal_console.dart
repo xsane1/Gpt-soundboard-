@@ -207,10 +207,12 @@ typedef MeterTrack = ({String path, int positionMs, double volume, int bankId});
 /// Local source-level indicator. No microphone, audio output capture or
 /// random animation; the playback clock indexes actual decoded PCM windows.
 class MetalLevelMeter extends StatefulWidget {
-  const MetalLevelMeter({super.key, required this.running, required this.tracks, this.flight = false, this.bankId, this.onBankSignal, this.signalOnly = false});
+  const MetalLevelMeter({super.key, required this.running, required this.tracks, this.flight = false, this.bankId, this.onBankSignal, this.signalOnly = false, this.bankTrace = false});
   final bool flight;
   final bool running;
   final bool signalOnly;
+  // Only Round Pads Pro displays an unsmoothed relative signal trace.
+  final bool bankTrace;
   final List<MeterTrack> Function() tracks;
   final int? bankId;
   final void Function(int bankId, double? amplitude)? onBankSignal;
@@ -250,7 +252,8 @@ class _MetalLevelMeterState extends State<MetalLevelMeter> with WidgetsBindingOb
   @override
   void didUpdateWidget(covariant MetalLevelMeter oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.flight != widget.flight || oldWidget.signalOnly != widget.signalOnly) {
+    if (oldWidget.flight != widget.flight || oldWidget.signalOnly != widget.signalOnly ||
+        oldWidget.bankTrace != widget.bankTrace) {
       _timer?.cancel(); _timer = null;
       _windows.clear(); _failed.clear(); _envelope = 0; _source = null; _level.value = 0;
       _resetFlight();
@@ -282,8 +285,10 @@ class _MetalLevelMeterState extends State<MetalLevelMeter> with WidgetsBindingOb
   void _publishBankSignal(double? amplitude) {
     final id = widget.bankId;
     if (!widget.flight || id == null) return;
-    if (amplitude == null) {
-      _bankEnvelope = null;
+    if (amplitude == null || widget.bankTrace) {
+      // A level-history trace needs actual successive RMS values, not
+      // the peak-hold smoothing used by the other skins' LED meters.
+      _bankEnvelope = amplitude;
     } else {
       final previous = _bankEnvelope ?? amplitude;
       _bankEnvelope = previous + (amplitude - previous) *
@@ -345,10 +350,12 @@ class _MetalLevelMeterState extends State<MetalLevelMeter> with WidgetsBindingOb
     if (failedAt != null && DateTime.now().difference(failedAt).inMilliseconds < _retryMs) return;
     _busy = true;
     final flight = widget.flight;
+    final trace = widget.bankTrace;
     try {
       final raw = await _channel.invokeListMethod<num>('readMeter',
-        {'path': key.$1, 'startMs': key.$2, 'fast': flight}).timeout(const Duration(seconds: 5));
-      if (!mounted || widget.flight != flight) return;
+        {'path': key.$1, 'startMs': key.$2, 'fast': flight, 'rmsOnly': trace})
+          .timeout(const Duration(seconds: 5));
+      if (!mounted || widget.flight != flight || widget.bankTrace != trace) return;
       if (raw == null || raw.length != 160) {
         _failed[key] = DateTime.now();
       } else {
@@ -357,7 +364,7 @@ class _MetalLevelMeterState extends State<MetalLevelMeter> with WidgetsBindingOb
         while (_windows.length > 24) { _windows.remove(_windows.keys.first); }
       }
     } catch (_) {
-      if (mounted && widget.flight == flight) _failed[key] = DateTime.now();
+      if (mounted && widget.flight == flight && widget.bankTrace == trace) _failed[key] = DateTime.now();
     } finally {
       _busy = false;
       if (mounted) {
@@ -388,7 +395,7 @@ class _MetalLevelMeterState extends State<MetalLevelMeter> with WidgetsBindingOb
     }
     double amplitude = 0;
     double bankEnergy = 0;
-    bool hasBankSample = false;
+    int bankSampleCount = 0;
     (String, int)? missing;
     (String, int)? ahead;
     for (final track in tracks) {
@@ -406,7 +413,7 @@ class _MetalLevelMeterState extends State<MetalLevelMeter> with WidgetsBindingOb
           // Independent source energy: sqrt(sum of squared amplitudes).
           // Include the current pad gain, exclude every other bank.
           bankEnergy += sample * sample;
-          hasBankSample = true;
+          bankSampleCount++;
         }
         if (track.positionMs - start >= (widget.flight ? 1750 : 5500) && !_windows.containsKey((track.path, start + _windowMs))) {
           final next = (track.path, start + _windowMs);
@@ -419,8 +426,12 @@ class _MetalLevelMeterState extends State<MetalLevelMeter> with WidgetsBindingOb
     if (request != null && !_busy) unawaited(_load(request));
     if (widget.flight) {
       _flightTarget = amplitude.clamp(0.0, 1.0).toDouble();
-      final bankAmplitude = hasBankSample
-          ? math.sqrt(bankEnergy).clamp(0.0, 1.0).toDouble()
+      // Averaging energy for the relative trace preserves dynamics with
+      // multiple overlapping pads instead of hard-clipping the sum at 1.
+      // The Flight Case and Percussion LED meters retain their old response.
+      final bankAmplitude = bankSampleCount > 0
+          ? math.sqrt(widget.bankTrace ? bankEnergy / bankSampleCount : bankEnergy)
+              .clamp(0.0, 1.0).toDouble()
           : null;
       _publishBankSignal(bankAmplitude);
       return;
