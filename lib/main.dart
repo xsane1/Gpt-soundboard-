@@ -3494,11 +3494,11 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                 const FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text.rich(TextSpan(text: 'SOUNDBOARD', style: TextStyle(color: Color(0xffeeeeee), fontSize: 17, fontWeight: FontWeight.w800, letterSpacing: .4), children: [TextSpan(text: ' X', style: TextStyle(color: Color(0xffff5145)))]), maxLines: 1, textScaler: TextScaler.noScaling)),
                 const SizedBox(height: 14),
                 Row(children: [
-                  Expanded(flex: 4, child: _UtilityKey(text: 'FIND', label: 'Search banks and sounds', icon: Icons.search, flight: true, onTap: ready && !editing && !stopping ? searchBoard : null)),
+                  Expanded(flex: 4, child: _UtilityKey(text: 'FIND', label: 'Search banks and sounds', icon: Icons.search, flight: true, keepFaceEnabled: ready && !editing && stopping, onTap: ready && !editing && !stopping ? searchBoard : null)),
                   const SizedBox(width: 5),
                   Expanded(flex: 5, child: _UtilityKey(text: 'STOP', label: 'Stop all sounds', flight: true, running: !stopping && active.any((index) => players[index]?.playing == true && players[index]?.processingState == ProcessingState.ready), onTap: ready && !stopping ? stopAll : null)),
                   const SizedBox(width: 5),
-                  Expanded(flex: 4, child: _UtilityKey(text: 'SET', label: 'Setup', icon: Icons.settings, flight: true, onTap: ready && !editing && !stopping ? openSetup : null)),
+                  Expanded(flex: 4, child: _UtilityKey(text: 'SET', label: 'Setup', icon: Icons.settings, flight: true, keepFaceEnabled: ready && !editing && stopping, onTap: ready && !editing && !stopping ? openSetup : null)),
                 ]),
               ])),
             ])) else Padding(
@@ -3550,6 +3550,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                   metal: metal,
                   label: 'Search banks and sounds',
                   icon: Icons.search,
+                  keepFaceEnabled: ready && !editing && stopping,
                   onTap: ready && !editing && !stopping ? searchBoard : null,
                 ),
                 const SizedBox(width: 4),
@@ -3570,6 +3571,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                   metal: metal,
                   label: 'Setup',
                   icon: Icons.settings,
+                  keepFaceEnabled: ready && !editing && stopping,
                   onTap: ready && !editing && !stopping ? openSetup : null,
                 ),
                 ]),
@@ -4307,8 +4309,10 @@ class _FrostPadState extends State<FrostPad> with TickerProviderStateMixin {
 // Paint a solid, shallow translucent key cap. All illumination is clipped
 // to the cap silhouette; no glow, coloured shadow or blur outside the pad.
 class _UtilityKey extends StatefulWidget {
-  const _UtilityKey({required this.text, required this.label, this.onTap, this.running = false, this.icon, this.metal = false, this.flight = false});
+  const _UtilityKey({required this.text, required this.label, this.onTap, this.running = false, this.icon, this.metal = false, this.flight = false, this.keepFaceEnabled = false});
   final bool metal, flight;
+  // A short transport lock must not look like a press of another key.
+  final bool keepFaceEnabled;
   final String text;
   final String label;
   final IconData? icon;
@@ -4368,6 +4372,7 @@ class _UtilityKeyState extends State<_UtilityKey> with SingleTickerProviderState
   @override
   Widget build(BuildContext context) {
     final enabled = widget.onTap != null;
+    final faceEnabled = enabled || widget.keepFaceEnabled;
     final dark = _isCharcoal(context);
     return Semantics(
       button: true,
@@ -4393,8 +4398,8 @@ class _UtilityKeyState extends State<_UtilityKey> with SingleTickerProviderState
                 duration: Duration(milliseconds: pressed ? 35 : 90),
                 curve: Curves.easeOut,
                 builder: (context, travel, _) => widget.flight
-                  ? FlightKeyFace(travel: travel, mount: true, child: widget.icon != null ? Icon(widget.icon, size: 16, color: enabled ? const Color(0xffeeeeee) : const Color(0xff888888)) : Text(widget.text, maxLines: 1, textScaler: TextScaler.noScaling, style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: widget.running ? const Color(0xffff5345) : enabled ? const Color(0xffeeeeee) : const Color(0xff888888))))
-                  : widget.metal ? MetalKeyFace(travel: travel, enabled: enabled,
+                  ? FlightKeyFace(travel: travel, mount: true, child: widget.icon != null ? Icon(widget.icon, size: 16, color: faceEnabled ? const Color(0xffeeeeee) : const Color(0xff888888)) : Text(widget.text, maxLines: 1, textScaler: TextScaler.noScaling, style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: widget.running ? const Color(0xffff5345) : faceEnabled ? const Color(0xffeeeeee) : const Color(0xff888888))))
+                  : widget.metal ? MetalKeyFace(travel: travel, enabled: faceEnabled,
                       signal: widget.text == 'STOP' ? null : const Color(0xff87a8b2),
                       child: widget.icon != null ? Icon(widget.icon, size: 17, color: const Color(0xffd8dde0)) :
                         widget.text == 'STOP' ? RepaintBoundary(child: AnimatedBuilder(
@@ -4435,7 +4440,7 @@ class _UtilityKeyState extends State<_UtilityKey> with SingleTickerProviderState
                         child: DecoratedBox(
                         decoration: BoxDecoration(
                           borderRadius: BorderRadius.circular(2.5),
-                          color: enabled
+                          color: faceEnabled
                               ? Color.lerp(widget.running ? const Color(0xffbc91ff) : const Color(0xffb29be7),
                                   const Color(0xffad65ff), travel)
                               : const Color(0xffaaa2bb),
@@ -4453,7 +4458,7 @@ class _UtilityKeyState extends State<_UtilityKey> with SingleTickerProviderState
                             ),
                             child: Center(
                               child: widget.icon != null
-                                ? Icon(widget.icon, size: 18, color: enabled
+                                ? Icon(widget.icon, size: 18, color: faceEnabled
                                     ? const Color(0xffd9c7ff) : const Color(0xffa6a0b2))
                                 : Text(
                                 widget.text,
@@ -4465,7 +4470,7 @@ class _UtilityKeyState extends State<_UtilityKey> with SingleTickerProviderState
                                   height: 1.1,
                                   fontWeight: FontWeight.w700,
                                   fontStyle: FontStyle.normal,
-                                  color: enabled
+                                  color: faceEnabled
                                       ? Color.lerp(const Color(0xffd9c7ff), const Color(0xfff4dfff), travel)
                                       : const Color(0xffa6a0b2),
                                 ),
