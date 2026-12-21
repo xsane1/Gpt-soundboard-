@@ -1,74 +1,68 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
-import 'package:in_app_purchase/in_app_purchase.dart';
-import 'package:in_app_purchase_android/in_app_purchase_android.dart';
+import 'package:purchases_flutter/purchases_flutter.dart';
 import 'orchid_ui.dart';
+import 'subscription_lease.dart';
 
-// Display data comes only from a successful Google Play-backed verification.
+// Paid access is distinct from the rewarded-ad timer. The Google Play
+// purchase callback itself does not grant Premium.
 class PremiumMembership {
   const PremiumMembership({required this.planId, required this.expiresAt,
-    required this.autoRenew, required this.state});
-  final String planId, state;
+    required this.autoRenew, required this.gracePeriod});
+  final String planId;
   final int expiresAt;
-  final bool autoRenew;
+  final bool autoRenew, gracePeriod;
   String get planName => planId == SubscriptionAccess.yearly ? 'Yearly membership' : 'Monthly membership';
-  bool get gracePeriod => state == 'SUBSCRIPTION_STATE_IN_GRACE_PERIOD';
   DateTime get expiryLocal => DateTime.fromMillisecondsSinceEpoch(expiresAt);
   String get renewalLabel => gracePeriod ? 'Payment needs attention' : autoRenew ? 'Auto-renew on' : 'Auto-renew off';
-
-  static PremiumMembership? fromServer(Map<String, dynamic>? data) {
-    final plan = data?['basePlanId'];
-    final expiry = data?['expiresAt'];
-    final renew = data?['autoRenew'];
-    final state = data?['state'];
-    if (plan is! String || (plan != SubscriptionAccess.monthly && plan != SubscriptionAccess.yearly) ||
-        expiry is! int || expiry <= 0 || renew is! bool || state is! String ||
-        !const {'SUBSCRIPTION_STATE_ACTIVE','SUBSCRIPTION_STATE_IN_GRACE_PERIOD',
-          'SUBSCRIPTION_STATE_CANCELED'}.contains(state)) return null;
-    return PremiumMembership(planId: plan, expiresAt: expiry, autoRenew: renew, state: state);
-  }
 }
 
-// A verified subscription is independent of temporary rewarded-ad access.
-// Do not persist a mutable "isSubscribed" flag or trust a local purchase callback.
+class SubscriptionPlan {
+  const SubscriptionPlan(this.option, this.price);
+  final SubscriptionOption option;
+  final String price;
+}
+
 class SubscriptionAccess extends ChangeNotifier {
   static const productId = 'soundboardx_premium';
   static const monthly = 'monthly';
   static const yearly = 'yearly';
-  static const _verifyUrl = String.fromEnvironment('SUBSCRIPTION_VERIFY_URL');
-  static const _maxLease = Duration(hours: 6);
+  static const entitlementId = 'soundboardx_premium';
+  // Android PUBLIC SDK key only. Never embed a RevenueCat secret API key.
+  static const _apiKey = String.fromEnvironment('REVENUECAT_ANDROID_API_KEY');
   static const _refreshInterval = Duration(minutes: 10);
-  final _store = InAppPurchase.instance;
+  final _lease = SubscriptionLease();
   final _clock = Stopwatch()..start();
-  final plans = <String, GooglePlayProductDetails>{};
-  StreamSubscription<List<PurchaseDetails>>? _updates;
-  Timer? _periodic, _purchaseTimeout;
-  int _validUntil = 0, _clockAnchor = 0, _lastExpiryRefresh = -60000;
-  bool _everVerified = false, _nativeClockReady = false;
-  PremiumMembership? _membership;
-  bool _lastActive = false, _disposed = false, _again = false, _initialChecking = false;
+  final plans = <String, SubscriptionPlan>{};
+  Timer? _periodic, _initialTimeout;
+  Future<bool>? _setup;
   Future<void>? _refreshing;
+  PremiumMembership? _membership;
+  int _clockAnchor = 0, _lastExpiryRefresh = -60000;
+  bool _nativeClockReady = false, _sdkReady = false, _disposed = false;
+  bool _lastActive = false, _initialChecking = false, _again = false;
   bool loadingPlans = false, checkingOwned = false, purchasing = false;
   String? status;
 
-  static Uri? get endpoint {
-    final uri = Uri.tryParse(_verifyUrl);
-    return uri != null && uri.scheme == 'https' && uri.host.isNotEmpty &&
-        uri.userInfo.isEmpty && uri.fragment.isEmpty && !uri.hasQuery &&
-        uri.path == '/v1/subscriptions/verify' ? uri : null;
-  }
-  bool get configured => Platform.isAndroid && endpoint != null;
+  bool get configured => Platform.isAndroid && RegExp(r'^goog_[A-Za-z0-9_-]+$').hasMatch(_apiKey);
   int get _nowMs => _clockAnchor + _clock.elapsedMilliseconds;
-  bool get active => _membership != null && _nowMs < _validUntil;
+  bool get active => _membership != null && _lease.active(_nowMs);
   PremiumMembership? get membership => active ? _membership : null;
+  // Startup waits at most four seconds, never the whole network timeout.
+  bool get adFree => active || _initialChecking;
 
-  // Android elapsedRealtime includes deep sleep and cannot be lengthened by
-  // changing the calendar clock. Keep a monotonic fallback for a transient
-  // channel failure; on resume we synchronize before refreshing Play.
+  void _emit() {
+    if (_disposed) return;
+    _lastActive = active;
+    notifyListeners();
+  }
+
+  // Android elapsedRealtime is monotonic, including deep sleep. Maintain the
+  // same coordinate even when the first native clock query fails.
+  int? _nativeOffset;
   Future<void> _syncDeviceClock() async {
     try {
       final info = await const MethodChannel('audioxpert/soundboard_support')
@@ -78,56 +72,21 @@ class SubscriptionAccess extends ChangeNotifier {
       if (elapsed is! int || elapsed < 0 || _disposed) return;
       final previous = _nowMs;
       if (!_nativeClockReady) {
-        // A first synchronization changes the time coordinate, not the lease.
-        if (_validUntil > 0) _validUntil += elapsed - previous;
-        if (_lastExpiryRefresh >= 0) _lastExpiryRefresh += elapsed - previous;
-        _clockAnchor = elapsed;
+        _nativeOffset = elapsed - previous;
         _nativeClockReady = true;
-      } else {
-        _clockAnchor = math.max(previous, elapsed);
       }
+      _clockAnchor = math.max(previous, elapsed - _nativeOffset!);
       _clock..reset()..start();
-      tick();
     } catch (_) {}
   }
-  // Only the short initial Play lookup and an actual owned-purchase check can
-  // temporarily suppress free ad requests. Ordinary rewards never call the backend.
-  bool get adFree => active || _initialChecking || (checkingOwned && !_everVerified);
-  void _emit() {
-    if (_disposed) return;
-    _lastActive = active;
-    notifyListeners();
-  }
-  void tick() {
-    final wasActive = _lastActive;
-    final isActive = active;
-    if (wasActive && !isActive) {
-      status = 'Premium access ended or needs re-verification.';
-      // Ads become eligible immediately. A failed/slow renewal check must
-      // never hold an expired ad-free flag open.
-      _emit();
-    } else if (wasActive != isActive) {
-      _emit();
-    }
-    if (_disposed || !configured || _refreshing != null ||
-        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
-    final now = _nowMs;
-    // Refresh near expiry, plus one prompt recheck when access ends. No
-    // high-frequency polling or per-ad network verification.
-    if ((wasActive && !isActive) || (isActive && _validUntil - now <= 30000 &&
-        now - _lastExpiryRefresh >= 30000)) {
-      _lastExpiryRefresh = now;
-      unawaited(refresh());
-    }
-  }
+
   void start() {
-    if (!configured || _updates != null) return;
-    _updates = _store.purchaseStream.listen(_onPurchases, onError: (Object _) {
-      purchasing = false;
-      status = 'Google Play purchase connection unavailable.';
+    if (!configured || _periodic != null || _disposed) return;
+    _initialChecking = true;
+    _initialTimeout = Timer(const Duration(seconds: 4), () {
+      _initialChecking = false;
       _emit();
     });
-    _initialChecking = true;
     unawaited(refresh());
     _periodic = Timer.periodic(_refreshInterval, (_) {
       if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
@@ -135,105 +94,98 @@ class SubscriptionAccess extends ChangeNotifier {
       }
     });
   }
-  void _onPurchases(List<PurchaseDetails> purchases) {
-    for (final p in purchases.where((p) => p.productID == productId)) {
-      if (p.status == PurchaseStatus.pending) {
-        purchasing = false;
-        status = 'Payment pending. Premium starts only after confirmation.';
-        _emit();
-      } else if (p.status == PurchaseStatus.purchased || p.status == PurchaseStatus.restored) {
-        purchasing = false;
-        status = 'Verifying your subscription…';
-        _emit();
-        // Query the purchases owned by the current Play account; a local callback
-        // alone is not sufficient to unlock or acknowledge a purchase.
-        unawaited(refresh(again: true));
-        // Billing may need a moment to update queryPastPurchases after checkout.
-        unawaited(Future<void>.delayed(const Duration(seconds: 3), () {
-          if (!_disposed && !active) unawaited(refresh(again: true));
-        }));
-      } else {
-        purchasing = false;
-        status = p.status == PurchaseStatus.canceled ? 'Purchase cancelled.' : 'Purchase could not be completed.';
-        _emit();
-      }
+
+  Future<bool> _ensureSdk() {
+    if (!configured || _disposed) return Future.value(false);
+    return _setup ??= _configure();
+  }
+
+  Future<bool> _configure() async {
+    try {
+      await _syncDeviceClock();
+      if (_disposed) return false;
+      await Purchases.setLogLevel(LogLevel.error);
+      await Purchases.configure(PurchasesConfiguration(_apiKey)
+        ..entitlementVerificationMode = EntitlementVerificationMode.informational);
+      if (_disposed) return false;
+      _sdkReady = true;
+      Purchases.addCustomerInfoUpdateListener(_customerInfoUpdated);
+      return true;
+    } catch (_) {
+      status = 'Subscription service unavailable. Reopen the app to try again.';
+      return false;
     }
   }
 
-  Future<void> loadPlans() async {
-    if (!configured || loadingPlans || _disposed) return;
-    loadingPlans = true;
-    plans.clear();
+  void _customerInfoUpdated(CustomerInfo info) {
+    if (_disposed) return;
+    _apply(info);
     _emit();
-    try {
-      if (!await _store.isAvailable().timeout(const Duration(seconds: 5))) {
-        status = 'Google Play billing is unavailable.';
-        return;
-      }
-      final result = await _store.queryProductDetails({productId}).timeout(const Duration(seconds: 8));
-      if (result.error != null) {
-        status = 'Plans could not be loaded from Google Play.';
-        return;
-      }
-      for (final p in result.productDetails.whereType<GooglePlayProductDetails>()) {
-        final offers = p.productDetails.subscriptionOfferDetails;
-        final i = p.subscriptionIndex;
-        if (offers == null || i == null || i < 0 || i >= offers.length) continue;
-        final offer = offers[i];
-        if (offer.offerId == null && (offer.basePlanId == monthly || offer.basePlanId == yearly)) {
-          plans[offer.basePlanId] = p;
-        }
-      }
-      status = plans.isEmpty ? 'Subscription plans are not available on this Google Play account yet.' : null;
-    } catch (_) {
-      status = 'Plans could not be loaded. Try again.';
-    } finally {
-      loadingPlans = false;
-      _emit();
-    }
   }
 
-  Future<void> buy(String basePlan) async {
-    if (!configured || purchasing || active || checkingOwned || _disposed) return;
-    final p = plans[basePlan];
-    if (p == null) return;
-    purchasing = true;
-    status = 'Checking subscription service…';
-    _emit();
-    try {
-      // This preflight applies ONLY to paid checkout, never to ad requests.
-      final url = endpoint!.replace(path: '/health');
-      final response = await _request(url);
-      if (response?['ready'] != true) {
-        purchasing = false;
-        status = 'Subscription service unavailable. No payment was taken.';
-        _emit();
-        return;
-      }
-      final launched = await _store.buyNonConsumable(
-        purchaseParam: GooglePlayPurchaseParam(productDetails: p, offerToken: p.offerToken));
-      if (!launched) {
-        purchasing = false;
-        status = 'Google Play could not open checkout.';
-      } else if (purchasing) {
-        status = 'Complete the purchase in Google Play.';
-        _purchaseTimeout?.cancel();
-        _purchaseTimeout = Timer(const Duration(minutes: 2), () {
-          purchasing = false;
-          _emit();
-          unawaited(refresh());
-        });
-      }
+  static PremiumMembership? _verifiedMembership(CustomerInfo info) {
+    final e = info.entitlements.active[entitlementId];
+    if (e == null || !e.isActive || e.verification != VerificationResult.verified ||
+        e.store != Store.playStore) return null;
+    // Google Play subscription identifier plus base plan must match exactly.
+    final plan = e.productPlanIdentifier ??
+        (e.productIdentifier.startsWith('$productId:') ? e.productIdentifier.split(':').last : null);
+    if (e.productIdentifier != productId &&
+        e.productIdentifier != '$productId:$plan') return null;
+    if (plan != monthly && plan != yearly) return null;
+    final expiry = DateTime.tryParse(e.expirationDate ?? '');
+    if (expiry == null) return null; // No lifetime access in this app.
+    return PremiumMembership(planId: plan!, expiresAt: expiry.millisecondsSinceEpoch,
+        autoRenew: e.willRenew, gracePeriod: e.billingIssueDetectedAt != null);
+  }
+
+  bool _apply(CustomerInfo info) {
+    if (_disposed) return false;
+    if (info.entitlements.verification == VerificationResult.failed) {
+      _lease.revoke();
+      _membership = null;
+      status = 'Could not verify subscription. Please reconnect and restore purchases.';
+      return false;
+    }
+    // Do not grant new access based on unsigned or device-only offline data.
+    // A previously verified lease may continue until its original deadline.
+    if (info.entitlements.verification != VerificationResult.verified) return active;
+    final request = DateTime.tryParse(info.requestDate);
+    if (request == null) return active;
+    final member = _verifiedMembership(info);
+    if (!_lease.accept(requestMs: request.millisecondsSinceEpoch,
+        wallMs: DateTime.now().millisecondsSinceEpoch, elapsedMs: _nowMs,
+        expiresMs: member?.expiresAt)) return active;
+    _membership = member;
+    if (active) {
+      status = 'Premium subscription active.';
+    } else if (!purchasing) {
+      status = 'No active subscription found.';
+    }
+    return active;
+  }
+
+  void tick() {
+    final wasActive = _lastActive;
+    final isActive = active;
+    if (wasActive && !isActive) {
+      status = 'Premium access ended or needs re-verification.';
       _emit();
-    } catch (_) {
-      purchasing = false;
-      status = 'Could not open checkout. Try again.';
+    } else if (wasActive != isActive) {
       _emit();
+    }
+    if (_disposed || !configured || _refreshing != null || purchasing || checkingOwned ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
+    final now = _nowMs;
+    if ((wasActive && !isActive) || (isActive && _lease.remaining(now) <= 30000 &&
+        now - _lastExpiryRefresh >= 30000)) {
+      _lastExpiryRefresh = now;
+      unawaited(refresh());
     }
   }
 
   Future<void> refresh({bool again = false}) {
-    if (!configured || _disposed) return Future<void>.value();
+    if (!configured || _disposed || purchasing || (checkingOwned && _refreshing == null)) return Future.value();
     final current = _refreshing;
     if (current != null) {
       if (again) _again = true;
@@ -249,106 +201,140 @@ class SubscriptionAccess extends ChangeNotifier {
       }
     });
   }
+
   Future<void> _refresh() async {
+    checkingOwned = true;
+    _emit();
     try {
+      if (!await _ensureSdk().timeout(const Duration(seconds: 10))) return;
       await _syncDeviceClock();
       if (_disposed) return;
-      final addition = _store.getPlatformAddition<InAppPurchaseAndroidPlatformAddition>();
-      // A short local Play lookup before the first ad request avoids an ad flash
-      // for known paid subscribers. Free users never wait for our backend.
-      final result = await addition.queryPastPurchases().timeout(
-        Duration(seconds: _initialChecking ? 4 : 8));
-      if (result.error != null || _disposed) return;
-      final purchases = result.pastPurchases.where((p) => p.productID == productId &&
-          (p.status == PurchaseStatus.purchased || p.status == PurchaseStatus.restored)).toList();
-      if (purchases.isEmpty) {
-        _validUntil = 0;
-        _membership = null;
-        if (!purchasing) status = result.pastPurchases.any((p) =>
-          p.productID == productId && p.status == PurchaseStatus.pending)
-          ? 'Payment pending. Premium starts after confirmation.' : null;
-        _emit();
-        return;
-      }
-      checkingOwned = true;
-      _initialChecking = false;
-      _emit();
-      // Only Google-issued purchase tokens are sent, via TLS; never audio or settings.
-      var confirmed = 0;
-      PremiumMembership? confirmedMembership;
-      var unavailable = false;
-      for (final p in purchases) {
-        final token = p.verificationData.serverVerificationData;
-        if (token.isEmpty) continue;
-        final start = _nowMs;
-        final result = await _request(endpoint!, body: {'purchaseToken': token});
-        if (_disposed) return;
-        final remaining = result?['remainingMs'];
-        if (result?['active'] == false) continue;
-        final membership = PremiumMembership.fromServer(result);
-        if (result?['active'] != true || remaining is! int || remaining <= 0 ||
-            remaining > _maxLease.inMilliseconds || membership == null) {
-          unavailable = true;
-          continue;
-        }
-        final until = start + remaining;
-        if (until > confirmed || (until == confirmed &&
-            membership.expiresAt > (confirmedMembership?.expiresAt ?? 0))) {
-          confirmed = until;
-          confirmedMembership = membership;
-        }
-        // The backend acknowledges new verified purchases through the Play
-        // Developer API. No local callback/ack can grant entitlement.
-      }
-      if (confirmed > _nowMs && confirmedMembership != null) {
-        _validUntil = confirmed;
-        _membership = confirmedMembership;
-        _everVerified = true;
-        status = 'Premium subscription active.';
-        purchasing = false;
-        _purchaseTimeout?.cancel();
-      } else if (!unavailable) {
-        _validUntil = 0;
-        _membership = null;
-        status = 'No active subscription found.';
-      } else {
-        status = 'Could not verify subscription. Try Restore purchases again.';
-      }
+      await Purchases.invalidateCustomerInfoCache().timeout(const Duration(seconds: 5));
+      final info = await Purchases.getCustomerInfo().timeout(const Duration(seconds: 12));
+      _apply(info);
     } catch (_) {
-      status = 'Subscription check unavailable. Try again when connected.';
+      if (!_disposed) status = active
+          ? 'Subscription check unavailable. Last verified access is still active.'
+          : 'Subscription check unavailable. Reconnect and try Restore purchases.';
     } finally {
       checkingOwned = false;
       _initialChecking = false;
+      _initialTimeout?.cancel();
       _emit();
     }
   }
 
-  Future<Map<String, dynamic>?> _request(Uri url, {Map<String, dynamic>? body}) async {
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+  Future<void> loadPlans() async {
+    if (!configured || loadingPlans || _disposed) return;
+    loadingPlans = true;
+    _emit();
     try {
-      final request = await (body == null ? client.getUrl(url) : client.postUrl(url))
-          .timeout(const Duration(seconds: 6));
-      request.followRedirects = false;
-      if (body != null) {
-        request.headers.contentType = ContentType.json;
-        request.write(jsonEncode(body));
+      if (!await _ensureSdk().timeout(const Duration(seconds: 10))) return;
+      final offerings = await Purchases.getOfferings().timeout(const Duration(seconds: 12));
+      if (_disposed) return;
+      final updated = <String, SubscriptionPlan>{};
+      for (final p in offerings.current?.availablePackages ?? <Package>[]) {
+        final id = p.storeProduct.identifier;
+        String? plan;
+        if (id == '$productId:$monthly' && p.packageType == PackageType.monthly) plan = monthly;
+        if (id == '$productId:$yearly' && p.packageType == PackageType.annual) plan = yearly;
+        if (plan == null) continue;
+        // Purchase the actual auto-renewing base plan, not an automatically
+        // selected trial or discount whose terms are not shown in this UI.
+        for (final option in p.storeProduct.subscriptionOptions ?? <SubscriptionOption>[]) {
+          if (!option.isBasePlan || option.isPrepaid || option.storeProductId != id) continue;
+          final phase = option.fullPricePhase;
+          if (phase == null || phase.recurrenceMode != RecurrenceMode.infiniteRecurring) continue;
+          updated[plan] = SubscriptionPlan(option, phase.price.formatted);
+          break;
+        }
       }
-      final response = await request.close().timeout(const Duration(seconds: 18));
-      if (response.statusCode != 200) return null;
-      final data = await response.transform(utf8.decoder).join().timeout(const Duration(seconds: 3));
-      if (data.length > 4096) return null;
-      final parsed = jsonDecode(data);
-      return parsed is Map<String, dynamic> ? parsed : null;
+      plans..clear()..addAll(updated);
+      if (!active) status = plans.isEmpty
+          ? 'Subscription plans are not available yet. Check Google Play and try again.' : null;
     } catch (_) {
-      return null;
-    } finally { client.close(force: true); }
+      status = 'Plans could not be loaded. Try again.';
+    } finally {
+      loadingPlans = false;
+      _emit();
+    }
+  }
+
+  Future<void> buy(String basePlan) async {
+    if (!configured || purchasing || active || checkingOwned || _disposed) return;
+    final p = plans[basePlan];
+    if (p == null) return;
+    purchasing = true;
+    status = 'Opening Google Play checkout…';
+    _emit();
+    try {
+      if (!await _ensureSdk()) return;
+      if (_disposed) return;
+      // RevenueCat performs billing and server-side verification. Leave
+      // the checkout future untimed: it can legitimately take user time.
+      final result = await Purchases.purchase(PurchaseParams.subscriptionOption(p.option));
+      if (_disposed) return;
+      if (!_apply(result.customerInfo)) {
+        status = 'Payment received. Checking subscription…';
+        _emit();
+        for (final seconds in [2, 4, 6]) {
+          await Future<void>.delayed(Duration(seconds: seconds));
+          if (_disposed || active) break;
+          try {
+            await Purchases.invalidateCustomerInfoCache().timeout(const Duration(seconds: 5));
+            final info = await Purchases.getCustomerInfo().timeout(const Duration(seconds: 10));
+            if (_apply(info)) break;
+          } catch (_) {}
+        }
+        if (!_disposed && !active) {
+          status = 'Payment verification pending. Please try Restore purchases. Do not pay again.';
+        }
+      }
+    } on PlatformException catch (e) {
+      final error = PurchasesErrorHelper.getErrorCode(e);
+      status = error == PurchasesErrorCode.purchaseCancelledError ? 'Purchase cancelled.' :
+          error.name == 'paymentPendingError' ? 'Payment pending. Premium starts after confirmation.' :
+          'Purchase not confirmed. Try Restore purchases before paying again.';
+    } catch (_) {
+      status = 'Purchase not confirmed. Try Restore purchases before paying again.';
+    } finally {
+      purchasing = false;
+      _emit();
+    }
+  }
+
+  // Restore is user-initiated. Automatic resume/periodic refresh never
+  // invokes restorePurchases, which can trigger store account interaction.
+  Future<void> restore() async {
+    if (!configured || purchasing || checkingOwned || _disposed) return;
+    checkingOwned = true;
+    status = 'Restoring purchases…';
+    _emit();
+    try {
+      if (!await _ensureSdk().timeout(const Duration(seconds: 10))) return;
+      await _syncDeviceClock();
+      if (_disposed) return;
+      final info = await Purchases.restorePurchases();
+      if (_disposed) return;
+      if (!_apply(info)) {
+        await Purchases.invalidateCustomerInfoCache().timeout(const Duration(seconds: 5));
+        final refreshed = await Purchases.getCustomerInfo().timeout(const Duration(seconds: 12));
+        if (!_apply(refreshed)) status = 'No verified active subscription found.';
+      }
+      if (active) status = 'Purchases restored. Premium subscription active.';
+    } catch (_) {
+      status = 'Restore unavailable. Check your connection and Google Play account.';
+    } finally {
+      checkingOwned = false;
+      _emit();
+    }
   }
 
   @override void dispose() {
     _disposed = true;
     _periodic?.cancel();
-    _purchaseTimeout?.cancel();
-    unawaited(_updates?.cancel() ?? Future<void>.value());
+    _initialTimeout?.cancel();
+    if (_sdkReady) Purchases.removeCustomerInfoUpdateListener(_customerInfoUpdated);
     super.dispose();
   }
 }
@@ -760,8 +746,9 @@ class _SettingsSubscriptionPlansState extends State<SettingsSubscriptionPlans> {
             style: TextStyle(color: _muted, fontSize: 11, height: 1.35)),
           Wrap(alignment: WrapAlignment.center, spacing: 2, runSpacing: 0, children: [
             TextButton.icon(onPressed: working ? null : () {
-                unawaited(s.refresh(again: true));
-                unawaited(s.loadPlans());
+                unawaited(s.restore().whenComplete(() {
+                  if (!s.active) unawaited(s.loadPlans());
+                }));
               },
               style: TextButton.styleFrom(foregroundColor: _accent, disabledForegroundColor: _muted,
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),

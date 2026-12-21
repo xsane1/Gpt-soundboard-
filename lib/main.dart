@@ -545,7 +545,8 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   bool get premiumTimeValid => subscription.active || rewardTimeValid;
   bool get audioIdle => active.isEmpty && pending.isEmpty && !stopping &&
       !players.values.any((p) => p.playing);
-  bool get premiumActive => premiumTimeValid || (premiumSession && !audioIdle);
+  // Expiry blocks new premium playback without stopping a song already playing.
+  bool get premiumActive => premiumTimeValid;
   void refreshPremium() {
     if (!mounted) return;
     final preview = _effectPreviewSession;
@@ -554,7 +555,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       // until the dialog's normal close/rollback path restores the pad.
       _effectPreviewSession = null;
     }
-    final next = premiumTimeValid || (premiumSession && !audioIdle);
+    final next = premiumTimeValid;
     if (next != premiumSession && !editing) setState(() => premiumSession = next);
   }
   // Rebase a saved UTC expiry after reboot. A missing time signal is
@@ -593,7 +594,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
           premiumRestorePending = !rewardTimeValid;
           premiumAnchorPending = rewardTimeValid;
         }
-        premiumSession = premiumTimeValid || (premiumSession && !audioIdle);
+        premiumSession = premiumTimeValid;
       });
     } finally {
       _premiumRestoreInFlight = false;
@@ -739,7 +740,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     _syncPadBannerPermission();
     if (subscription.adFree) PremiumReward.clear();
     setState(() {
-      premiumSession = premiumTimeValid || (premiumSession && !audioIdle);
+      premiumSession = premiumTimeValid;
     });
   }
 

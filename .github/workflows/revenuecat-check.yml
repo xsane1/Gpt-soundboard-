@@ -1,0 +1,26 @@
+name: RevenueCat integration check
+on:
+  push:
+    branches: [premium-internal-test]
+    paths:
+      - 'lib/subscription*.dart'
+      - 'lib/main.dart'
+      - 'pubspec.yaml'
+      - 'scripts/subscription_lease_test.dart'
+      - '.github/workflows/revenuecat-check.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.ref_name == 'premium-internal-test'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.2'
+      - run: flutter pub get
+      - run: dart run scripts/subscription_lease_test.dart
+      - run: flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings

@@ -191,10 +191,10 @@ jobs:
           PLAY_KEY_PASSWORD: ${{ secrets.PLAY_KEY_PASSWORD }}
           ADMOB_BANNER_ID: ${{ vars.ADMOB_BANNER_ID || 'ca-app-pub-2773244009790944/4701194033' }}
           ADMOB_REWARDED_ID: ${{ vars.ADMOB_REWARDED_ID }}
-          SUBSCRIPTION_VERIFY_URL: ${{ vars.SUBSCRIPTION_VERIFY_URL }}
+          REVENUECAT_ANDROID_API_KEY: ${{ vars.REVENUECAT_ANDROID_API_KEY }}
         run: |
           [[ "$ADMOB_REWARDED_ID" == "ca-app-pub-2773244009790944/2346167439" ]] || { echo "::error::Unexpected rewarded ad unit"; exit 1; }
-          flutter build appbundle --release --no-pub --obfuscate --split-debug-info="$RUNNER_TEMP/soundboard-dart-symbols" --dart-define=USE_NEXT_GEN_SDK=true --build-number="$VERSION_CODE" --build-name=1.0.4 --dart-define=ADMOB_BANNER_ID=ca-app-pub-3940256099942544/6300978111 --dart-define="ADMOB_REWARDED_ID=$ADMOB_REWARDED_ID" --dart-define="SUBSCRIPTION_VERIFY_URL=$SUBSCRIPTION_VERIFY_URL"
+          flutter build appbundle --release --no-pub --obfuscate --split-debug-info="$RUNNER_TEMP/soundboard-dart-symbols" --dart-define=USE_NEXT_GEN_SDK=true --build-number="$VERSION_CODE" --build-name=1.0.4 --dart-define=ADMOB_BANNER_ID=ca-app-pub-3940256099942544/6300978111 --dart-define="ADMOB_REWARDED_ID=$ADMOB_REWARDED_ID" --dart-define="REVENUECAT_ANDROID_API_KEY=$REVENUECAT_ANDROID_API_KEY"
           aab=build/app/outputs/bundle/release/app-release.aab
           python3 scripts/check_native_alignment.py "$aab"
           jarsigner -verify "$aab"

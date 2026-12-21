@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Verify paid billing readiness before building
         env:
-          SUBSCRIPTION_VERIFY_URL: ${{ vars.SUBSCRIPTION_VERIFY_URL }}
+          REVENUECAT_ANDROID_API_KEY: ${{ vars.REVENUECAT_ANDROID_API_KEY }}
           KEYSTORE_BASE64: ${{ secrets.PLAY_KEYSTORE_BASE64 }}
           PLAY_KEYSTORE_PASSWORD: ${{ secrets.PLAY_KEYSTORE_PASSWORD }}
           PLAY_KEY_ALIAS: ${{ secrets.PLAY_KEY_ALIAS }}
@@ -30,29 +30,11 @@ jobs:
               exit 1
             fi
           done
-          python3 - <<'PY'
-          import json, os, urllib.parse, urllib.request
-          value = os.environ.get("SUBSCRIPTION_VERIFY_URL", "")
-          try:
-              endpoint = urllib.parse.urlsplit(value)
-              valid = (endpoint.scheme == "https" and endpoint.hostname and not endpoint.username
-                       and not endpoint.password and not endpoint.query and not endpoint.fragment
-                       and endpoint.path == "/v1/subscriptions/verify")
-          except ValueError:
-              valid = False
-          if not valid:
-              raise SystemExit("SUBSCRIPTION_VERIFY_URL missing or invalid; paid purchases are not enabled.")
-          health_url = urllib.parse.urlunsplit((endpoint.scheme, endpoint.netloc, "/health", "", ""))
-          try:
-              with urllib.request.urlopen(health_url, timeout=15) as response:
-                  result = json.loads(response.read(32768))
-                  ready = isinstance(result, dict) and result.get("ready") is True
-          except Exception:
-              raise SystemExit("Subscription service health check failed; payment testing is not ready.") from None
-          if not ready:
-              raise SystemExit("Subscription service reports not ready; do not start paid checkout.")
-          print("Subscription verifier configured and health endpoint reports ready. Play purchase validation still requires device testing.")
-          PY
+          if [[ ! "$REVENUECAT_ANDROID_API_KEY" =~ ^goog_[A-Za-z0-9_-]+$ ]]; then
+            echo "::error::Set Soundboard X's RevenueCat Android public SDK key in REVENUECAT_ANDROID_API_KEY before building a payment-test AAB."
+            exit 1
+          fi
+          echo "RevenueCat Android public SDK key configured. Store connection, products and real entitlement validation still require device testing."
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -210,7 +192,9 @@ jobs:
           grep -nE 'com.android.application|org.jetbrains.kotlin.android' android/settings.gradle.kts
           cat android/gradle/wrapper/gradle-wrapper.properties
       - name: Analyze
-        run: flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings
+        run: |
+          dart run scripts/subscription_lease_test.dart
+          flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings
       - name: Build signed Google Play App Bundle
         env:
           PLAY_KEYSTORE_PASSWORD: ${{ secrets.PLAY_KEYSTORE_PASSWORD }}
@@ -218,13 +202,13 @@ jobs:
           PLAY_KEY_PASSWORD: ${{ secrets.PLAY_KEY_PASSWORD }}
           ADMOB_BANNER_ID: ${{ vars.ADMOB_BANNER_ID || 'ca-app-pub-2773244009790944/4701194033' }}
           ADMOB_REWARDED_ID: ${{ vars.ADMOB_REWARDED_ID || 'ca-app-pub-2773244009790944/5894949063' }}
-          SUBSCRIPTION_VERIFY_URL: ${{ vars.SUBSCRIPTION_VERIFY_URL }}
+          REVENUECAT_ANDROID_API_KEY: ${{ vars.REVENUECAT_ANDROID_API_KEY }}
         run: |
           set -euo pipefail
           if [[ -n "$ADMOB_REWARDED_ID" ]]; then
             [[ "$ADMOB_REWARDED_ID" =~ ^ca-app-pub-[0-9]{16}/[0-9]{10}$ ]] && [[ "$ADMOB_REWARDED_ID" != ca-app-pub-3940256099942544/* ]] && [[ "$ADMOB_REWARDED_ID" != "$ADMOB_BANNER_ID" ]] || { echo "::error::Set a separate production rewarded ad unit ID"; exit 1; }
           fi
-          flutter build appbundle --release --no-pub --obfuscate --split-debug-info="$RUNNER_TEMP/soundboard-dart-symbols" --dart-define=USE_NEXT_GEN_SDK=true --build-number="$VERSION_CODE" --dart-define="ADMOB_BANNER_ID=$ADMOB_BANNER_ID" --dart-define="ADMOB_REWARDED_ID=$ADMOB_REWARDED_ID" --dart-define="SUBSCRIPTION_VERIFY_URL=$SUBSCRIPTION_VERIFY_URL"
+          flutter build appbundle --release --no-pub --obfuscate --split-debug-info="$RUNNER_TEMP/soundboard-dart-symbols" --dart-define=USE_NEXT_GEN_SDK=true --build-number="$VERSION_CODE" --dart-define="ADMOB_BANNER_ID=$ADMOB_BANNER_ID" --dart-define="ADMOB_REWARDED_ID=$ADMOB_REWARDED_ID" --dart-define="REVENUECAT_ANDROID_API_KEY=$REVENUECAT_ANDROID_API_KEY"
           aab=build/app/outputs/bundle/release/app-release.aab
           python3 scripts/check_native_alignment.py "$aab"
           jarsigner -verify "$aab"
