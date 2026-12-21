@@ -3430,7 +3430,8 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
           // ordinary reserved banner space returns before an ad request, so
           // subsequent banner callbacks never resize the playable pad grid.
           final reserveBanner = !subscription.active && Platform.isAndroid &&
-              viewport.maxHeight >= 440 && boardWidth >= (flight ? 348 : 340);
+              viewport.maxHeight >= _BankBannerPlacement.minViewportHeight &&
+              boardWidth >= (flight ? 348 : 340);
           final enableBanner = adsAllowed && remoteAdsEnabled && !subscription.adFree;
           final boardHeight = shortWindow ? minBoardHeight : viewport.maxHeight;
           final board = SizedBox(
@@ -3754,19 +3755,27 @@ class _BankBannerPlacement extends StatelessWidget {
   const _BankBannerPlacement({required this.enabled, required this.showAd});
   final bool enabled;
   final bool showAd;
+  // Non-interactive clearance shared by every board skin. Keep it fixed
+  // while an ad loads/fails, and omit the whole footer in short windows.
+  static const double gapAbove = 48;
+  static const double gapBelow = 24;
+  static const double adHeight = 50;
+  static const double footerHeight = gapAbove + adHeight + gapBelow;
+  // Preserve the previous minimum playable area (440 - 98 dp).
+  static const double minViewportHeight = 342 + footerHeight;
 
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      height: 98,
+      height: footerHeight,
       child: Column(
         children: [
-          const SizedBox(height: 32),
+          const SizedBox(height: gapAbove),
           // Start loading while the saved board is still initializing.
           // Do not attach the ad view until the board is ready.
           if (enabled) _BoardBanner(showAd: showAd)
-          else const SizedBox(height: 50),
-          const SizedBox(height: 16),
+          else const SizedBox(height: adHeight),
+          const SizedBox(height: gapBelow),
         ],
       ),
     );
