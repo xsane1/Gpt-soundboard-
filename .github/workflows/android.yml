@@ -180,6 +180,9 @@ jobs:
           mkdir -p "$RUNNER_TEMP/soundboard-eq-test"
           javac -d "$RUNNER_TEMP/soundboard-eq-test" scripts/SoundboardEqDsp.java scripts/SoundboardEqDspTest.java
           java -cp "$RUNNER_TEMP/soundboard-eq-test" com.ryanheise.just_audio.SoundboardEqDspTest
+          mkdir -p "$RUNNER_TEMP/soundboard-timer-test"
+          javac -d "$RUNNER_TEMP/soundboard-timer-test" scripts/SoundboardPremiumTimer.java scripts/SoundboardPremiumTimerTest.java
+          java -cp "$RUNNER_TEMP/soundboard-timer-test" com.soundboardx.SoundboardPremiumTimerTest
           grep -nE 'com.android.application|org.jetbrains.kotlin.android' android/settings.gradle.kts
           cat android/gradle/wrapper/gradle-wrapper.properties
       - name: Analyze

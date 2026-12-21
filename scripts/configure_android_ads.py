@@ -210,7 +210,7 @@ if firebase_json:
         raise RuntimeError("Cannot configure app Firebase Gradle plugin")
 else:
     print("Firebase config absent: existing consent-controlled ads remain enabled by default.")
-source += '\n\ndependencies {\n    implementation("androidx.core:core:1.17.0")\n    implementation(platform("com.google.firebase:firebase-bom:34.7.0"))\n    implementation("com.google.firebase:firebase-config")\n}\n'
+source += '\n\ndependencies {\n    implementation("androidx.core:core:1.17.0")\n    implementation(platform("com.google.firebase:firebase-bom:34.7.0"))\n    implementation("com.google.firebase:firebase-config")\n    implementation("com.google.android.gms:play-services-time:16.0.1")\n}\n'
 gradle.write_text(source)
 print("Android API 36, audio-only permissions, advertising and R8 configured.")
 
@@ -242,7 +242,8 @@ import io.flutter.plugin.common.EventChannel
 
 class MainActivity : FlutterActivity() {
     private val backup by lazy { SoundboardBackup(this) }
-    private val premiumAccess by lazy { SoundboardPremiumAccess(applicationContext) }
+    private val premiumAccessDelegate = lazy { SoundboardPremiumAccess(applicationContext) }
+    private val premiumAccess by premiumAccessDelegate
     private val audioLibrary by lazy { SoundboardAudioLibrary(this) }
     private val premiumEqs = mutableSetOf<Int>()
     private var remoteAdsChannel: EventChannel? = null
@@ -285,6 +286,7 @@ class MainActivity : FlutterActivity() {
         remoteAds?.close()
         remoteAdsChannel = null
         remoteAds = null
+        if (premiumAccessDelegate.isInitialized()) Thread { premiumAccess.close() }.start()
         super.cleanUpFlutterEngine(flutterEngine)
     }
 
@@ -338,6 +340,14 @@ class MainActivity : FlutterActivity() {
                         Thread {
                             val access = premiumAccess.read()
                             runOnUiThread { result.success(access) }
+                        }.start()
+                    }
+                    "preparePremiumTime" -> {
+                        val boot = call.argument<Number>("boot")?.toInt()
+                        if (boot == null) result.success(false)
+                        else Thread {
+                            val prepared = premiumAccess.prepare(boot)
+                            runOnUiThread { result.success(prepared) }
                         }.start()
                     }
                     "savePremiumAccess" -> {
@@ -461,3 +471,7 @@ activity.with_name("SoundboardRemoteAds.kt").write_text(remote_ads_source, encod
 
 access_source = Path("scripts/SoundboardPremiumAccess.kt").read_text(encoding="utf-8")
 activity.with_name("SoundboardPremiumAccess.kt").write_text(access_source, encoding="utf-8")
+timer_math = Path("android/app/src/main/java") / Path(PACKAGE_NAME.replace(".", "/")) / "SoundboardPremiumTimer.java"
+timer_math.parent.mkdir(parents=True, exist_ok=True)
+timer_math.write_text(Path("scripts/SoundboardPremiumTimer.java").read_text(encoding="utf-8"), encoding="utf-8")
+

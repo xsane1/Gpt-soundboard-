@@ -430,6 +430,10 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   bool rewardedEnabled = true;
   int premiumHours = 2, premiumExtendHours = 4, premiumUntil = 0;
   bool premiumExtended = false, premiumRewardBusy = false;
+  bool premiumRestorePending = false, premiumAnchorPending = false;
+  bool _premiumRestoreInFlight = false;
+  final _premiumRestoreClock = Stopwatch()..start();
+  int _premiumRestoreAfter = 0;
   bool premiumSession = false;
   int premiumSkin = 0;
   Timer? premiumTimer;
@@ -531,14 +535,64 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     final next = premiumTimeValid || (premiumSession && !audioIdle);
     if (next != premiumSession && !editing) setState(() => premiumSession = next);
   }
+  // Rebase a saved UTC expiry after reboot. A missing time signal is
+  // pending, NOT an expired grant: keep free audio usable and never ask
+  // the user to watch a replacement ad while restoration is pending.
+  Future<void> restorePremiumTimer({bool force = false}) async {
+    if (!Platform.isAndroid || !mounted || premiumRewardBusy || _premiumRestoreInFlight ||
+        (!force && _premiumRestoreClock.elapsedMilliseconds < _premiumRestoreAfter)) return;
+    _premiumRestoreInFlight = true;
+    _premiumRestoreAfter = _premiumRestoreClock.elapsedMilliseconds + 30000;
+    try {
+      final clockReady = await PremiumClock.sync();
+      final data = clockReady ? await PremiumAccessStore.read() : null;
+      if (!mounted || premiumRewardBusy) return;
+      setState(() {
+        final until = data?['until'];
+        if (data?['status'] == 'active' && until is int &&
+            data?['boot'] == PremiumClock.boot && until > PremiumClock.nowMs &&
+            until - PremiumClock.nowMs <= const Duration(hours: 48).inMilliseconds) {
+          premiumUntil = until;
+          premiumExtended = data?['extended'] == true;
+          premiumRestorePending = false;
+          premiumAnchorPending = data?['needsAnchor'] == true;
+        } else if (data?['status'] == 'none' ||
+            (data?['status'] == 'active' && until is int && until <= PremiumClock.nowMs)) {
+          premiumUntil = 0;
+          premiumExtended = false;
+          premiumRestorePending = false;
+          premiumAnchorPending = false;
+        } else {
+          // A temporary bridge/storage/time-signal error cannot erase
+          // access we already know is valid in this process.
+          premiumRestorePending = !rewardTimeValid;
+          premiumAnchorPending = rewardTimeValid;
+        }
+        premiumSession = premiumTimeValid || (premiumSession && !audioIdle);
+      });
+    } finally {
+      _premiumRestoreInFlight = false;
+    }
+  }
+
   Future<bool> storePremiumAccess(int until, bool extended) async {
     try {
       // Persist expiry and extension eligibility together, so a restart
       // cannot grant another extension to the same access period.
       if (!PremiumClock.available || until <= PremiumClock.nowMs) return false;
-      if (!await PremiumAccessStore.save(until, extended, PremiumClock.boot)) return false;
+      // Retry the same absolute deadline once after a transient write
+      // failure; a retry never grants additional hours.
+      final boot = PremiumClock.boot;
+      if (!await PremiumAccessStore.save(until, extended, boot) &&
+          !await PremiumAccessStore.save(until, extended, boot)) return false;
       if (!mounted) return false;
-      setState(() { premiumUntil = until; premiumExtended = extended; premiumSession = true; });
+      setState(() {
+        premiumUntil = until;
+        premiumExtended = extended;
+        premiumRestorePending = false;
+        premiumAnchorPending = false;
+        premiumSession = true;
+      });
       return true;
     } catch (_) { return false; }
   }
@@ -572,13 +626,20 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   }
 
   Future<DateTime?> extendPremium(int hours) async {
-    if (subscription.adFree || !await PremiumClock.sync() || !mounted || premiumRewardBusy || !rewardTimeValid || premiumExtended) return null;
+    if (!mounted || subscription.adFree || premiumRewardBusy || _premiumRestoreInFlight ||
+        !rewardTimeValid || premiumExtended) return null;
     if (!rewardedEnabled || !adsAllowed || !PremiumReward.available) {
       message('Rewarded ads are unavailable. Your existing access remains.'); return null;
     }
     premiumRewardBusy = true;
-    final previousUntil = premiumUntil;
     try {
+      if (!await PremiumClock.sync() || !mounted || !rewardTimeValid || premiumExtended) return null;
+      if (!await PremiumAccessStore.prepare(PremiumClock.boot)) {
+        if (mounted) message('Premium time could not be verified. Your existing access remains.');
+        return null;
+      }
+      if (!mounted || !rewardTimeValid || premiumExtended) return null;
+      final previousUntil = premiumUntil;
       bool allowed() => mounted && editing && !stopping &&
           rewardedEnabled && adsAllowed && !subscription.adFree && !premiumExtended && premiumUntil == previousUntil;
       final earned = await _watchPremiumReward(allowed);
@@ -624,43 +685,55 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   Future<bool?> unlockPremiumReward() async {
     if (!mounted || stopping) return false;
     if (premiumTimeValid) return true;
+    if (premiumRestorePending || _premiumRestoreInFlight) {
+      message('Your previous Premium access is being restored. No ad is needed.');
+      if (premiumRestorePending) unawaited(restorePremiumTimer(force: true));
+      return false;
+    }
     if (premiumRewardBusy || subscription.adFree) return false;
     if (!rewardedEnabled || !adsAllowed || !PremiumReward.available) {
       message('Rewarded ads are unavailable. Free tools remain available.');
       return false;
     }
-    if (!await PremiumClock.sync() || !mounted) {
-      if (mounted) message('Could not read the local premium timer.');
-      return false;
-    }
-    if (premiumTimeValid) return true;
-    bool allowed() => mounted && editing && !stopping && !rewardTimeValid &&
-        rewardedEnabled && adsAllowed && !subscription.adFree;
     premiumRewardBusy = true;
-    bool? earned;
     try {
-      earned = await _watchPremiumReward(allowed);
+      if (!await PremiumClock.sync() || !mounted) {
+        if (mounted) message('Could not read the local premium timer.');
+        return false;
+      }
+      if (premiumTimeValid) return true;
+      // Secure a trusted expiry anchor before showing an ad. A network
+      // outage during/after the ad cannot prevent the time calculation.
+      if (!await PremiumAccessStore.prepare(PremiumClock.boot)) {
+        if (mounted) message('Premium time could not be verified. Please try again when connected.');
+        return false;
+      }
+      if (!mounted) return false;
+      if (premiumTimeValid) return true;
+      bool allowed() => mounted && editing && !stopping && !rewardTimeValid &&
+          !premiumRestorePending && rewardedEnabled && adsAllowed && !subscription.adFree;
+      final earned = await _watchPremiumReward(allowed);
+      if (!mounted) return false;
+      if (premiumTimeValid) return true;
+      if (earned == null) return null;
+      if (!earned) {
+        message('Reward not earned or ad unavailable. Free tools remain available.');
+        return false;
+      }
+      if (!await PremiumClock.sync() || !mounted) {
+        if (mounted) message('Could not read the local premium timer.');
+        return false;
+      }
+      if (premiumTimeValid) return true;
+      final until = PremiumClock.nowMs + Duration(hours: premiumHours).inMilliseconds;
+      if (!await storePremiumAccess(until, false)) {
+        if (mounted) message('Could not save premium access.');
+        return false;
+      }
+      return true;
     } finally {
       premiumRewardBusy = false;
     }
-    if (!mounted) return false;
-    if (premiumTimeValid) return true;
-    if (earned == null) return null;
-    if (!earned) {
-      message('Reward not earned or ad unavailable. Free tools remain available.');
-      return false;
-    }
-    if (!await PremiumClock.sync() || !mounted) {
-      if (mounted) message('Could not read the local premium timer.');
-      return false;
-    }
-    if (premiumTimeValid) return true;
-    final until = PremiumClock.nowMs + Duration(hours: premiumHours).inMilliseconds;
-    if (!await storePremiumAccess(until, false)) {
-      if (mounted) message('Could not save premium access.');
-      return false;
-    }
-    return true;
   }
 
   // An already unlocked user goes straight to the tools page.
@@ -786,6 +859,10 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     premiumTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       subscription.tick();
       refreshPremium();
+      if ((premiumRestorePending || premiumAnchorPending) && ready &&
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+        unawaited(restorePremiumTimer());
+      }
     });
     if (Platform.isAndroid) {
       _remoteAdsSubscription = const EventChannel('soundboard/remote_ads')
@@ -819,7 +896,11 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       PaintingBinding.instance.imageCache.clear();
       _clearPrepared();
     } else if (state == AppLifecycleState.resumed) {
-      unawaited(PremiumClock.sync().then((_) { if (mounted) refreshPremium(); }));
+      unawaited(PremiumClock.sync().then((_) {
+        if (!mounted) return;
+        refreshPremium();
+        if (premiumRestorePending || premiumAnchorPending) unawaited(restorePremiumTimer());
+      }));
       unawaited(subscription.refresh());
       _scheduleWarm(soloPad);
     }
@@ -966,7 +1047,9 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         onDetails: () => Navigator.pop(sheetContext, 'subscription'));
     }
     final unlocked = rewardTimeValid;
-    final available = rewardedEnabled && adsAllowed && !subscription.adFree &&
+    final restoring = !unlocked && premiumRestorePending;
+    final available = !restoring && !_premiumRestoreInFlight &&
+        rewardedEnabled && adsAllowed && !subscription.adFree &&
         PremiumReward.available && !premiumRewardBusy;
     const gold = Color(0xffffdf55);
     const ink = Color(0xfff7f7f9);
@@ -985,14 +1068,17 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
             decoration: BoxDecoration(color: const Color(0xff42360d),
               borderRadius: BorderRadius.circular(10),
               border: Border.all(color: const Color(0xff6a541b))),
-            child: Icon(unlocked ? Icons.check_circle_outline_rounded : Icons.play_circle_outline_rounded,
+            child: Icon(unlocked ? Icons.check_circle_outline_rounded : restoring
+              ? Icons.restore_rounded : Icons.play_circle_outline_rounded,
               color: unlocked ? const Color(0xff9be3a5) : gold, size: 22)),
           const SizedBox(width: 10),
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(unlocked ? 'Temporary Premium Active' : 'Temporary Premium',
+            Text(unlocked ? 'Temporary Premium Active' : restoring
+              ? 'Restoring Premium Access' : 'Temporary Premium',
               style: const TextStyle(color: ink, fontSize: 16, fontWeight: FontWeight.w800)),
             const SizedBox(height: 3),
             Text(unlocked ? premiumRemaining(DateTime.fromMillisecondsSinceEpoch(premiumUntil))
+              : restoring ? 'Connect to the internet to restore your saved time. No new ad needed.'
               : '$premiumHours-hour access · Banner ads remain',
               style: const TextStyle(color: muted, fontSize: 12)),
           ])),
@@ -1001,7 +1087,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
           const SizedBox(height: 7),
           Text('Extend access by $premiumExtendHours hours with one optional ad.',
             style: const TextStyle(color: muted, fontSize: 11.5)),
-        ] else if (!unlocked && !available) ...[
+        ] else if (!unlocked && !restoring && !available) ...[
           const SizedBox(height: 7),
           const Text('Rewarded ads are currently unavailable.',
             style: TextStyle(color: muted, fontSize: 12)),
@@ -1009,10 +1095,10 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         const SizedBox(height: 10),
         Container(
           decoration: BoxDecoration(borderRadius: BorderRadius.circular(10),
-            gradient: unlocked || available ? const LinearGradient(
+            gradient: unlocked || available || restoring ? const LinearGradient(
               begin: Alignment.topLeft, end: Alignment.bottomRight,
               colors: [Color(0xfffff5b1), Color(0xffffd700), Color(0xffcba000), Color(0xffffe86a)],
-            ) : null, color: unlocked || available ? null : const Color(0xff34343a)),
+            ) : null, color: unlocked || available || restoring ? null : const Color(0xff34343a)),
           child: FilledButton.icon(
             style: FilledButton.styleFrom(backgroundColor: Colors.transparent,
               disabledBackgroundColor: Colors.transparent,
@@ -1020,11 +1106,14 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
               shadowColor: Colors.transparent, elevation: 0,
               minimumSize: const Size(0, 48), padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 9),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))),
-            onPressed: unlocked || available
-              ? () => Navigator.pop(sheetContext, unlocked ? 'premium-tools' : 'premium-reward')
-              : null,
-            icon: Icon(unlocked ? Icons.tune_rounded : Icons.play_arrow_rounded, size: 19),
-            label: Text(unlocked ? 'Open Premium Tools' : 'Watch Ad & Unlock',
+            onPressed: restoring
+              ? (_premiumRestoreInFlight ? null : () => unawaited(restorePremiumTimer(force: true)))
+              : unlocked || available
+                ? () => Navigator.pop(sheetContext, unlocked ? 'premium-tools' : 'premium-reward')
+                : null,
+            icon: Icon(unlocked ? Icons.tune_rounded : restoring ? Icons.refresh_rounded : Icons.play_arrow_rounded, size: 19),
+            label: Text(unlocked ? 'Open Premium Tools' : restoring
+              ? (_premiumRestoreInFlight ? 'Restoring…' : 'Retry Restore') : 'Watch Ad & Unlock',
               textAlign: TextAlign.center, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800))),
         ),
       ]),
@@ -1032,6 +1121,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   }
 
   bool _canPreloadPremium() => mounted && editing && !stopping && rewardedEnabled && adsAllowed && !subscription.adFree &&
+      !premiumRestorePending && !_premiumRestoreInFlight &&
       (!premiumTimeValid || !premiumExtended) && WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
 
   Future<void> openSetup() async {
@@ -1219,17 +1309,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       prefs = await SharedPreferences.getInstance();
       premiumUntil = 0;
       premiumExtended = false;
-      final trustedClock = await PremiumClock.sync();
-      // Restore only the local, boot-scoped reward timer. Old encrypted
-      // test grants use a different record; saved board settings are untouched.
-      final data = trustedClock ? await PremiumAccessStore.read() : null;
-      if (data != null && data['until'] is int &&
-          data['boot'] == PremiumClock.boot &&
-          (data['until'] as int) > PremiumClock.nowMs &&
-          (data['until'] as int) - PremiumClock.nowMs <= const Duration(hours: 48).inMilliseconds) {
-        premiumUntil = data['until'] as int;
-        premiumExtended = data['extended'] == true;
-      }
+      await restorePremiumTimer(force: true);
       premiumSession = premiumTimeValid;
       if (Platform.isAndroid) {
         try {

@@ -4,39 +4,64 @@ import android.content.Context
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.AtomicFile
+import com.google.android.gms.tasks.Task
+import com.google.android.gms.tasks.Tasks
+import com.google.android.gms.time.TrustedTime
+import com.google.android.gms.time.TrustedTimeClient
 import org.json.JSONObject
 import java.io.File
+import java.io.FileNotFoundException
+import java.util.concurrent.TimeUnit
 
-// Local reward timer only. No signature, debugger, Play Integrity, keystore,
-// server, or other anti-modding checks. Do not run this on the audio path.
+// Local rewarded access. Same-boot playback uses elapsedRealtime, and a
+// Google Play Services trusted UTC expiry permits recovery across reboots.
+// No adjustable wall clock, subscription server, or audio-path network call.
 internal class SoundboardPremiumAccess(private val context: Context) {
     private val record = AtomicFile(File(context.noBackupFilesDir, "premium-access-local-v1"))
-    private val maxDuration = 48L * 60 * 60 * 1000
+    private var timeClient: Task<TrustedTimeClient>? = null
+    private var anchor: Anchor? = null
+
+    private data class Anchor(val boot: Int, val elapsed: Long, val utc: Long)
+    private data class Snapshot(val boot: Int, val until: Long, val extended: Boolean,
+        val utcUntil: Long, val maxRemaining: Long)
 
     private fun bootCount(): Int = Settings.Global.getInt(context.contentResolver, "boot_count", -1)
 
-    @Synchronized
-    fun read(): Map<String, Any>? = try {
-        val boot = bootCount()
-        val now = SystemClock.elapsedRealtime()
-        val bytes = record.readFully()
-        if (bytes.size !in 1..2048) null
-        else {
-            val data = JSONObject(String(bytes, Charsets.UTF_8))
-            val until = data.getLong("until")
-            if (boot < 0 || data.getInt("boot") != boot || until <= now || until - now > maxDuration) null
-            else mapOf("until" to until, "extended" to data.getBoolean("extended"), "boot" to boot)
-        }
-    } catch (_: Exception) { null }
-
-    @Synchronized
-    fun save(until: Long, extended: Boolean, expectedBoot: Int): Boolean {
+    // Called only from a background MethodChannel worker, on reward preflight,
+    // legacy migration or actual reboot recovery. No client wall-clock fallback.
+    private fun trustedAnchor(boot: Int): Anchor? {
         return try {
-            val boot = bootCount()
-            val now = SystemClock.elapsedRealtime()
-            if (boot < 0 || boot != expectedBoot || until <= now || until - now > maxDuration) return false
-            val bytes = JSONObject().put("until", until).put("extended", extended).put("boot", boot)
-                .toString().toByteArray(Charsets.UTF_8)
+            val task = timeClient?.takeUnless { it.isComplete && !it.isSuccessful }
+                ?: TrustedTime.createClient(context.applicationContext).also { timeClient = it }
+            val client = Tasks.await(task, 1500, TimeUnit.MILLISECONDS)
+            repeat(5) { attempt ->
+                val utc = client.computeCurrentUnixEpochMillis()
+                if (utc != null && SoundboardPremiumTimer.validUtc(utc)) {
+                    val elapsed = SystemClock.elapsedRealtime()
+                    if (bootCount() != boot) return null
+                    return Anchor(boot, elapsed, utc)
+                }
+                if (attempt < 4) Thread.sleep(250)
+            }
+            null
+        } catch (_: Exception) { null }
+    }
+
+    private fun readRecord(): Snapshot? {
+        val bytes = try { record.readFully() } catch (_: FileNotFoundException) { return null }
+        if (bytes.size !in 1..2048) return null
+        return try {
+            val data = JSONObject(String(bytes, Charsets.UTF_8))
+            Snapshot(data.getInt("boot"), data.getLong("until"), data.getBoolean("extended"),
+                data.optLong("utcUntil", 0), data.optLong("maxRemaining", 0))
+        } catch (_: Exception) { null }
+    }
+
+    private fun writeRecord(value: Snapshot): Boolean {
+        val bytes = JSONObject().put("until", value.until).put("extended", value.extended)
+            .put("boot", value.boot).put("utcUntil", value.utcUntil)
+            .put("maxRemaining", value.maxRemaining).toString().toByteArray(Charsets.UTF_8)
+        return try {
             val stream = record.startWrite()
             try {
                 stream.write(bytes)
@@ -47,5 +72,97 @@ internal class SoundboardPremiumAccess(private val context: Context) {
                 false
             }
         } catch (_: Exception) { false }
+    }
+
+    private fun active(value: Snapshot, needsAnchor: Boolean = false): Map<String, Any> =
+        mapOf("status" to "active", "until" to value.until, "extended" to value.extended,
+            "boot" to value.boot, "needsAnchor" to needsAnchor)
+
+    private fun pending(): Map<String, Any> = mapOf("status" to "pending")
+    private fun none(): Map<String, Any> = mapOf("status" to "none")
+
+    @Synchronized
+    fun read(): Map<String, Any> {
+        return try {
+            val saved = readRecord() ?: return none()
+            val boot = bootCount()
+            if (boot < 0) return pending()
+            val now = SystemClock.elapsedRealtime()
+            if (saved.boot == boot) {
+                if (!SoundboardPremiumTimer.validRemaining(saved.until - now)) return none()
+                if (SoundboardPremiumTimer.validUtc(saved.utcUntil) &&
+                    SoundboardPremiumTimer.validRemaining(saved.maxRemaining)) return active(saved)
+                // Upgrade existing usable, boot-scoped grants without an ad.
+                val time = trustedAnchor(boot) ?: return active(saved, true)
+                val remaining = saved.until - time.elapsed
+                if (!SoundboardPremiumTimer.validRemaining(remaining)) return none()
+                val utcUntil = SoundboardPremiumTimer.trustedExpiry(time.utc, time.elapsed, saved.until)
+                if (utcUntil == 0L) return active(saved, true)
+                val migrated = saved.copy(utcUntil = utcUntil, maxRemaining = remaining)
+                return if (writeRecord(migrated)) active(migrated) else active(saved, true)
+            }
+            // A legacy record that already crossed a reboot has no UTC
+            // deadline to recover; never invent additional earned hours.
+            if (!SoundboardPremiumTimer.validUtc(saved.utcUntil) ||
+                !SoundboardPremiumTimer.validRemaining(saved.maxRemaining)) return none()
+            val time = trustedAnchor(boot) ?: return pending()
+            val until = SoundboardPremiumTimer.restore(saved.utcUntil, time.utc, time.elapsed, saved.maxRemaining)
+            if (until < 0) return pending()
+            if (until == 0L) {
+                record.delete()
+                return none()
+            }
+            val restored = saved.copy(boot = boot, until = until, maxRemaining = until - time.elapsed)
+            // Preserve the original UTC deadline and extension flag.
+            if (!writeRecord(restored)) return pending()
+            active(restored)
+        } catch (_: Exception) { pending() }
+    }
+
+    // Obtain an anchor BEFORE offering an ad, so an earned reward can be
+    // committed without relying on network availability after the ad closes.
+    @Synchronized
+    fun prepare(expectedBoot: Int): Boolean {
+        return try {
+            val boot = bootCount()
+            if (boot < 0 || boot != expectedBoot) return false
+            val now = SystemClock.elapsedRealtime()
+            val saved = readRecord()
+            if (saved != null && saved.boot != boot && SoundboardPremiumTimer.validUtc(saved.utcUntil) &&
+                SoundboardPremiumTimer.validRemaining(saved.maxRemaining)) return false
+            if (saved != null && saved.boot == boot &&
+                SoundboardPremiumTimer.validUtc(saved.utcUntil) &&
+                SoundboardPremiumTimer.validRemaining(saved.until - now)) {
+                val utc = saved.utcUntil - (saved.until - now)
+                if (!SoundboardPremiumTimer.validUtc(utc)) return false
+                anchor = Anchor(boot, now, utc)
+                return true
+            }
+            anchor = trustedAnchor(boot)
+            anchor != null
+        } catch (_: Exception) { false }
+    }
+
+    @Synchronized
+    fun save(until: Long, extended: Boolean, expectedBoot: Int): Boolean {
+        return try {
+            val boot = bootCount()
+            val now = SystemClock.elapsedRealtime()
+            val remaining = until - now
+            if (boot < 0 || boot != expectedBoot || !SoundboardPremiumTimer.validRemaining(remaining)) return false
+            val time = anchor?.takeIf { it.boot == boot && now >= it.elapsed } ?: return false
+            val utcNow = time.utc + (now - time.elapsed)
+            val utcUntil = SoundboardPremiumTimer.trustedExpiry(utcNow, now, until)
+            if (utcUntil == 0L) return false
+            writeRecord(Snapshot(boot, until, extended, utcUntil, remaining))
+        } catch (_: Exception) { false }
+    }
+
+    @Synchronized
+    fun close() {
+        val task = timeClient
+        timeClient = null
+        anchor = null
+        task?.addOnSuccessListener { client -> client.dispose() }
     }
 }

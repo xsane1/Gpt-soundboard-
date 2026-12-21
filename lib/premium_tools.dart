@@ -7,9 +7,9 @@ import 'package:flutter/services.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 import 'package:just_audio/just_audio.dart';
 
-// Premium expiry is expressed in Android elapsed-realtime milliseconds,
- // never in the adjustable wall-clock epoch. Same-boot force-close/reopen
- // preserves expiry; a reboot or untrusted boot identifier invalidates it.
+// In-process Premium expiry is expressed in Android elapsed-realtime
+// milliseconds, never the adjustable wall clock. The native record also
+// stores a trusted UTC expiry so it can be rebased after a phone reboot.
 class PremiumClock {
   static const _channel = MethodChannel('audioxpert/soundboard_support');
   static final _watch = Stopwatch();
@@ -34,15 +34,16 @@ class PremiumClock {
       final elapsed = value?['elapsed'];
       final id = value?['boot'];
       if (elapsed is! int || elapsed < 0 || id is! int || id < 0) {
-        available = false;
-        return false;
+        // A process cannot survive a reboot. Keep an existing same-boot
+        // anchor on transient bridge failures, but never invent one.
+        return available;
       }
       _anchor = boot == id ? math.max(nowMs, elapsed) : elapsed;
       boot = id;
       _watch..reset()..start();
       available = true;
       return true;
-    } catch (_) { available = false; return false; }
+    } catch (_) { return available; }
   }
 }
 
@@ -52,8 +53,15 @@ class PremiumAccessStore {
   static Future<Map<String, dynamic>?> read() async {
     try {
       return await _channel.invokeMapMethod<String, dynamic>('readPremiumAccess')
-          .timeout(const Duration(seconds: 2));
+          .timeout(const Duration(seconds: 6));
     } catch (_) { return null; }
+  }
+
+  static Future<bool> prepare(int boot) async {
+    try {
+      return await _channel.invokeMethod<bool>('preparePremiumTime', {'boot': boot})
+          .timeout(const Duration(seconds: 6)) == true;
+    } catch (_) { return false; }
   }
 
   static Future<bool> save(int until, bool extended, int boot) async {
