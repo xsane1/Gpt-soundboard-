@@ -397,6 +397,7 @@ class PremiumMembershipCard extends StatelessWidget {
   @override Widget build(BuildContext context) {
     final member = subscription.membership;
     if (member == null) return const SizedBox.shrink();
+    final palette = OrchidPalette.of(context);
     final localizations = MaterialLocalizations.of(context);
     final expiry = member.expiryLocal;
     final date = localizations.formatMediumDate(expiry);
@@ -427,8 +428,10 @@ class PremiumMembershipCard extends StatelessWidget {
       ],
       Container(
         padding: EdgeInsets.symmetric(horizontal: 13, vertical: compact ? 11 : 13),
-        decoration: BoxDecoration(color: _panel, borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: _line)),
+        decoration: compact
+          ? BoxDecoration(color: _panel, borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: _line))
+          : palette.panelDecoration(radius: 14),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           if (!compact) ...[
             const Text('Subscription details', style: TextStyle(color: _ink,
@@ -439,7 +442,8 @@ class PremiumMembershipCard extends StatelessWidget {
             label: member.autoRenew && !member.gracePeriod ? 'Current period ends' : 'Access valid until',
             value: '$date · $time'),
           if (!compact) ...[
-            const Padding(padding: EdgeInsets.symmetric(vertical: 10), child: Divider(color: _line, height: 1)),
+            Padding(padding: const EdgeInsets.symmetric(vertical: 10),
+              child: Divider(color: palette.line.withValues(alpha: .42), height: 1)),
             const _MembershipInfoRow(icon: Icons.account_balance_wallet_outlined,
               label: 'Billing', value: 'Google Play'),
           ],
@@ -598,8 +602,7 @@ class _MembershipBenefitTile extends StatelessWidget {
   final String title, description;
   @override Widget build(BuildContext context) => Container(
     padding: const EdgeInsets.all(11),
-    decoration: BoxDecoration(color: PremiumMembershipCard._panel,
-      border: Border.all(color: PremiumMembershipCard._line), borderRadius: BorderRadius.circular(13)),
+    decoration: OrchidPalette.of(context).panelDecoration(radius: 13),
     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Container(width: 34, height: 34, decoration: BoxDecoration(
         color: const Color(0xff292100), borderRadius: BorderRadius.circular(10)),
@@ -826,20 +829,22 @@ class SubscriptionDetailsDialog extends StatelessWidget {
           actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close'))],
         );
       }
+        final palette = OrchidPalette.of(context);
         return Dialog(
           insetPadding: const EdgeInsets.symmetric(horizontal: 13, vertical: 15),
-          backgroundColor: const Color(0xff080809),
+          backgroundColor: palette.surface,
           surfaceTintColor: Colors.transparent,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24),
-            side: const BorderSide(color: Color(0xff3c3207))),
-          child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 430),
+          clipBehavior: Clip.antiAlias,
+          shape: OrchidCopperShape(borderRadius: BorderRadius.circular(24),
+            side: BorderSide(color: palette.line, width: 1.3)),
+          child: OrchidSurface(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 430),
             child: SingleChildScrollView(padding: const EdgeInsets.fromLTRB(15, 12, 15, 10),
               child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 Row(children: [
                   const Expanded(child: Text('Your membership', style: TextStyle(
                     color: PremiumMembershipCard._ink, fontSize: 20, fontWeight: FontWeight.w800))),
                   IconButton(tooltip: 'Close', style: IconButton.styleFrom(
-                    backgroundColor: const Color(0xff232326), foregroundColor: PremiumMembershipCard._muted),
+                    backgroundColor: palette.panelAlt, foregroundColor: palette.muted),
                     onPressed: () => Navigator.pop(context), icon: const Icon(Icons.close, size: 21)),
                 ]),
                 const SizedBox(height: 12),
@@ -861,7 +866,7 @@ class SubscriptionDetailsDialog extends StatelessWidget {
                   const Padding(padding: EdgeInsets.fromLTRB(7, 0, 7, 7),
                     child: Text('Your last verified access is still active. Reconnect to refresh membership details.',
                       textAlign: TextAlign.center, style: TextStyle(color: PremiumMembershipCard._muted, fontSize: 12))),
-              ]))),
+              ])))),
         );
     });
   }
