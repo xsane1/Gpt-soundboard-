@@ -8,8 +8,8 @@ on:
 permissions:
   contents: read
 env:
-  VERSION_CODE: '24'
-  VERSION_NAME: '1.0.13'
+  VERSION_CODE: '25'
+  VERSION_NAME: '1.0.14'
 jobs:
   build:
     if: github.ref_name == 'premium-internal-test'
@@ -202,10 +202,16 @@ jobs:
           PLAY_KEY_ALIAS: ${{ secrets.PLAY_KEY_ALIAS }}
           PLAY_KEY_PASSWORD: ${{ secrets.PLAY_KEY_PASSWORD }}
           ADMOB_BANNER_ID: ${{ vars.ADMOB_BANNER_ID || 'ca-app-pub-2773244009790944/4701194033' }}
-          ADMOB_REWARDED_ID: ${{ vars.ADMOB_REWARDED_ID || 'ca-app-pub-2773244009790944/5894949063' }}
+          # Dashboard-confirmed Soundboard X rewarded unit. Do not let a stale repo variable override it.
+          ADMOB_REWARDED_ID: 'ca-app-pub-2773244009790944/5894949063'
+          REPO_REWARDED_ID: ${{ vars.ADMOB_REWARDED_ID }}
           REVENUECAT_ANDROID_API_KEY: ${{ vars.REVENUECAT_ANDROID_API_KEY }}
         run: |
           set -euo pipefail
+          if [[ -n "$REPO_REWARDED_ID" && "$REPO_REWARDED_ID" != "$ADMOB_REWARDED_ID" ]]; then
+            echo "::warning::Repository ADMOB_REWARDED_ID differs from the verified Soundboard X rewarded unit. Using the verified unit for this internal build."
+          fi
+          [[ "$ADMOB_REWARDED_ID" == 'ca-app-pub-2773244009790944/5894949063' ]] || { echo "::error::Unexpected Soundboard X rewarded ad unit"; exit 1; }
           if [[ -n "$ADMOB_REWARDED_ID" ]]; then
             [[ "$ADMOB_REWARDED_ID" =~ ^ca-app-pub-[0-9]{16}/[0-9]{10}$ ]] && [[ "$ADMOB_REWARDED_ID" != ca-app-pub-3940256099942544/* ]] && [[ "$ADMOB_REWARDED_ID" != "$ADMOB_BANNER_ID" ]] || { echo "::error::Set a separate production rewarded ad unit ID"; exit 1; }
           fi
@@ -213,14 +219,14 @@ jobs:
           aab=build/app/outputs/bundle/release/app-release.aab
           python3 scripts/check_native_alignment.py "$aab"
           jarsigner -verify "$aab"
-          cp "$aab" SoundboardX-Internal-v24-RewardDiagnostics.aab
+          cp "$aab" SoundboardX-Internal-v25-RewardIdFix.aab
           # Compare the AAB signer's certificate with the exported upload key.
           python3 - <<'PY'
           import hashlib, ssl, subprocess
           from pathlib import Path
           expected = ssl.PEM_cert_to_DER_cert(Path("upload_certificate.pem").read_text())
           output = subprocess.check_output(
-              ["keytool", "-printcert", "-rfc", "-jarfile", "SoundboardX-Internal-v24-RewardDiagnostics.aab"],
+              ["keytool", "-printcert", "-rfc", "-jarfile", "SoundboardX-Internal-v25-RewardIdFix.aab"],
               text=True,
           )
           begin = "-----BEGIN CERTIFICATE-----"
@@ -233,7 +239,7 @@ jobs:
           print("Verified AAB signer matches upload certificate.")
           PY
           printf 'Package: com.soundboardx\nVersion code: %s\nVersion name: %s\nCommit: %s\n' "$VERSION_CODE" "$VERSION_NAME" "$GITHUB_SHA" > release-info.txt
-          sha256sum SoundboardX-Internal-v24-RewardDiagnostics.aab >> release-info.txt
+          sha256sum SoundboardX-Internal-v25-RewardIdFix.aab >> release-info.txt
       - name: Verify Dart obfuscation symbols
         run: |
           set -euo pipefail
@@ -255,7 +261,7 @@ jobs:
           python3 - <<'PY'
           import zipfile
           from pathlib import Path
-          with zipfile.ZipFile("SoundboardX-Internal-v24-RewardDiagnostics.aab") as bundle:
+          with zipfile.ZipFile("SoundboardX-Internal-v25-RewardIdFix.aab") as bundle:
               entry = "BUNDLE-METADATA/com.android.tools.build.obfuscation/proguard.map"
               if entry not in bundle.namelist():
                   raise SystemExit("AAB is missing embedded R8 mapping")
@@ -266,9 +272,9 @@ jobs:
       - name: Upload internal-test AAB artifact (no Play publishing)
         uses: actions/upload-artifact@v4
         with:
-          name: SoundboardX-Internal-v24-RewardDiagnostics
+          name: SoundboardX-Internal-v25-RewardIdFix
           path: |
-            SoundboardX-Internal-v24-RewardDiagnostics.aab
+            SoundboardX-Internal-v25-RewardIdFix.aab
             mapping.txt
             upload_certificate.pem
             upload_certificate_fingerprints.txt
