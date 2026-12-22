@@ -1002,7 +1002,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         refreshPremium();
         if (premiumRestorePending || premiumAnchorPending) unawaited(restorePremiumTimer());
       }));
-      unawaited(subscription.refresh());
+      unawaited(subscription.refresh(silent: true));
       _warmAdSdk();
       _scheduleWarm(soloPad);
     }

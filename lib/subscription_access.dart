@@ -44,7 +44,10 @@ class SubscriptionAccess extends ChangeNotifier {
   int _clockAnchor = 0, _lastExpiryRefresh = -60000;
   bool _nativeClockReady = false, _sdkReady = false, _disposed = false;
   bool _lastActive = false, _initialChecking = false, _again = false;
+  bool _backgroundRefresh = false;
   bool loadingPlans = false, checkingOwned = false, purchasing = false;
+  // Keep the verification lock, but don't show progress for routine checks.
+  bool get checkingOwnedVisibly => checkingOwned && !_backgroundRefresh;
   String? status;
 
   bool get configured => Platform.isAndroid && RegExp(r'^goog_[A-Za-z0-9_-]+$').hasMatch(_apiKey);
@@ -90,7 +93,7 @@ class SubscriptionAccess extends ChangeNotifier {
     unawaited(refresh());
     _periodic = Timer.periodic(_refreshInterval, (_) {
       if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
-        unawaited(refresh());
+        unawaited(refresh(silent: true));
       }
     });
   }
@@ -119,7 +122,7 @@ class SubscriptionAccess extends ChangeNotifier {
 
   void _customerInfoUpdated(CustomerInfo info) {
     if (_disposed) return;
-    _apply(info);
+    _apply(info, quiet: _backgroundRefresh);
     _emit();
   }
 
@@ -139,8 +142,9 @@ class SubscriptionAccess extends ChangeNotifier {
         autoRenew: e.willRenew, gracePeriod: e.billingIssueDetectedAt != null);
   }
 
-  bool _apply(CustomerInfo info) {
+  bool _apply(CustomerInfo info, {bool quiet = false}) {
     if (_disposed) return false;
+    final wasActive = active;
     if (info.entitlements.verification == VerificationResult.failed) {
       _lease.revoke();
       _membership = null;
@@ -157,9 +161,16 @@ class SubscriptionAccess extends ChangeNotifier {
         wallMs: DateTime.now().millisecondsSinceEpoch, elapsedMs: _nowMs,
         expiresMs: member?.expiresAt)) return active;
     _membership = member;
+    // A successful verified check can clear an earlier verification error,
+    // but leave unrelated purchase/restore feedback alone during quiet checks.
+    final previousVerificationError =
+        (status?.startsWith('Subscription check unavailable.') ?? false) ||
+        (status?.startsWith('Could not verify subscription.') ?? false);
     if (active) {
-      status = 'Premium subscription active.';
-    } else if (!purchasing) {
+      if (!quiet || !wasActive || previousVerificationError) {
+        status = 'Premium subscription active.';
+      }
+    } else if (!purchasing && (!quiet || wasActive || previousVerificationError)) {
       status = 'No active subscription found.';
     }
     return active;
@@ -180,18 +191,25 @@ class SubscriptionAccess extends ChangeNotifier {
     if ((wasActive && !isActive) || (isActive && _lease.remaining(now) <= 30000 &&
         now - _lastExpiryRefresh >= 30000)) {
       _lastExpiryRefresh = now;
-      unawaited(refresh());
+      unawaited(refresh(silent: true));
     }
   }
 
-  Future<void> refresh({bool again = false}) {
+  Future<void> refresh({bool again = false, bool silent = false}) {
     if (!configured || _disposed || purchasing || (checkingOwned && _refreshing == null)) return Future.value();
     final current = _refreshing;
     if (current != null) {
-      if (again) _again = true;
+      if (again) {
+        _again = true;
+        // An explicit refresh may show progress even if it joins a silent check.
+        if (!silent && _backgroundRefresh) {
+          _backgroundRefresh = false;
+          _emit();
+        }
+      }
       return current;
     }
-    final task = _refresh();
+    final task = _refresh(silent: silent);
     _refreshing = task;
     return task.whenComplete(() {
       _refreshing = null;
@@ -202,22 +220,24 @@ class SubscriptionAccess extends ChangeNotifier {
     });
   }
 
-  Future<void> _refresh() async {
+  Future<void> _refresh({required bool silent}) async {
     checkingOwned = true;
-    _emit();
+    _backgroundRefresh = silent;
+    if (!silent) _emit();
     try {
       if (!await _ensureSdk().timeout(const Duration(seconds: 10))) return;
       await _syncDeviceClock();
       if (_disposed) return;
       await Purchases.invalidateCustomerInfoCache().timeout(const Duration(seconds: 5));
       final info = await Purchases.getCustomerInfo().timeout(const Duration(seconds: 12));
-      _apply(info);
+      _apply(info, quiet: _backgroundRefresh);
     } catch (_) {
-      if (!_disposed) status = active
+      if (!_disposed && !_backgroundRefresh) status = active
           ? 'Subscription check unavailable. Last verified access is still active.'
           : 'Subscription check unavailable. Reconnect and try Restore purchases.';
     } finally {
       checkingOwned = false;
+      _backgroundRefresh = false;
       _initialChecking = false;
       _initialTimeout?.cancel();
       _emit();
@@ -260,7 +280,22 @@ class SubscriptionAccess extends ChangeNotifier {
     }
   }
 
+  // A user may tap a purchase/restore button while a quiet refresh is
+  // running. Join that check first, without racing billing or opening a
+  // checkout after the app has lost focus again.
+  Future<bool> _finishBackgroundRefresh() async {
+    final current = _refreshing;
+    if (!_backgroundRefresh || current == null) return false;
+    _backgroundRefresh = false;
+    _emit();
+    await current;
+    return !_disposed &&
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+  }
+
   Future<void> buy(String basePlan) async {
+    if (!configured || purchasing || active || _disposed) return;
+    if (checkingOwned && !await _finishBackgroundRefresh()) return;
     if (!configured || purchasing || active || checkingOwned || _disposed) return;
     final p = plans[basePlan];
     if (p == null) return;
@@ -306,6 +341,8 @@ class SubscriptionAccess extends ChangeNotifier {
   // Restore is user-initiated. Automatic resume/periodic refresh never
   // invokes restorePurchases, which can trigger store account interaction.
   Future<void> restore() async {
+    if (!configured || purchasing || _disposed) return;
+    if (checkingOwned && !await _finishBackgroundRefresh()) return;
     if (!configured || purchasing || checkingOwned || _disposed) return;
     checkingOwned = true;
     status = 'Restoring purchases…';
@@ -649,7 +686,7 @@ class _SettingsSubscriptionPlansState extends State<SettingsSubscriptionPlans> {
     final s = widget.subscription;
     final plan = s.plans[id];
     final enabled = s.configured && plan != null && !s.active &&
-        !s.loadingPlans && !s.checkingOwned && !s.purchasing;
+        !s.loadingPlans && !s.checkingOwnedVisibly && !s.purchasing;
     final yearly = id == SubscriptionAccess.yearly;
     final accent = yearly ? const Color(0xff66348b) : const Color(0xff294b83);
     final border = yearly ? const Color(0xffb49bcf) : const Color(0xff97add0);
@@ -707,7 +744,7 @@ class _SettingsSubscriptionPlansState extends State<SettingsSubscriptionPlans> {
 
   @override Widget build(BuildContext context) {
     final s = widget.subscription;
-    final working = s.loadingPlans || s.checkingOwned || s.purchasing;
+    final working = s.loadingPlans || s.checkingOwnedVisibly || s.purchasing;
     return Container(
       padding: const EdgeInsets.all(13),
       decoration: BoxDecoration(
@@ -811,15 +848,15 @@ class SubscriptionDetailsDialog extends StatelessWidget {
                   onDetails: onManage, detailsLabel: 'Manage subscription'),
                 const SizedBox(height: 8),
                 Wrap(alignment: WrapAlignment.center, spacing: 8, runSpacing: 0, children: [
-                  TextButton.icon(onPressed: s.checkingOwned ? null : () => unawaited(s.refresh(again: true)),
+                  TextButton.icon(onPressed: s.checkingOwnedVisibly ? null : () => unawaited(s.refresh(again: true)),
                     style: TextButton.styleFrom(foregroundColor: PremiumMembershipCard._muted,
                       disabledForegroundColor: const Color(0xff7c7c83)),
-                    icon: s.checkingOwned ? const SizedBox(width: 15, height: 15,
+                    icon: s.checkingOwnedVisibly ? const SizedBox(width: 15, height: 15,
                       child: CircularProgressIndicator(strokeWidth: 2, color: PremiumMembershipCard._gold))
                       : const Icon(Icons.refresh, size: 17),
                     label: const Text('Refresh membership')),
                 ]),
-                if (!s.checkingOwned && s.status != null &&
+                if (!s.checkingOwnedVisibly && s.status != null &&
                     (s.status!.contains('unavailable') || s.status!.contains('Could not verify')))
                   const Padding(padding: EdgeInsets.fromLTRB(7, 0, 7, 7),
                     child: Text('Your last verified access is still active. Reconnect to refresh membership details.',
