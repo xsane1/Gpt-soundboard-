@@ -22,6 +22,7 @@ import 'studio_console.dart';
 import 'percussion_deck.dart';
 import 'orchid_ui.dart';
 import 'ad_delivery.dart';
+import 'ad_diagnostics.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -1324,6 +1325,9 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                       'Privacy choices', null, 'choices'),
                   setupRow(sheetContext, Icons.shield_outlined, const Color(0xff427f97),
                     'Privacy Policy', null, 'privacy'),
+                  if (AdDiagnostics.enabled)
+                    setupRow(sheetContext, Icons.analytics_outlined, const Color(0xff5c4489),
+                      'Ad Diagnostics', 'Internal testing · mediation status', 'ad-diagnostics'),
                 ]),
               ),
             ),
@@ -1374,6 +1378,8 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         await restoreBackup();
       } else if (action == 'privacy') {
         await showPrivacyPolicy();
+      } else if (AdDiagnostics.enabled && action == 'ad-diagnostics') {
+        await AdDiagnostics.show(context);
       } else if (action == 'choices') {
         if (!Platform.isAndroid) return;
         setState(() => adsAllowed = false);
@@ -4264,6 +4270,7 @@ class _PadEditorBannerState extends State<_PadEditorBanner> with WidgetsBindingO
   void _failed(BannerAd? banner, Object error) {
     if (!mounted || (banner != null && !identical(_banner, banner))) return;
     debugPrint('Soundboard banner load failed: $error');
+    if (AdDiagnostics.enabled) AdDiagnostics.failed('Banner', error);
     _loadTimeout?.cancel();
     _loadTimeout = null;
     unawaited(AdDelivery.banner.failed());
@@ -4286,6 +4293,7 @@ class _PadEditorBannerState extends State<_PadEditorBanner> with WidgetsBindingO
       if (!await ConsentInformation.instance.canRequestAds() || !_eligible) return;
       if (!await AdDelivery.banner.reserve() || !_eligible) return;
       requested = true;
+      if (AdDiagnostics.enabled) AdDiagnostics.event('Banner', 'Request started');
       final banner = BannerAd(
         adUnitId: _productionBannerId.isNotEmpty ? _productionBannerId : _testBannerId,
         size: AdSize.banner,
@@ -4293,6 +4301,7 @@ class _PadEditorBannerState extends State<_PadEditorBanner> with WidgetsBindingO
         listener: BannerAdListener(
           onAdLoaded: (ad) {
             if (!mounted || !identical(_banner, ad)) return;
+            if (AdDiagnostics.enabled) AdDiagnostics.loaded('Banner', ad.responseInfo);
             _loadTimeout?.cancel();
             _loadTimeout = null;
             // A later editor entry may not request again immediately after

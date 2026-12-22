@@ -1,1 +1,1 @@
-Signed AAB requested for Google Play Internal Testing: version code 21, version name 1.0.11. Verify Unity Ads and Liftoff Monetize mediation adapters compile with GMA Next-Gen; no production publishing.
+Signed AAB for Google Play Internal Testing: 1.0.11+22. Passive, opt-in build-time Ad Diagnostics only. Do not promote this diagnostic bundle to production.

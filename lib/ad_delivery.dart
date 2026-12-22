@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'ad_diagnostics.dart';
 
 // One request budget per ad FORMAT for this installation, not per page.
 // Android's monotonic elapsed time survives force-close. After a reboot,
@@ -94,12 +95,15 @@ class AdDelivery {
     try {
       if (!await ConsentInformation.instance.canRequestAds()) return false;
       final task = _initialization ??= MobileAds.instance.initialize();
-      await task.timeout(const Duration(seconds: 10));
+      final status = await task.timeout(const Duration(seconds: 10));
+      if (AdDiagnostics.enabled) AdDiagnostics.initialized(status);
       return true;
     } on TimeoutException {
+      if (AdDiagnostics.enabled) AdDiagnostics.initializationIssue('SDK initialization timed out; may still complete');
       // The SDK may still finish; don't restart initialization in parallel.
       return false;
     } catch (_) {
+      if (AdDiagnostics.enabled) AdDiagnostics.initializationIssue('SDK initialization failed');
       _initialization = null;
       return false;
     }
