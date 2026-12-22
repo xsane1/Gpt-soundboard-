@@ -993,9 +993,13 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       // A pending load must not pop up an ad after the user leaves the app.
       // An already showing ad still delivers its real reward callback.
       PremiumReward.cancelPendingShow();
+      // Only an unused cached rewarded ad is cleared. A shown ad lives in
+      // its own watch session until dismissal and still earns its reward.
+      PremiumReward.clear();
       // Release unused decoded images without affecting active audio or saved banks.
       PaintingBinding.instance.imageCache.clear();
       _clearPrepared();
+      _releaseIdlePlayers();
     } else if (state == AppLifecycleState.resumed) {
       unawaited(PremiumClock.sync().then((_) {
         if (!mounted) return;
@@ -1012,6 +1016,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   void didHaveMemoryPressure() {
     PremiumReward.clear();
     _clearPrepared();
+    _releaseIdlePlayers(memoryPressure: true);
     PaintingBinding.instance.imageCache.clear();
     // These are derived metadata only. Do not interrupt playback or an import
     // that is comparing files while the device is under memory pressure.
@@ -2484,6 +2489,31 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     } catch (_) {}
   }
 
+  bool _idleCleanupQueued = false;
+  bool get _boardHidden {
+    final state = WidgetsBinding.instance.lifecycleState;
+    return state == AppLifecycleState.hidden || state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached;
+  }
+
+  // Dispose only unused, non-playing board decoders. Never interrupt an
+  // active pad, pending tap, preview or import; serialize with playback.
+  void _releaseIdlePlayers({bool memoryPressure = false}) {
+    if (_idleCleanupQueued || players.isEmpty || editing || stopping) return;
+    _idleCleanupQueued = true;
+    unawaited(enqueuePlayback(() async {
+      if (!mounted || editing || stopping || (!memoryPressure && !_boardHidden)) return;
+      for (final entry in players.entries.toList()) {
+        if (!mounted || editing || stopping || (!memoryPressure && !_boardHidden)) break;
+        final index = entry.key, player = entry.value;
+        if (!identical(players[index], player) || player.playing ||
+            active.contains(index) || pending.containsKey(index) ||
+            playTickets.containsKey(index) || _effectPreviewSession?.index == index) continue;
+        await halt(index);
+      }
+    }).catchError((Object _) {}).whenComplete(() { _idleCleanupQueued = false; }));
+  }
+
   Future<void> enqueuePlayback(Future<void> Function() command) {
     playbackQueue = playbackQueue.catchError((Object _) {}).then((_) async {
       if (mounted) await command();
@@ -2573,7 +2603,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       // Retain only the last Solo player while it is the selected pad.
       // Pause and rewind so the next tap can reuse the existing decoder.
       if (!mix && soloPad == index && index ~/ padsPerBank == currentBankId &&
-          !editing && !stopping && loaded[index] == pads[index]?.file) {
+          !editing && !stopping && !_boardHidden && loaded[index] == pads[index]?.file) {
         playTickets.remove(index);
         if (mounted && active.contains(index)) setState(() => active.remove(index));
         try {
@@ -4214,7 +4244,7 @@ class _PadEditorBannerState extends State<_PadEditorBanner> with WidgetsBindingO
   static const _testBannerId = 'ca-app-pub-3940256099942544/6300978111';
   BannerAd? _banner;
   bool _loaded = false;
-  bool _scheduling = false, _attemptedThisVisit = false;
+  bool _scheduling = false, _attemptedThisVisit = false, _resumePending = false;
   Timer? _retry, _loadTimeout;
 
   bool get _foreground => WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
@@ -4232,12 +4262,61 @@ class _PadEditorBannerState extends State<_PadEditorBanner> with WidgetsBindingO
     if (state != AppLifecycleState.resumed) {
       _retry?.cancel();
       _retry = null;
+      // Inactive alone can be a notification shade or temporary overlay.
+      // Drop the ad only when the app is actually no longer visible.
+      if (state == AppLifecycleState.hidden || state == AppLifecycleState.paused ||
+          state == AppLifecycleState.detached) {
+        _resumePending = false;
+        _releaseBanner();
+      }
     } else if (_banner == null) {
       // A later eligible visit may retry, but the stored gate always applies.
       _attemptedThisVisit = false;
-      unawaited(_schedule());
+      if (_scheduling) {
+        _resumePending = true;
+      } else {
+        unawaited(_schedule());
+      }
     }
     if (mounted) setState(() {});
+  }
+
+  @override
+  void didHaveMemoryPressure() {
+    // Retain a visible ad in the foreground, but free unused hidden ads.
+    final state = WidgetsBinding.instance.lifecycleState;
+    if (state != AppLifecycleState.hidden && state != AppLifecycleState.paused &&
+        state != AppLifecycleState.detached) return;
+    _releaseBanner();
+    if (mounted) setState(() {});
+  }
+
+  void _releaseBanner() {
+    _loadTimeout?.cancel();
+    _loadTimeout = null;
+    final banner = _banner;
+    final wasLoaded = _loaded;
+    _banner = null;
+    _loaded = false;
+    if (banner == null) return;
+    if (!wasLoaded) {
+      unawaited(banner.dispose().catchError((Object _) {}));
+      return;
+    }
+    // Remove AdWidget before disposal when a frame is available. A hidden
+    // Flutter view may stop drawing, so also release after a short fallback
+    // rather than keeping the native ad alive for the entire background stay.
+    BannerAd? retired = banner;
+    Timer? fallback;
+    void release() {
+      final ad = retired;
+      if (ad == null) return;
+      retired = null;
+      fallback?.cancel();
+      unawaited(ad.dispose().catchError((Object _) {}));
+    }
+    fallback = Timer(const Duration(milliseconds: 250), release);
+    WidgetsBinding.instance.addPostFrameCallback((_) => release());
   }
 
   Future<void> _schedule() async {
@@ -4258,6 +4337,10 @@ class _PadEditorBannerState extends State<_PadEditorBanner> with WidgetsBindingO
       await _load();
     } finally {
       _scheduling = false;
+      if (_resumePending) {
+        _resumePending = false;
+        if (_eligible && _banner == null) unawaited(_schedule());
+      }
     }
   }
 
@@ -4280,6 +4363,7 @@ class _PadEditorBannerState extends State<_PadEditorBanner> with WidgetsBindingO
   Future<void> _load() async {
     if (!_eligible || _banner != null) return;
     bool requested = false;
+    BannerAd? requestedBanner;
     try {
       if (!await ConsentInformation.instance.canRequestAds() || !_eligible) return;
       if (!await AdDelivery.initialize() || !_eligible) return;
@@ -4305,6 +4389,7 @@ class _PadEditorBannerState extends State<_PadEditorBanner> with WidgetsBindingO
           },
         ),
       );
+      requestedBanner = banner;
       _banner = banner;
       _loadTimeout = Timer(const Duration(seconds: 15), () {
         if (mounted && identical(_banner, banner) && !_loaded) {
@@ -4313,10 +4398,11 @@ class _PadEditorBannerState extends State<_PadEditorBanner> with WidgetsBindingO
       });
       await banner.load().timeout(const Duration(seconds: 15));
     } catch (error) {
-      if (mounted && requested && _banner != null) _failed(_banner, error);
-      else if (requested && mounted && _loadTimeout != null) {
-        _loadTimeout?.cancel();
-        _loadTimeout = null;
+      // Ignore callbacks from an ad intentionally released on backgrounding.
+      // A cancelled load must not damage the persisted request cooldown.
+      if (mounted && requestedBanner != null && identical(_banner, requestedBanner)) {
+        _failed(requestedBanner, error);
+      } else if (requested && requestedBanner == null && mounted) {
         unawaited(AdDelivery.banner.failed());
       }
     }
@@ -4326,10 +4412,8 @@ class _PadEditorBannerState extends State<_PadEditorBanner> with WidgetsBindingO
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _retry?.cancel();
-    _loadTimeout?.cancel();
-    final banner = _banner;
-    _banner = null;
-    if (banner != null) unawaited(banner.dispose());
+    _resumePending = false;
+    _releaseBanner();
     super.dispose();
   }
 
@@ -4338,7 +4422,7 @@ class _PadEditorBannerState extends State<_PadEditorBanner> with WidgetsBindingO
     final banner = _banner;
     return SizedBox(height: _PadEditorBannerHeader.adHeight, child: Center(
       child: _eligible && widget.visible() && _loaded && banner != null
-        ? SizedBox(width: 320, height: _PadEditorBannerHeader.adHeight, child: AdWidget(ad: banner))
+        ? SizedBox(width: 320, height: _PadEditorBannerHeader.adHeight, child: AdWidget(key: ObjectKey(banner), ad: banner))
         : const SizedBox.shrink(),
     ));
   }

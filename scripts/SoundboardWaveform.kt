@@ -20,8 +20,17 @@ object SoundboardWaveform {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Waveform>?): Boolean =
             size > 4
     }
+    private var cacheGeneration = 0L
+
+    // The waveform is derived from the original audio file. Dropping these
+    // cached envelopes cannot change a saved pad, trim range or playback.
+    fun clearCache() = synchronized(cache) {
+        cacheGeneration++
+        cache.clear()
+    }
 
     fun read(activity: Activity, path: String?, result: MethodChannel.Result) {
+        val generation = synchronized(cache) { cacheGeneration }
         // Wait for an in-flight meter read off the UI thread.
         Thread {
             var acquired = false
@@ -38,7 +47,10 @@ object SoundboardWaveform {
                     }
                     acquired = true
                     (synchronized(cache) { cache[key] } ?: decode(file.path)).also {
-                        synchronized(cache) { cache[key] = it }
+                        synchronized(cache) {
+                            // Do not repopulate a cache purged during decoding.
+                            if (generation == cacheGeneration) cache[key] = it
+                        }
                     }
                 }
                 val values = FloatArray(waveform.peaks.size) { waveform.peaks[it].toFloat() }

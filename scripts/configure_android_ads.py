@@ -317,6 +317,17 @@ class MainActivity : FlutterActivity() {
         remoteAds?.refresh()
     }
 
+    override fun onStop() {
+        SoundboardWaveform.clearCache()
+        super.onStop()
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onTrimMemory(level: Int) {
+        SoundboardWaveform.clearCache()
+        super.onTrimMemory(level)
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val remote = SoundboardRemoteAds(applicationContext)
