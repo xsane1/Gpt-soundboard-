@@ -3885,9 +3885,6 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                   (size.maxWidth >= 210 ? 3 : 2);
               final side = ((size.maxWidth - frameSpace - (columns - 1) * gap) / columns)
                   .clamp(1.0, double.infinity).toDouble();
-              // Branding occupies only a real unused cell in the last grid row.
-              // Never add a row or take a playable pad away, even on narrow screens.
-              final showEndBranding = !subscription.adFree && padsPerBank % columns != 0;
               final gridWidth = columns * side + (columns - 1) * gap;
               final gridHeight = math.max(0.0, size.maxHeight - frameSpace);
               _gridColumns = columns;
@@ -3938,23 +3935,14 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                       primary: false,
                       padding: EdgeInsets.zero,
                       physics: const ClampingScrollPhysics(),
-                      // Only the first unused cell can contain the static wordmark.
-                      itemCount: percussion ? ((padsPerBank + columns - 1) ~/ columns) * columns
-                          : padsPerBank + (showEndBranding ? 1 : 0),
+                      // Fill the final visual row without creating additional audio pads.
+                      itemCount: percussion ? ((padsPerBank + columns - 1) ~/ columns) * columns : padsPerBank,
                       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                         crossAxisCount: columns, crossAxisSpacing: gap,
                         mainAxisSpacing: gap, childAspectRatio: padRatio,
                       ),
                       itemBuilder: (context, i) {
-                        if (i >= padsPerBank) {
-                          if (i == padsPerBank && showEndBranding) {
-                            final branding = _EndOfBankBranding(
-                              dark: dark || metal || flight || studio || percussion,
-                            );
-                            return percussion ? ColoredBox(color: const Color(0xff151819), child: branding) : branding;
-                          }
-                          return const ColoredBox(color: Color(0xff151819));
-                        }
+                        if (i >= padsPerBank) return const ColoredBox(color: Color(0xff151819));
                         final index = currentBank.padKey(i);
                         return FrostPad(
                           key: ValueKey(index),
@@ -4485,37 +4473,6 @@ class _PadEditorBannerState extends State<_PadEditorBanner> with WidgetsBindingO
       child: _eligible && widget.visible() && _loaded && banner != null
         ? SizedBox(width: 320, height: _PadEditorBannerHeader.adHeight, child: AdWidget(key: ObjectKey(banner), ad: banner))
         : const SizedBox.shrink(),
-    ));
-  }
-}
-
-// A non-interactive logo in the unused part of the board, not a 51st pad.
-class _EndOfBankBranding extends StatelessWidget {
-  const _EndOfBankBranding({required this.dark});
-  final bool dark;
-
-  @override
-  Widget build(BuildContext context) {
-    final ink = dark ? const Color(0xffd9dce8) : const Color(0xff414654);
-    final accent = dark ? const Color(0xffc6afff) : const Color(0xff716397);
-    return IgnorePointer(child: Padding(padding: const EdgeInsets.all(8),
-      child: Center(child: MediaQuery.withNoTextScaling(child: FittedBox(
-        fit: BoxFit.scaleDown,
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          const SizedBox(width: 34, height: 23, child: CustomPaint(painter: _HeaderMark())),
-          const SizedBox(height: 6),
-          Text.rich(TextSpan(text: 'SOUNDBOARD', style: TextStyle(
-            fontFamily: 'Roboto', fontSize: 12, fontWeight: FontWeight.w700,
-            letterSpacing: .45, color: ink, height: 1.1,
-          ), children: [TextSpan(text: ' X', style: TextStyle(
-            color: accent, fontWeight: FontWeight.w900,
-          ))]), maxLines: 1, softWrap: false),
-          const SizedBox(height: 7),
-          Text('Download from\nGoogle Play Store', textAlign: TextAlign.center,
-            style: TextStyle(fontFamily: 'Roboto', fontSize: 10,
-              height: 1.25, fontWeight: FontWeight.w500, color: ink.withValues(alpha: .85))),
-        ]),
-      ))),
     ));
   }
 }
