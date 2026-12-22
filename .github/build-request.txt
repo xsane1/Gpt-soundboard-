@@ -1,1 +1,1 @@
-Signed AAB for Google Play Internal Testing: 1.0.19+30. Fix the entire membership backdrop with an opaque charcoal route, including the space outside the copper dialog and system-bar background. Retain prior EQ, search and membership UI changes. Internal testing only; no Play publishing.
+Signed AAB for Google Play Internal Testing: 1.0.20+31. Seven-band per-pad EQ, live gain smoothing and adaptive peak protection. Retain current membership, search and pad-editor fixes. Internal testing only; no Play publishing.
