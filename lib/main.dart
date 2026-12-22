@@ -3062,8 +3062,8 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
           final reserve = reserveEditorBanner && keyboard == 0 &&
               viewport.maxWidth >= _PadEditorBannerHeader.minWidth &&
               viewport.maxHeight >= _PadEditorBannerHeader.minHeight;
+          final palette = OrchidPalette.of(context);
           Widget title() {
-            final palette = OrchidPalette.of(context);
             return Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               decoration: palette.panelDecoration(radius: 14),
