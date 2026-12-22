@@ -271,6 +271,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   int get bankIndex => banks.indexWhere((bank) => bank.id == currentBankId);
   PadBank get currentBank => banks[bankIndex];
   final playerSubscriptions = <int, StreamSubscription<PlayerState>>{};
+  _BoardSearchPlayback? _searchPlayback;
   final _padScroll = ScrollController();
   int _gridColumns = 3;
   double _gridStride = 0;
@@ -295,6 +296,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
           active.remove(index);
         }
       });
+      _publishSearchPlayback();
       if (state.processingState == ProcessingState.completed) {
         releaseCompleted(index, player, ticket);
       }
@@ -2498,6 +2500,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     }
     playTickets.remove(index);
     if (mounted && active.contains(index)) setState(() => active.remove(index));
+    _publishSearchPlayback();
     final player = players[index];
     loaded.remove(index);
     if (player == null) return;
@@ -2526,6 +2529,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     loaded.remove(index);
     playTickets.remove(index);
     if (mounted && active.contains(index)) setState(() => active.remove(index));
+    _publishSearchPlayback();
     try {
       await playerSubscriptions.remove(index)?.cancel().timeout(const Duration(seconds: 2));
     } catch (_) {}
@@ -2676,6 +2680,8 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       pending.clear();
       playTickets.clear();
     });
+    _searchPlayback?.positions.clear();
+    _publishSearchPlayback();
     try {
       await enqueuePlayback(() async {
         await Future.wait(players.keys.toList().map(halt));
@@ -2688,14 +2694,16 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   }
 
   Future<void> trigger(int index, {_EffectPreviewSession? preview,
-    PadEffects? previewEffects}) async {
+    PadEffects? previewEffects, _BoardSearchPlayback? search, Duration? resumeAt}) async {
     final manualPreview = preview != null;
+    final searchAllowed = search != null && editing && identical(_searchPlayback, search);
     if (!ready || stopping || !pads.containsKey(index) ||
-        (preview != null ? !_effectPreviewOpen(preview) || preview.index != index || previewEffects == null : editing)) return;
+        (preview != null ? !_effectPreviewOpen(preview) || preview.index != index || previewEffects == null
+          : search != null ? !searchAllowed : editing)) return;
     refreshPremium();
     final usePremium = premiumActive;
     if (pads[index]!.file == null) {
-      await assign(index);
+      if (search == null) await assign(index);
       return;
     }
     final epoch = stopEpoch;
@@ -2708,6 +2716,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       }
       pending[index] = ticket;
     });
+    _publishSearchPlayback();
 
     bool isCurrent() => mounted && epoch == stopEpoch && !stopping &&
         pending[index] == ticket && (mix || soloPad == index) &&
@@ -2798,7 +2807,12 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         final gain = _padGain(index, pad) * applied.volumeScale;
         // Retain mute through source loading, effect setup and seek.
         if (mutedAtRestart || _mediaMuted) await _applyMediaGain(player, gain, true);
-        await player.seek(Duration.zero).timeout(const Duration(seconds: 4));
+        // Search-only resume preserves the paused position. Normal pad
+        // taps and the effects Restart action still start at the trim start.
+        final duration = player.duration;
+        final position = search != null && resumeAt != null && resumeAt > Duration.zero &&
+            (duration == null || resumeAt < duration) ? resumeAt : Duration.zero;
+        await player.seek(position).timeout(const Duration(seconds: 4));
         final mutedAtPlay = await _readMediaMuted();
         if (!isCurrent()) {
           await halt(index);
@@ -2825,6 +2839,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
           if (!mounted || playTickets[index] != ticket ||
               !identical(players[index], startedPlayer)) return;
           setState(() => active.remove(index));
+          _publishSearchPlayback();
           unawaited(enqueuePlayback(() async {
             if (playTickets[index] == ticket &&
                 !pending.containsKey(index) &&
@@ -2863,6 +2878,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         }
         _scheduleWarm(index);
       }
+      _publishSearchPlayback();
     }
   }
 
@@ -3396,6 +3412,57 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     }
   }
 
+  bool _isSearchPlaying(int index) {
+    final player = players[index];
+    return !stopping && (mix || soloPad == index) && active.contains(index) &&
+        player != null && player.playing &&
+        player.processingState != ProcessingState.completed &&
+        player.processingState != ProcessingState.idle;
+  }
+
+  void _publishSearchPlayback() {
+    final session = _searchPlayback;
+    if (session == null || session.closed || !mounted) return;
+    final next = active.where(_isSearchPlaying).toSet();
+    final previous = session.playing.value;
+    if (next.length != previous.length || !next.containsAll(previous)) {
+      session.playing.value = next;
+    }
+  }
+
+  Future<void> _toggleSearchSound(_BoardSearchPlayback session, int index) async {
+    if (!mounted || !editing || !ready || stopping || session.closed ||
+        !identical(_searchPlayback, session) || pads[index]?.file == null) return;
+    try {
+      if (_isSearchPlaying(index)) {
+        final player = players[index]!;
+        final ticket = playTickets[index];
+        final epoch = stopEpoch;
+        await enqueuePlayback(() async {
+          if (!mounted || stopping || stopEpoch != epoch ||
+              !identical(_searchPlayback, session) || !identical(players[index], player) ||
+              playTickets[index] != ticket || !_isSearchPlaying(index)) return;
+          // Store only the position, not an idle native decoder. This keeps
+          // memory bounded when auditioning many search results.
+          await player.pause().timeout(const Duration(seconds: 4));
+          final position = player.position;
+          if (!session.closed && identical(_searchPlayback, session) && stopEpoch == epoch &&
+              player.processingState != ProcessingState.completed) {
+            session.positions[index] = position;
+          }
+          await halt(index);
+        });
+      } else {
+        final resume = session.positions.remove(index);
+        await trigger(index, search: session, resumeAt: resume);
+      }
+    } catch (_) {
+      if (mounted) message('Unable to control this sound. Please try again.');
+    } finally {
+      _publishSearchPlayback();
+    }
+  }
+
   Future<void> searchBoard() async {
     if (!ready || editing || stopping) return;
     final hits = <_BoardSearchHit>[];
@@ -3409,14 +3476,19 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       }
     }
     _clearPrepared();
+    final session = _BoardSearchPlayback();
+    _searchPlayback = session;
+    _publishSearchPlayback();
     setState(() => editing = true);
     _BoardSearchHit? result;
     try {
       result = await showOrchidDialog<_BoardSearchHit>(
         context: context,
-        builder: (context) => _BoardSearchDialog(hits: hits),
+        builder: (context) => _BoardSearchDialog(hits: hits, session: session,
+          onToggle: (hit) => _toggleSearchSound(session, hit.bankId * padsPerBank + hit.slot!)),
       );
     } finally {
+      if (identical(_searchPlayback, session)) _searchPlayback = null;
       if (mounted) { setState(() => editing = false); _scheduleWarm(soloPad); }
     }
     if (!mounted || result == null || stopping || !ready) return;
@@ -3434,9 +3506,6 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         _padScroll.jumpTo(offset.clamp(0.0, _padScroll.position.maxScrollExtent).toDouble());
       });
       WidgetsBinding.instance.ensureVisualUpdate();
-      if (hit.play && pads[bankId * padsPerBank + slot]?.file != null) {
-        await trigger(bankId * padsPerBank + slot);
-      }
     }
   }
 
@@ -4125,24 +4194,34 @@ class _PadBanksSheet extends StatelessWidget {
   }
 }
 
+class _BoardSearchPlayback {
+  final playing = ValueNotifier<Set<int>>(<int>{});
+  final positions = <int, Duration>{};
+  bool closed = false;
+  void dispose() {
+    closed = true;
+    positions.clear();
+    playing.dispose();
+  }
+}
+
 class _BoardSearchHit {
-  _BoardSearchHit(this.bankId, this.bankName, {this.slot, this.song, this.play = false})
+  _BoardSearchHit(this.bankId, this.bankName, {this.slot, this.song})
       : searchText = (song == null ? bankName : '$bankName $song').toLowerCase();
   final int bankId;
   final String bankName;
   final int? slot;
   final String? song;
-  final bool play;
   final String searchText;
 
   bool matches(List<String> terms) => terms.every(searchText.contains);
-  _BoardSearchHit forPlayback() => _BoardSearchHit(bankId, bankName,
-    slot: slot, song: song, play: true);
 }
 
 class _BoardSearchDialog extends StatefulWidget {
-  const _BoardSearchDialog({required this.hits});
+  const _BoardSearchDialog({required this.hits, required this.session, required this.onToggle});
   final List<_BoardSearchHit> hits;
+  final _BoardSearchPlayback session;
+  final Future<void> Function(_BoardSearchHit) onToggle;
   @override
   State<_BoardSearchDialog> createState() => _BoardSearchDialogState();
 }
@@ -4153,6 +4232,18 @@ class _BoardSearchDialogState extends State<_BoardSearchDialog> {
   // behavior applies when the user clears the search field.
   late List<_BoardSearchHit> results = _resultsFor(const <String>[]);
   final _wordBreak = RegExp(r'\s+');
+  final _busy = <int>{};
+
+  Future<void> _toggle(_BoardSearchHit hit) async {
+    final index = hit.bankId * padsPerBank + hit.slot!;
+    if (!mounted || _busy.contains(index)) return;
+    setState(() => _busy.add(index));
+    try {
+      await widget.onToggle(hit);
+    } finally {
+      if (mounted) setState(() => _busy.remove(index));
+    }
+  }
 
   List<_BoardSearchHit> _resultsFor(List<String> terms) {
     final bankHits = <_BoardSearchHit>[];
@@ -4177,6 +4268,7 @@ class _BoardSearchDialogState extends State<_BoardSearchDialog> {
   @override
   void dispose() {
     _searchTimer?.cancel();
+    widget.session.dispose();
     super.dispose();
   }
 
@@ -4224,10 +4316,20 @@ class _BoardSearchDialogState extends State<_BoardSearchDialog> {
               title: Text(hit.song ?? hit.bankName, maxLines: 2, overflow: TextOverflow.ellipsis),
               subtitle: Text(isBank ? 'Bank' : '${hit.bankName} · Pad ${hit.slot! + 1}',
                 maxLines: 1, overflow: TextOverflow.ellipsis),
-              trailing: isBank ? const Icon(Icons.chevron_right) : IconButton(
-                tooltip: 'Play sound',
-                icon: const Icon(Icons.play_circle_outline),
-                onPressed: () => Navigator.pop(context, hit.forPlayback()),
+              trailing: isBank ? const Icon(Icons.chevron_right) : ValueListenableBuilder<Set<int>>(
+                valueListenable: widget.session.playing,
+                builder: (context, playing, _) {
+                  final index = hit.bankId * padsPerBank + hit.slot!;
+                  final isPlaying = playing.contains(index);
+                  final busy = _busy.contains(index);
+                  return IconButton(
+                    tooltip: isPlaying ? 'Pause sound' : 'Play sound',
+                    icon: busy ? const SizedBox(width: 19, height: 19,
+                      child: CircularProgressIndicator(strokeWidth: 2))
+                      : Icon(isPlaying ? Icons.pause_circle_outline : Icons.play_circle_outline),
+                    onPressed: busy ? null : () => _toggle(hit),
+                  );
+                },
               ),
               onTap: () => Navigator.pop(context, hit),
             );
