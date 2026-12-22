@@ -399,13 +399,12 @@ class MainActivity : FlutterActivity() {
                     }
                     "setPremiumEq" -> {
                         val session = call.argument<Int>("session") ?: 0
-                        val bass = call.argument<Number>("bass")?.toDouble() ?: 0.0
-                        val mid = call.argument<Number>("mid")?.toDouble() ?: 0.0
-                        val treble = call.argument<Number>("treble")?.toDouble() ?: 0.0
+                        val bands = call.argument<List<Number>>("bands")
+                        val gains = bands?.map { it.toDouble() }?.toDoubleArray()
                         // Publish one immutable target; audio-thread coefficient
                         // interpolation handles the change without a decoder restart.
-                        val applied = session > 0 &&
-                            com.ryanheise.just_audio.SoundboardEqBridge.setForSession(session, bass, mid, treble)
+                        val applied = session > 0 && gains != null &&
+                            com.ryanheise.just_audio.SoundboardEqBridge.setForSession(session, gains)
                         if (applied) premiumEqs.add(session)
                         result.success(if (applied) 1.0 else null)
                     }

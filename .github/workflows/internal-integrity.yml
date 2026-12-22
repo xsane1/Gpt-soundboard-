@@ -173,8 +173,9 @@ jobs:
           flutter pub deps --style=compact
           python3 scripts/patch_audio_processor.py
           mkdir -p "$RUNNER_TEMP/soundboard-eq-test"
-          javac -d "$RUNNER_TEMP/soundboard-eq-test" scripts/SoundboardEqDsp.java scripts/SoundboardEqDspTest.java
+          javac -d "$RUNNER_TEMP/soundboard-eq-test" scripts/SoundboardEqDsp.java scripts/SoundboardEqBridge.java scripts/SoundboardEqDspTest.java
           java -cp "$RUNNER_TEMP/soundboard-eq-test" com.ryanheise.just_audio.SoundboardEqDspTest
+          dart run scripts/pad_effects_test.dart
           mkdir -p "$RUNNER_TEMP/soundboard-timer-test"
           javac -d "$RUNNER_TEMP/soundboard-timer-test" scripts/SoundboardPremiumTimer.java scripts/SoundboardPremiumTimerTest.java
           java -cp "$RUNNER_TEMP/soundboard-timer-test" com.soundboardx.SoundboardPremiumTimerTest

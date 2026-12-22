@@ -7,42 +7,57 @@ import java.util.Arrays;
 // In-place PCM equalization with independent bands and channel histories.
 // No FFT, added audio delay, resampling, or change to the number of frames.
 final class SoundboardEqDsp {
+    // Ordered protocol shared with the Dart controls and saved pad settings.
+    static final int BAND_COUNT = 7;
+    private static final double[] CENTER_HZ = {63, 125, 250, 500, 1500, 4000, 10000};
+    static double centerHz(int band) { return CENTER_HZ[band]; }
+
     static final class Target {
-        final double bass, mid, treble;
-        Target(double bass, double mid, double treble) {
-            this.bass = bounded(bass);
-            this.mid = bounded(mid);
-            this.treble = bounded(treble);
+        private final double[] gains;
+        Target(double... values) {
+            if (values.length != BAND_COUNT) throw new IllegalArgumentException("Expected seven EQ gains");
+            gains = new double[BAND_COUNT];
+            for (int i = 0; i < BAND_COUNT; i++) gains[i] = bounded(values[i]);
         }
+        double gain(int band) { return gains[band]; }
         private static double bounded(double v) {
             return Double.isFinite(v) ? Math.max(-9, Math.min(9, v)) : 0;
         }
-        boolean same(Target t) {
-            return bass == t.bass && mid == t.mid && treble == t.treble;
+        boolean same(Target t) { return Arrays.equals(gains, t.gains); }
+        boolean flat() {
+            for (double gain : gains) if (gain != 0) return false;
+            return true;
         }
-        boolean flat() { return bass == 0 && mid == 0 && treble == 0; }
     }
-    static final Target FLAT = new Target(0, 0, 0);
+    static final Target FLAT = new Target(new double[BAND_COUNT]);
 
-    // Band-limited bass and broad vocal mids. Edges are half-gain points
-    // with smooth transitions, not brick-wall cuts. Treble keeps its shelf.
-    static final double BASS_LOW_HZ = 40, BASS_HIGH_HZ = 200;
-    static final double MID_LOW_HZ = 250, MID_HIGH_HZ = 2000, TREBLE_HZ = 4500;
-    private static final double[] BUTTERWORTH_Q = {0.541196100146197, 1.306562964876377};
-    private final Filter[] filters = {
-        new Filter(), new Filter(), new Filter(), new Filter(), // bass window
-        new Filter(), new Filter(), new Filter(), new Filter(), // mid window
-        new Filter() // treble shelf
-    };
+    // One reciprocal peaking biquad per band. Moderately focused bandwidth
+    // keeps bass energy out of vocal and presence bands; neighbouring bands
+    // overlap smoothly rather than behaving like artificial brick-wall bins.
+    private static final double BAND_Q = 1.8;
+    private final Filter[] filters = new Filter[BAND_COUNT];
+    private final GainRamp[] ramps = new GainRamp[BAND_COUNT];
+    private final double[] bandCosine = new double[BAND_COUNT];
+    private final double[] bandAlpha = new double[BAND_COUNT];
+    private final boolean[] bandSupported = new boolean[BAND_COUNT];
+
+    SoundboardEqDsp() {
+        for (int i = 0; i < BAND_COUNT; i++) {
+            filters[i] = new Filter();
+            ramps[i] = new GainRamp();
+        }
+    }
+
     // Ramp controls in dB (rather than jumping between unrelated pole sets).
     // Small coefficient steps follow the smooth gain curve, without changing
     // the established steady-state frequency response.
     private static final int CONTROL_STRIDE = 16;
     private static final int RAMP_MS = 100;
-    private final GainRamp[] ramps = {new GainRamp(), new GainRamp(), new GainRamp()};
     private final double[] coefficients = new double[5];
     private int rate, channels;
     private Target target = FLAT;
+    private double requestedBoost;
+    private boolean requestedActive;
 
     // Leave 1 dB of peak margin for the downstream playback-speed/pitch
     // processor and Android's audio output. Quiet EQ boosts are unchanged.
@@ -76,31 +91,51 @@ final class SoundboardEqDsp {
         flatReleaseStep = -Math.expm1(-1.0 / Math.max(1.0, sampleRate * 0.12));
         for (Filter filter : filters) filter.reset(channelCount);
         target = settings;
-        double[] gains = {settings.bass, settings.mid, settings.treble};
-        for (int i = 0; i < ramps.length; i++) {
-            ramps[i].reset(gains[i]);
-            updateBand(i, gains[i], 0, gains[i] != 0);
+        for (int i = 0; i < BAND_COUNT; i++) {
+            // A source below the band's Nyquist frequency does not contain
+            // that band. Leave it neutral rather than moving it to a lower
+            // frequency (which would change unrelated audio).
+            bandSupported[i] = CENTER_HZ[i] < rate * 0.49;
+            double w = 2 * Math.PI * CENTER_HZ[i] / rate;
+            bandCosine[i] = Math.cos(w);
+            bandAlpha[i] = Math.sin(w) / (2 * BAND_Q);
+            double gain = requestedGain(i);
+            ramps[i].reset(gain);
+            updateBand(i, gain, 0, gain != 0);
         }
+        refreshRequested();
     }
 
     void setTarget(Target next) {
         if (next.same(target)) return;
         target = next;
+        refreshRequested();
         measuredPeak = 0;
         measuredFrames = quietFrames = 0;
         if (maxRequestedBoost() == 0) boostCapDb = 9;
         updateEffectiveTargets();
     }
 
-    private double maxRequestedBoost() {
-        return Math.max(0, Math.max(target.bass, Math.max(target.mid, target.treble)));
+    private double requestedGain(int band) {
+        return bandSupported[band] ? target.gain(band) : 0;
     }
+
+    private void refreshRequested() {
+        requestedBoost = 0;
+        requestedActive = false;
+        for (int i = 0; i < BAND_COUNT; i++) {
+            double gain = requestedGain(i);
+            requestedBoost = Math.max(requestedBoost, gain);
+            requestedActive |= gain != 0;
+        }
+    }
+
+    private double maxRequestedBoost() { return requestedBoost; }
 
     private void updateEffectiveTargets() {
         int frames = Math.max(1, rate * RAMP_MS / 1000);
-        ramps[0].set(Math.min(target.bass, boostCapDb), frames);
-        ramps[1].set(Math.min(target.mid, boostCapDb), frames);
-        ramps[2].set(Math.min(target.treble, boostCapDb), frames);
+        for (int i = 0; i < BAND_COUNT; i++)
+            ramps[i].set(Math.min(requestedGain(i), boostCapDb), frames);
     }
 
     private boolean controlsSettled() {
@@ -163,12 +198,23 @@ final class SoundboardEqDsp {
     }
 
     private void updateBand(int band, double gain, int frames, boolean enabled) {
-        if (band == 0) updateWindow(0, BASS_LOW_HZ, BASS_HIGH_HZ, gain, frames, enabled);
-        else if (band == 1) updateWindow(4, MID_LOW_HZ, MID_HIGH_HZ, gain, frames, enabled);
-        else {
-            trebleCoefficients(TREBLE_HZ, gain);
-            filters[8].update(coefficients, frames, enabled);
+        // RBJ peaking EQ, gain in dB. Matched poles and zeros at 0 dB
+        // retain a stable transition away from bypass. No coefficient
+        // allocation or frequency remapping on the audio thread.
+        if (!bandSupported[band]) {
+            coefficients[0] = 1;
+            Arrays.fill(coefficients, 1, 5, 0);
+        } else {
+            double a = Math.pow(10, gain / 40);
+            double alpha = bandAlpha[band];
+            double a0 = 1 + alpha/a;
+            coefficients[0] = (1 + alpha*a)/a0;
+            coefficients[1] = -2*bandCosine[band]/a0;
+            coefficients[2] = (1 - alpha*a)/a0;
+            coefficients[3] = coefficients[1];
+            coefficients[4] = (1 - alpha/a)/a0;
         }
+        filters[band].update(coefficients, frames, enabled && bandSupported[band]);
     }
 
     private static final class GainRamp {
@@ -201,63 +247,11 @@ final class SoundboardEqDsp {
         return true;
     }
 
-    private void updateWindow(int first, double low, double high, double gain, int frames, boolean enabled) {
-        // Boost or cut between two opposing fourth-order shelving edges.
-        // Both DC and distant highs approach unity gain. Inverse gain gives
-        // the reciprocal response, so boosts/cuts remain symmetric.
-        for (int i = 0; i < BUTTERWORTH_Q.length; i++) {
-            double q = BUTTERWORTH_Q[i];
-            shelfSection(low, gain, q);
-            filters[first + i].update(coefficients, frames, enabled);
-            shelfSection(high, -gain, q);
-            filters[first + 2 + i].update(coefficients, frames, enabled);
-        }
-    }
-
-    private void shelfSection(double frequency, double gain, double q) {
-        // At zero dB, numerator and denominator cancel at the real shelf
-        // poles; do NOT move the poles to zero as the old identity did.
-        // Fourth-order Butterworth shelving magnitude via two biquads:
-        // |H|^2 = (1 + G*x^8)/(1 + x^8/G), G=10^(gain/20).
-        // Prewarp each cutoff before bilinear transformation.
-        double g = Math.pow(10, gain / 20);
-        double k = Math.tan(Math.PI * Math.min(frequency, rate * 0.42) / rate);
-        double kz = k * Math.pow(g, -0.125);
-        double kp = k * Math.pow(g, 0.125);
-        double gs = Math.sqrt(g);
-        double z2 = kz*kz, p2 = kp*kp;
-        double a0 = 1 + kp/q + p2;
-        coefficients[0] = gs*(1 + kz/q + z2)/a0;
-        coefficients[1] = gs*2*(z2 - 1)/a0;
-        coefficients[2] = gs*(1 - kz/q + z2)/a0;
-        coefficients[3] = 2*(p2 - 1)/a0;
-        coefficients[4] = (1 - kp/q + p2)/a0;
-    }
-
-    private void trebleCoefficients(double frequency, double gain) {
-        double w = 2 * Math.PI * Math.min(frequency, rate * 0.42) / rate;
-        double cos = Math.cos(w), sin = Math.sin(w);
-        double a = Math.pow(10, gain / 40);
-        double beta = Math.sqrt(2 * a) * sin;
-        double plus = a + 1, minus = a - 1;
-        double b0 = a * (plus + minus * cos + beta);
-        double b1 = -2 * a * (minus + plus * cos);
-        double b2 = a * (plus + minus * cos - beta);
-        double a0 = plus - minus * cos + beta;
-        double a1 = 2 * (minus - plus * cos);
-        double a2 = plus - minus * cos - beta;
-        coefficients[0] = b0/a0;
-        coefficients[1] = b1/a0;
-        coefficients[2] = b2/a0;
-        coefficients[3] = a1/a0;
-        coefficients[4] = a2/a0;
-    }
-
     void process(ByteBuffer input, ByteBuffer output, Target requested) {
         setTarget(requested);
         input.order(ByteOrder.nativeOrder());
         output.order(ByteOrder.nativeOrder());
-        if (target.flat() && bypass() && headroomGain == 1) {
+        if (!requestedActive && bypass() && headroomGain == 1) {
             rememberFlatTail(input);
             output.put(input); // bit-exact bypass: no volume change whatsoever
             return;
@@ -271,7 +265,7 @@ final class SoundboardEqDsp {
             for (int i = 0; i < frames; i++) {
                 advanceControls();
                 for (Filter f : filters) f.advance();
-                boolean equalizing = !target.flat() || !bypass();
+                boolean equalizing = requestedActive || !bypass();
                 double peak = 0;
                 int offset = i * channels;
                 for (int ch = 0; ch < channels; ch++) {
@@ -306,7 +300,7 @@ final class SoundboardEqDsp {
                 } else if (holdRemaining > 0) {
                     holdRemaining--;
                 } else {
-                    headroomGain += (needed - headroomGain) * (target.flat() && bypass() ? flatReleaseStep : releaseStep);
+                    headroomGain += (needed - headroomGain) * (!requestedActive && bypass() ? flatReleaseStep : releaseStep);
                     if (needed == 1 && headroomGain > 0.99999) headroomGain = 1;
                 }
                 int offset = i * channels;
@@ -314,7 +308,7 @@ final class SoundboardEqDsp {
                     output.putShort(toPcm(filtered[offset + ch] * headroomGain));
                 }
             }
-            if (target.flat() && bypass() && headroomGain == 1) {
+            if (!requestedActive && bypass() && headroomGain == 1) {
                 rememberFlatTail(input);
                 output.put(input);
                 return;

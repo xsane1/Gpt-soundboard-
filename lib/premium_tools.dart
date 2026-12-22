@@ -8,6 +8,8 @@ import 'package:google_mobile_ads/google_mobile_ads.dart';
 import 'package:just_audio/just_audio.dart';
 import 'orchid_ui.dart';
 import 'ad_delivery.dart';
+import 'pad_effects.dart';
+export 'pad_effects.dart';
 
 // In-process Premium expiry is expressed in Android elapsed-realtime
 // milliseconds, never the adjustable wall clock. The native record also
@@ -75,27 +77,11 @@ class PremiumAccessStore {
   }
 }
 
-class PadEffects {
-  const PadEffects({this.pitch = 0, this.speed = 1, this.bass = 0, this.mid = 0, this.treble = 0});
-  final double pitch, speed, bass, mid, treble;
-  bool get hasEq => bass != 0 || mid != 0 || treble != 0;
-  bool get isDefault => !hasEq && pitch == 0 && speed == 1;
-  static double number(dynamic n, double fallback, double low, double high) =>
-    n is num && n.isFinite ? n.toDouble().clamp(low, high).toDouble() : fallback;
-  factory PadEffects.fromJson(dynamic data) {
-    if (data is! Map) return const PadEffects();
-    return PadEffects(pitch: number(data['pitch'], 0, -12, 12),
-      speed: number(data['speed'], 1, .5, 2), bass: number(data['bass'], 0, -9, 9),
-      mid: number(data['mid'], 0, -9, 9), treble: number(data['treble'], 0, -9, 9));
-  }
-  Map<String, dynamic> toJson() => {'pitch': pitch, 'speed': speed, 'bass': bass, 'mid': mid, 'treble': treble};
-}
-
 class PremiumAudio {
   static const channel = MethodChannel('audioxpert/soundboard_support');
   final sessions = <AudioPlayer, int>{};
   final scales = <AudioPlayer, double>{};
-  final _eqValues = <AudioPlayer, (double, double, double)>{};
+  final _eqValues = <AudioPlayer, EqBands>{};
   double scaleFor(AudioPlayer player) => scales[player] ?? 1;
   Future<void> release(AudioPlayer player) async {
     final id = sessions.remove(player);
@@ -125,10 +111,10 @@ class PremiumAudio {
       if (id == null || id <= 0) { ok = false; }
       else {
         try {
-          final values = (effects.bass, effects.mid, effects.treble);
+          final values = effects.eq;
           final result = live && sessions[player] == id && _eqValues[player] == values
             ? scaleFor(player) : await channel.invokeMethod<double>('setPremiumEq', {
-              'session': id, 'bass': effects.bass, 'mid': effects.mid, 'treble': effects.treble,
+              'session': id, 'bands': effects.gains,
             }).timeout(const Duration(seconds: 3));
           if (result != null && result.isFinite && result > 0 && result <= 1) {
             sessions[player] = id;
@@ -782,9 +768,20 @@ class PadEffectsDialog extends StatefulWidget {
   @override State<PadEffectsDialog> createState() => _PadEffectsDialogState();
 }
 class _PadEffectsDialogState extends State<PadEffectsDialog> {
-  late double pitch = widget.initial.pitch, speed = widget.initial.speed,
-    bass = widget.initial.bass, mid = widget.initial.mid, treble = widget.initial.treble;
-  PadEffects get current => PadEffects(pitch: pitch, speed: speed, bass: bass, mid: mid, treble: treble);
+  late double pitch = widget.initial.pitch, speed = widget.initial.speed;
+  late List<double> gains = widget.initial.gains;
+  PadEffects get current => PadEffects.withGains(pitch: pitch, speed: speed, gains: gains);
+  String _bandLabel(int band) {
+    final hz = PadEffects.frequencies[band];
+    return hz < 1000 ? '$hz' : '${hz / 1000 == hz ~/ 1000 ? hz ~/ 1000 : hz / 1000}k';
+  }
+
+  String _bandName(int band) {
+    final hz = PadEffects.frequencies[band];
+    return hz < 1000 ? '$hz Hz' : '${_bandLabel(band)}Hz';
+  }
+
+  void _changeBand(int band, double value) => changeEffects(() => gains[band] = value);
   bool restarting = false;
   Future<void> restart() async {
     if (restarting || widget.onRestart == null) return;
@@ -1027,37 +1024,92 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
     }),
   );
 
+  // Compact hardware-style vertical sliders with a shared dB scale.
+  // On phones too narrow for all seven touch targets, use two balanced rows.
+  Widget _eqFader(BuildContext context, int band) {
+    final value = gains[band];
+    return Expanded(child: Column(children: [
+      Text(_bandLabel(band), maxLines: 1, style: _type(12, weight: FontWeight.w800)),
+      const SizedBox(height: 5),
+      Text('${value > 0 ? '+' : ''}${value.toStringAsFixed(1)}',
+        maxLines: 1, style: _type(11, color: _accent, numeric: true, weight: FontWeight.w700)),
+      const SizedBox(height: 4),
+      SizedBox(height: 144, child: Stack(alignment: Alignment.center, children: [
+        IgnorePointer(child: Container(
+          width: 10, height: 112,
+          decoration: BoxDecoration(
+            color: _palette.panelAlt, borderRadius: BorderRadius.circular(5),
+            border: OrchidCopperBorder(side: BorderSide(color: _border, width: 1.2)),
+          ),
+        )),
+        IgnorePointer(child: Container(width: 29, height: 1, color: _accent)),
+        SizedBox(width: 48, height: 144, child: Directionality(
+          textDirection: TextDirection.ltr,
+          child: RotatedBox(quarterTurns: 3,
+            child: SliderTheme(data: _sliderStyle(context, fader: true),
+              child: Slider(
+                value: value, min: -9, max: 9, divisions: 36,
+                semanticFormatterCallback: (v) => '${_bandName(band)}, ${_formatted(v, 'dB')}',
+                onChanged: restarting ? null : (v) => _changeBand(band, v),
+              ),
+            ),
+          ),
+        )),
+      ])),
+    ]));
+  }
+
+  Widget _eqFaderRow(BuildContext context, int first, int count) =>
+    Container(
+      padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 9),
+      decoration: BoxDecoration(
+        color: _palette.panelAlt,
+        borderRadius: BorderRadius.circular(10),
+        border: OrchidCopperBorder(side: BorderSide(color: _border, width: 1.2)),
+      ),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+        SizedBox(width: 23, height: 144, child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          child: Column(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+            Text('+9', style: _type(10, color: _muted, numeric: true)),
+            Text('0', style: _type(10, color: _accent, numeric: true)),
+            Text('−9', style: _type(10, color: _muted, numeric: true)),
+          ]),
+        )),
+        for (var i = first; i < first + count; i++) _eqFader(context, i),
+      ]),
+    );
+
   Widget _equalizer(BuildContext context) => _panel(
     padding: const EdgeInsets.all(10),
     child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Row(children: [
         Icon(Icons.graphic_eq_rounded, color: _accent, size: 20),
         const SizedBox(width: 7),
-        Expanded(child: Text('3-band EQ', style: _type(16, weight: FontWeight.w800))),
+        Expanded(child: Text('7-band EQ', style: _type(16, weight: FontWeight.w800))),
         Text('±9 dB', style: _type(12, color: _muted, numeric: true)),
       ]),
-      const SizedBox(height: 10),
+      const SizedBox(height: 5),
+      Text('Frequency (Hz)', style: _type(11, color: _muted)),
+      const SizedBox(height: 8),
       LayoutBuilder(builder: (context, limits) {
-        // Preserve accessible sliders even in a narrow window or at
-        // enlarged text sizes; no fader labels are allowed to collide.
-        if (limits.maxWidth < 245 || MediaQuery.textScalerOf(context).scale(1) > 1.25) {
+        // Horizontal controls remain available at large accessibility
+        // text sizes or in a particularly narrow window.
+        if (limits.maxWidth < 235 || MediaQuery.textScalerOf(context).scale(1) > 1.25) {
           return Column(children: [
-            _horizontalControl(context, 'Bass', Icons.equalizer, bass, -9, 9, 36, 'dB',
-              '−9 dB', '+9 dB', (v) => changeEffects(() => bass = v)),
-            const SizedBox(height: 8),
-            _horizontalControl(context, 'Mid', Icons.equalizer, mid, -9, 9, 36, 'dB',
-              '−9 dB', '+9 dB', (v) => changeEffects(() => mid = v)),
-            const SizedBox(height: 8),
-            _horizontalControl(context, 'Treble', Icons.equalizer, treble, -9, 9, 36, 'dB',
-              '−9 dB', '+9 dB', (v) => changeEffects(() => treble = v)),
+            for (var i = 0; i < gains.length; i++) ...[
+              if (i > 0) const SizedBox(height: 8),
+              _horizontalControl(context, _bandName(i), Icons.equalizer,
+                gains[i], -9, 9, 36, 'dB', '−9 dB', '+9 dB',
+                (v) => _changeBand(i, v)),
+            ],
           ]);
         }
-        return Row(children: [
-          _verticalFader(context, 'Bass', bass, (v) => changeEffects(() => bass = v)),
-          const SizedBox(width: 6),
-          _verticalFader(context, 'Mid', mid, (v) => changeEffects(() => mid = v)),
-          const SizedBox(width: 6),
-          _verticalFader(context, 'Treble', treble, (v) => changeEffects(() => treble = v)),
+        if (limits.maxWidth >= 369) return _eqFaderRow(context, 0, 7);
+        return Column(children: [
+          _eqFaderRow(context, 0, 4),
+          const SizedBox(height: 6),
+          _eqFaderRow(context, 4, 3),
         ]);
       }),
     ]),
@@ -1149,9 +1201,9 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
                   const SizedBox(height: 8),
                   Wrap(spacing: 6, runSpacing: 4, alignment: WrapAlignment.center, children: [
                     _preset('Deep voice', Icons.record_voice_over_outlined, () { pitch = -4; }),
-                    _preset('Dialogue EQ', Icons.graphic_eq_rounded, () { bass = 0; mid = 3; treble = 1; }),
+                    _preset('Dialogue EQ', Icons.graphic_eq_rounded, () { gains = [-1.0, -1.0, -1.0, 1.0, 3.0, 2.0, 0.0]; }),
                     _preset('Reset', Icons.restart_alt_rounded,
-                      () { pitch = 0; speed = 1; bass = 0; mid = 0; treble = 0; }),
+                      () { pitch = 0; speed = 1; gains = List<double>.filled(7, 0); }),
                   ]),
                   const SizedBox(height: 5),
                   Text(widget.onRestart != null

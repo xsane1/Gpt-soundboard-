@@ -2966,9 +2966,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     bool previewTouched = false;
     Timer? previewTimer;
 
-    bool sameEffects(PadEffects a, PadEffects b) =>
-        a.pitch == b.pitch && a.speed == b.speed && a.bass == b.bass &&
-        a.mid == b.mid && a.treble == b.treble;
+    bool sameEffects(PadEffects a, PadEffects b) => a.sameAs(b);
     bool ownsPreviewPlayer() => mounted && editing && !stopping &&
         stopEpoch == previewEpoch && previewPlayer != null &&
         identical(players[index], previewPlayer) &&
@@ -3337,10 +3335,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       await assign(index);
     } else if (action == 'save') {
       final trimChanged = pad.trimStartMs != trim.startMs || pad.trimEndMs != trim.endMs;
-      final effectsChanged = premiumTimeValid &&
-          (pad.effects.pitch != effects.pitch || pad.effects.speed != effects.speed ||
-           pad.effects.bass != effects.bass || pad.effects.mid != effects.mid ||
-           pad.effects.treble != effects.treble);
+      final effectsChanged = premiumTimeValid && !pad.effects.sameAs(effects);
       setState(() {
         pad.name = name;
         if (supportsPadColour) pad.colorIndex = selected;

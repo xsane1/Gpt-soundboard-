@@ -27,8 +27,8 @@ public final class SoundboardEqProcessor extends BaseAudioProcessor implements S
     }
 
     @Override
-    public void updateTarget(double bass, double mid, double treble) {
-        target = new SoundboardEqDsp.Target(bass, mid, treble);
+    public void updateTarget(double[] gains) {
+        target = new SoundboardEqDsp.Target(gains);
     }
 
     @Override
