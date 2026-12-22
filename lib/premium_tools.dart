@@ -211,7 +211,8 @@ class PremiumReward {
       if (!await AdDelivery.reward.reserve() || !valid()) return;
       requested = true;
       if (AdDiagnostics.enabled) AdDiagnostics.event('Rewarded',
-          AdDiagnostics.sampleRewarded ? 'Request started · Google sample unit' : 'Request started · configured unit');
+          AdDiagnostics.sampleRewarded ? 'Request started · Google sample unit' :
+              'Request started · configured unit /${id.split('/').last}');
       final loaded = Completer<RewardedAd?>();
       // Bound the entire SDK load wait, including callback failure. Dispose
       // late completions rather than letting a timed-out request show an ad.

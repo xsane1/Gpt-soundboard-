@@ -8,8 +8,8 @@ on:
 permissions:
   contents: read
 env:
-  VERSION_CODE: '23'
-  VERSION_NAME: '1.0.12'
+  VERSION_CODE: '24'
+  VERSION_NAME: '1.0.13'
 jobs:
   build:
     if: github.ref_name == 'premium-internal-test'
@@ -209,18 +209,18 @@ jobs:
           if [[ -n "$ADMOB_REWARDED_ID" ]]; then
             [[ "$ADMOB_REWARDED_ID" =~ ^ca-app-pub-[0-9]{16}/[0-9]{10}$ ]] && [[ "$ADMOB_REWARDED_ID" != ca-app-pub-3940256099942544/* ]] && [[ "$ADMOB_REWARDED_ID" != "$ADMOB_BANNER_ID" ]] || { echo "::error::Set a separate production rewarded ad unit ID"; exit 1; }
           fi
-          flutter build appbundle --release --no-pub --obfuscate --split-debug-info="$RUNNER_TEMP/soundboard-dart-symbols" --dart-define=USE_NEXT_GEN_SDK=true --dart-define=ENABLE_AD_DIAGNOSTICS=true --dart-define=USE_SAMPLE_REWARDED_AD=true --build-number="$VERSION_CODE" --build-name="$VERSION_NAME" --dart-define="ADMOB_BANNER_ID=$ADMOB_BANNER_ID" --dart-define="ADMOB_REWARDED_ID=$ADMOB_REWARDED_ID" --dart-define="REVENUECAT_ANDROID_API_KEY=$REVENUECAT_ANDROID_API_KEY"
+          flutter build appbundle --release --no-pub --obfuscate --split-debug-info="$RUNNER_TEMP/soundboard-dart-symbols" --dart-define=USE_NEXT_GEN_SDK=true --dart-define=ENABLE_AD_DIAGNOSTICS=true --dart-define=USE_SAMPLE_REWARDED_AD=false --build-number="$VERSION_CODE" --build-name="$VERSION_NAME" --dart-define="ADMOB_BANNER_ID=$ADMOB_BANNER_ID" --dart-define="ADMOB_REWARDED_ID=$ADMOB_REWARDED_ID" --dart-define="REVENUECAT_ANDROID_API_KEY=$REVENUECAT_ANDROID_API_KEY"
           aab=build/app/outputs/bundle/release/app-release.aab
           python3 scripts/check_native_alignment.py "$aab"
           jarsigner -verify "$aab"
-          cp "$aab" SoundboardX-Internal-v23-SampleReward.aab
+          cp "$aab" SoundboardX-Internal-v24-RewardDiagnostics.aab
           # Compare the AAB signer's certificate with the exported upload key.
           python3 - <<'PY'
           import hashlib, ssl, subprocess
           from pathlib import Path
           expected = ssl.PEM_cert_to_DER_cert(Path("upload_certificate.pem").read_text())
           output = subprocess.check_output(
-              ["keytool", "-printcert", "-rfc", "-jarfile", "SoundboardX-Internal-v23-SampleReward.aab"],
+              ["keytool", "-printcert", "-rfc", "-jarfile", "SoundboardX-Internal-v24-RewardDiagnostics.aab"],
               text=True,
           )
           begin = "-----BEGIN CERTIFICATE-----"
@@ -233,7 +233,7 @@ jobs:
           print("Verified AAB signer matches upload certificate.")
           PY
           printf 'Package: com.soundboardx\nVersion code: %s\nVersion name: %s\nCommit: %s\n' "$VERSION_CODE" "$VERSION_NAME" "$GITHUB_SHA" > release-info.txt
-          sha256sum SoundboardX-Internal-v23-SampleReward.aab >> release-info.txt
+          sha256sum SoundboardX-Internal-v24-RewardDiagnostics.aab >> release-info.txt
       - name: Verify Dart obfuscation symbols
         run: |
           set -euo pipefail
@@ -255,7 +255,7 @@ jobs:
           python3 - <<'PY'
           import zipfile
           from pathlib import Path
-          with zipfile.ZipFile("SoundboardX-Internal-v23-SampleReward.aab") as bundle:
+          with zipfile.ZipFile("SoundboardX-Internal-v24-RewardDiagnostics.aab") as bundle:
               entry = "BUNDLE-METADATA/com.android.tools.build.obfuscation/proguard.map"
               if entry not in bundle.namelist():
                   raise SystemExit("AAB is missing embedded R8 mapping")
@@ -266,9 +266,9 @@ jobs:
       - name: Upload internal-test AAB artifact (no Play publishing)
         uses: actions/upload-artifact@v4
         with:
-          name: SoundboardX-Internal-v23-SampleReward
+          name: SoundboardX-Internal-v24-RewardDiagnostics
           path: |
-            SoundboardX-Internal-v23-SampleReward.aab
+            SoundboardX-Internal-v24-RewardDiagnostics.aab
             mapping.txt
             upload_certificate.pem
             upload_certificate_fingerprints.txt

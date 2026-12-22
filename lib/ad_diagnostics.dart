@@ -140,6 +140,11 @@ class AdDiagnostics {
                     const Text('Rewarded: Google sample ad unit (not mediation). Do not publish this build.',
                         style: TextStyle(fontWeight: FontWeight.bold)),
                     const Text('Banner configuration is unchanged. Do not click banner ads.'),
+                  ] else ...[
+                    const SizedBox(height: 8),
+                    const Text('Rewarded: configured ad unit · test device only',
+                        style: TextStyle(fontWeight: FontWeight.bold)),
+                    const Text('Check test mode separately for each ad network. A successful load does not confirm test mode. Do not click real ads.'),
                   ],
                   const SizedBox(height: 8),
                   const Text('Shows ordinary ad requests; no extra requests are sent. A loaded ad does not confirm test mode. Do not click ads unless test mode is verified.'),
