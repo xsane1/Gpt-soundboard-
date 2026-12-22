@@ -859,12 +859,15 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
       trackShape: const RoundedRectSliderTrackShape(),
       activeTrackColor: fader ? _border : _accent,
       inactiveTrackColor: _border,
-      disabledActiveTrackColor: const Color(0xff4a4b50),
-      disabledInactiveTrackColor: const Color(0xff303136),
+      // Restart temporarily locks edits, but the hardware look must not flash
+      // dark or change its colour while the sound prepares.
+      disabledActiveTrackColor: fader ? _border : _accent,
+      disabledInactiveTrackColor: _border,
       thumbColor: _accent,
-      disabledThumbColor: const Color(0xff737478),
+      disabledThumbColor: _accent,
       overlayColor: _accent.withAlpha(34),
-      thumbShape: fader ? const _EffectsFaderThumb() : const RoundSliderThumbShape(enabledThumbRadius: 8, elevation: 3),
+      thumbShape: fader ? const _EffectsFaderThumb() : const RoundSliderThumbShape(
+        enabledThumbRadius: 8, disabledThumbRadius: 8, elevation: 3),
       overlayShape: const RoundSliderOverlayShape(overlayRadius: 17),
       tickMarkShape: SliderTickMarkShape.noTickMark,
       showValueIndicator: ShowValueIndicator.never,
@@ -899,8 +902,9 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
     child: OutlinedButton(
       style: OutlinedButton.styleFrom(
         foregroundColor: _accent,
-        disabledForegroundColor: _muted,
+        disabledForegroundColor: _accent,
         backgroundColor: _palette.panelAlt,
+        disabledBackgroundColor: _palette.panelAlt,
         side: BorderSide(color: _border),
         minimumSize: const Size(0, 52),
         padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
@@ -1071,15 +1075,15 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
     OutlinedButton.icon(
       onPressed: restarting ? null : () => changeEffects(action),
       style: OutlinedButton.styleFrom(
-        foregroundColor: _accent, disabledForegroundColor: _muted,
-        backgroundColor: _surface,
+        foregroundColor: _accent, disabledForegroundColor: _accent,
+        backgroundColor: _surface, disabledBackgroundColor: _surface,
         side: BorderSide(color: _border),
         padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 8),
         minimumSize: const Size(0, 40),
         shape: OrchidCopperShape(borderRadius: BorderRadius.circular(8)),
       ),
       icon: Icon(icon, size: 16),
-      label: Text(name, style: _type(12, color: restarting ? _muted : _ink,
+      label: Text(name, style: _type(12, color: _ink,
         weight: FontWeight.w600)),
     );
 
@@ -1201,14 +1205,11 @@ class _EffectsFaderThumb extends SliderComponentShape {
     final rect = Rect.fromCenter(center: center, width: 19, height: 30);
     final cap = RRect.fromRectAndRadius(rect, const Radius.circular(4));
     canvas.drawRRect(cap.shift(const Offset(1.5, 1)), Paint()..color = const Color(0xaa000000));
-    final enabled = enableAnimation.value;
-    final metal = LinearGradient(
+    // The physical fader cap retains its metal finish during the brief
+    // restart lock, just like a real mixer knob.
+    const metal = LinearGradient(
       begin: Alignment.centerLeft, end: Alignment.centerRight,
-      colors: [
-        Color.lerp(const Color(0xff414246), const Color(0xff73767a), enabled)!,
-        Color.lerp(const Color(0xff737478), const Color(0xffe9e8e3), enabled)!,
-        Color.lerp(const Color(0xff48494e), const Color(0xff939497), enabled)!,
-      ],
+      colors: [Color(0xff73767a), Color(0xffe9e8e3), Color(0xff939497)],
       stops: const [0, .46, 1],
     );
     canvas.drawRRect(cap, Paint()..shader = metal.createShader(rect));
@@ -1221,6 +1222,6 @@ class _EffectsFaderThumb extends SliderComponentShape {
       Paint()
         ..strokeWidth = 1.6
         ..strokeCap = StrokeCap.round
-        ..color = Color.lerp(const Color(0xff8b8c90), const Color(0xff94532d), enabled)!);
+        ..color = const Color(0xff94532d));
   }
 }
