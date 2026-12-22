@@ -808,7 +808,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
           for (final option in [false, true])
             ListTile(
               leading: Icon(option ? Icons.dark_mode_outlined : Icons.light_mode_outlined),
-              title: Text(option ? 'Original Charcoal' : 'Original Light'),
+              title: Text(option ? 'Default Dark Theme' : 'Default Light Theme'),
               subtitle: const Text('Free'),
               selected: (!premiumSession || premiumSkin == 0) && freeCharcoal == option,
               trailing: Icon((!premiumSession || premiumSkin == 0) && freeCharcoal == option
@@ -1283,8 +1283,8 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                   setupHeading('THEMES'),
                   setupRow(sheetContext, Icons.palette_outlined, const Color(0xff8051d2),
                     'Free themes', premiumSession && premiumSkin != 0
-                        ? 'Original Light · Original Charcoal'
-                        : (freeCharcoal ? 'Original Charcoal' : 'Original Light'),
+                        ? 'Default Light Theme · Default Dark Theme'
+                        : (freeCharcoal ? 'Default Dark Theme' : 'Default Light Theme'),
                     'free-theme'),
                   setupHeading('PERFORMANCE'),
                   SwitchListTile(
