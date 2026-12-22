@@ -211,6 +211,28 @@ if firebase_json:
 else:
     print("Firebase config absent: existing consent-controlled ads remain enabled by default.")
 source += '\n\ndependencies {\n    implementation("androidx.core:core:1.17.0")\n    implementation(platform("com.google.firebase:firebase-bom:34.7.0"))\n    implementation("com.google.firebase:firebase-config")\n    implementation("com.google.android.gms:play-services-time:16.0.1")\n}\n'
+# AdMob mediation: only the two approved networks. Android SDK adapters are
+# sufficient for this Android-only app; keep the existing Flutter GMA API.
+# Pin versions tested with google_mobile_ads 9.2.0 (Unity and Liftoff).
+source += """
+dependencies {
+    implementation("com.unity3d.ads:unity-ads:4.22.0")
+    implementation("com.google.ads.mediation:unity:4.22.0.0")
+    implementation("com.google.ads.mediation:vungle:7.8.0.0")
+}
+
+// GMA Next-Gen provides the legacy adapter API classes. Do not also bundle
+// legacy ads modules. Preserve legacy local builds if the flag isn't set.
+val soundboardNextGen = project.findProperty("dart-defines")?.toString()
+    ?.split(",")
+    ?.contains("VVNFX05FWFRfR0VOX1NESz10cnVl") == true
+if (soundboardNextGen) {
+    configurations.configureEach {
+        exclude(group = "com.google.android.gms", module = "play-services-ads")
+        exclude(group = "com.google.android.gms", module = "play-services-ads-lite")
+    }
+}
+"""
 gradle.write_text(source)
 print("Android API 36, audio-only permissions, advertising and R8 configured.")
 
