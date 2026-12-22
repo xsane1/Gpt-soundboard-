@@ -719,24 +719,36 @@ class _PremiumAppearanceDialogState extends State<PremiumAppearanceDialog> {
                           for (final name in const ['Pitch', 'Speed', 'EQ', 'Themes'])
                             Text('✓ $name', style: TextStyle(color: paid ? const Color(0xffe8ecff) : _muted, fontSize: 11)),
                         ]),
-                        const SizedBox(height: 11),
-                        Divider(height: 1, color: paid ? const Color(0xff77684e) : _palette.line),
-                        const SizedBox(height: 10),
-                        Row(children: [
-                          Icon(Icons.tune_rounded, size: 18,
-                            color: paid ? const Color(0xffe8c77d) : _accent),
-                          const SizedBox(width: 7),
-                          Expanded(child: Text('How to use audio tools',
-                            style: TextStyle(color: paid ? const Color(0xfff5e5bf) : _ink,
-                              fontSize: 13, fontWeight: FontWeight.w700))),
-                        ]),
-                        const SizedBox(height: 5),
-                        Text('Press and hold any pad with a sound, then tap Pitch, Speed & EQ. Adjust pitch, playback speed or Bass, Mid and Treble. Save effects, then save the pad.',
-                          style: TextStyle(color: paid ? const Color(0xffe2e7fa) : _muted,
-                            fontSize: 12, height: 1.4)),
                       ])),
                   ]),
                 )),
+                const SizedBox(height: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: _palette.panelAlt,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: _accent.withValues(alpha: .55)),
+                  ),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+                      Icon(Icons.tune_rounded, color: _accent, size: 18),
+                      const SizedBox(width: 6),
+                      Expanded(child: Text('To Access Premium Audio Tools',
+                        style: TextStyle(color: _accent, fontSize: 14,
+                          fontWeight: FontWeight.w700, fontStyle: FontStyle.normal))),
+                    ]),
+                    const SizedBox(height: 4),
+                    Text.rich(TextSpan(
+                      text: 'Long-press a loaded pad → ',
+                      children: const [
+                        TextSpan(text: 'Pitch, Speed & EQ.',
+                          style: TextStyle(fontWeight: FontWeight.w700)),
+                      ],
+                    ), style: TextStyle(color: _ink, fontSize: 13, height: 1.3,
+                      fontStyle: FontStyle.normal)),
+                  ]),
+                ),
                 const SizedBox(height: 15),
                 Row(children: [
                   Expanded(child: Text('Choose your theme', style: TextStyle(color: _ink,
