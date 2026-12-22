@@ -252,7 +252,7 @@ class _AudioLibraryPickerState extends State<AudioLibraryPicker> with WidgetsBin
           Padding(padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
             child: TextField(controller: search, decoration: const InputDecoration(
               prefixIcon: Icon(Icons.search), hintText: 'Search songs or folders',
-              border: OutlineInputBorder(), isDense: true))),
+              border: OrchidCopperInput(), isDense: true))),
           Padding(padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Row(children: [
               Expanded(child: Text('All audio · ${filtered.length}')),

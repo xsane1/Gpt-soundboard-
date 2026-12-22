@@ -703,7 +703,7 @@ class _SettingsSubscriptionPlansState extends State<SettingsSubscriptionPlans> {
       decoration: BoxDecoration(
         gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
           colors: [yearly ? const Color(0xff392d27) : const Color(0xff343b41), tint]),
-        borderRadius: BorderRadius.circular(14), border: Border.all(color: border, width: 1.2),
+        borderRadius: BorderRadius.circular(14), border: OrchidCopperBorder(side: BorderSide(color: border, width: 1.2)),
         boxShadow: [BoxShadow(color: _palette.shadow, offset: const Offset(0, 2), blurRadius: 2)]),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Align(alignment: Alignment.centerLeft,
@@ -750,7 +750,7 @@ class _SettingsSubscriptionPlansState extends State<SettingsSubscriptionPlans> {
       decoration: BoxDecoration(
         gradient: _palette.panelGradient,
         borderRadius: BorderRadius.circular(15),
-        border: Border.all(color: _line),
+        border: OrchidCopperBorder(side: BorderSide(color: _line, width: 1.2)),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(children: [

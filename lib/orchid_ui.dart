@@ -1,5 +1,121 @@
+import 'dart:ui' show ClipOp;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+
+// Static reflected copper: bright upper edge, darker mid-section and a
+// second highlight along the lower/right edge. No blur, layer or animation.
+const _copperFrame = LinearGradient(
+  begin: Alignment.topLeft, end: Alignment.bottomRight,
+  colors: [Color(0xffffdfbd), Color(0xffe6a577), Color(0xff774324),
+    Color(0xffca895e), Color(0xfff6c5a0), Color(0xff784528)],
+  stops: [0, .18, .43, .65, .82, 1],
+);
+
+void _paintCopperEdge(Canvas canvas, Rect rect, BorderRadius radius, BorderSide side) {
+  if (rect.isEmpty || side.style == BorderStyle.none || side.width <= 0) return;
+  final outer = radius.toRRect(rect);
+  final gradient = side.color.a == 1.0 ? _copperFrame : LinearGradient(
+    begin: _copperFrame.begin, end: _copperFrame.end,
+    colors: _copperFrame.colors.map((c) => c.withValues(alpha: side.color.a)).toList(),
+    stops: _copperFrame.stops,
+  );
+  final paint = Paint()..shader = gradient.createShader(rect);
+  if (rect.shortestSide <= side.width * 2) {
+    canvas.drawRRect(outer, paint);
+  } else {
+    canvas.drawDRRect(outer, outer.deflate(side.width), paint);
+  }
+}
+
+// A regular uniform border with a gradient shader. Box layout and hit targets
+// retain their existing sizes, and the border uses no intermediate bitmap.
+class OrchidCopperBorder extends Border {
+  const OrchidCopperBorder({BorderSide side = const BorderSide(
+    color: Color(0xffad7959), width: 1.2)}) : super.fromBorderSide(side);
+
+  @override
+  void paint(Canvas canvas, Rect rect, {TextDirection? textDirection,
+      BoxShape shape = BoxShape.rectangle, BorderRadius? borderRadius}) {
+    if (shape == BoxShape.circle) {
+      final circle = Rect.fromCircle(center: rect.center, radius: rect.shortestSide / 2);
+      _paintCopperEdge(canvas, circle, BorderRadius.circular(circle.width / 2), top);
+    } else {
+      _paintCopperEdge(canvas, rect, borderRadius ?? BorderRadius.zero, top);
+    }
+  }
+}
+
+class OrchidCopperShape extends RoundedRectangleBorder {
+  const OrchidCopperShape({super.side, super.borderRadius});
+
+  @override
+  OrchidCopperShape copyWith({BorderSide? side, BorderRadiusGeometry? borderRadius}) =>
+    OrchidCopperShape(side: side ?? this.side, borderRadius: borderRadius ?? this.borderRadius);
+
+  @override
+  OrchidCopperShape scale(double t) => OrchidCopperShape(
+    side: side.scale(t), borderRadius: borderRadius * t);
+
+  @override
+  void paint(Canvas canvas, Rect rect, {TextDirection? textDirection}) =>
+    _paintCopperEdge(canvas, rect, borderRadius.resolve(textDirection), side);
+}
+
+// Retain the standard floating-label gap in text fields while using the same
+// reflected copper edge as the panels. Explicit error borders remain red.
+class OrchidCopperInput extends OutlineInputBorder {
+  const OrchidCopperInput({
+    super.borderSide = const BorderSide(color: Color(0xffad7959), width: 1.2),
+    super.borderRadius = const BorderRadius.all(Radius.circular(12)),
+    super.gapPadding,
+  });
+
+  @override
+  OrchidCopperInput copyWith({BorderSide? borderSide, BorderRadius? borderRadius,
+      double? gapPadding}) => OrchidCopperInput(
+    borderSide: borderSide ?? this.borderSide,
+    borderRadius: borderRadius ?? this.borderRadius,
+    gapPadding: gapPadding ?? this.gapPadding);
+
+  @override
+  OrchidCopperInput scale(double t) => OrchidCopperInput(
+    borderSide: borderSide.scale(t), borderRadius: borderRadius * t,
+    gapPadding: gapPadding * t);
+
+  @override
+  ShapeBorder? lerpFrom(ShapeBorder? a, double t) {
+    if (a is OrchidCopperInput) return OrchidCopperInput(
+      borderSide: BorderSide.lerp(a.borderSide, borderSide, t),
+      borderRadius: BorderRadius.lerp(a.borderRadius, borderRadius, t)!,
+      gapPadding: a.gapPadding + (gapPadding - a.gapPadding) * t);
+    return super.lerpFrom(a, t);
+  }
+
+  @override
+  ShapeBorder? lerpTo(ShapeBorder? b, double t) {
+    if (b is OrchidCopperInput) return b.lerpFrom(this, t);
+    return super.lerpTo(b, t);
+  }
+
+  @override
+  void paint(Canvas canvas, Rect rect, {double? gapStart, double gapExtent = 0,
+      double gapPercentage = 0, TextDirection? textDirection}) {
+    canvas.save();
+    if (gapStart != null && gapExtent > 0 && gapPercentage > 0) {
+      final extent = (gapExtent + gapPadding * 2) * gapPercentage;
+      final start = textDirection == TextDirection.rtl
+        ? gapStart + gapPadding - extent : gapStart - gapPadding;
+      final left = start.clamp(0.0, rect.width).toDouble();
+      final right = (start + extent).clamp(0.0, rect.width).toDouble();
+      if (right > left) canvas.clipRect(Rect.fromLTRB(rect.left + left,
+        rect.top - 1, rect.left + right, rect.top + borderSide.width + 2),
+        clipOp: ClipOp.difference);
+    }
+    _paintCopperEdge(canvas, rect, borderRadius, borderSide);
+    canvas.restore();
+  }
+}
 
 // Shared palette for secondary pages only. The board/chassis continues to
 // use its original theme, pad colors, artwork, and layout.
@@ -23,11 +139,7 @@ class OrchidPalette {
     colors: [Color(0xfff4c29e), Color(0xffd99669), Color(0xffe6ad83), Color(0xffb6754f)],
     stops: [0, .30, .54, 1],
   );
-  LinearGradient get frameGradient => const LinearGradient(
-    begin: Alignment.topLeft, end: Alignment.bottomRight,
-    colors: [Color(0xffefba94), Color(0xff98603f), Color(0xffd59b73), Color(0xff70462f)],
-    stops: [0, .36, .66, 1],
-  );
+  LinearGradient get frameGradient => _copperFrame;
   LinearGradient get panelGradient => const LinearGradient(
     begin: Alignment.topCenter, end: Alignment.bottomCenter,
     colors: [Color(0xff353336), Color(0xff1e1e21)],
@@ -38,7 +150,7 @@ class OrchidPalette {
         begin: Alignment.topCenter, end: Alignment.bottomCenter,
         colors: [panelAlt, panel]) : panelGradient,
       borderRadius: BorderRadius.circular(radius),
-      border: Border.all(color: selected ? primary : line, width: 1.2),
+      border: OrchidCopperBorder(side: BorderSide(color: selected ? primary : line, width: 1.2)),
       boxShadow: [BoxShadow(color: shadow, offset: const Offset(0, 2), blurRadius: 2)],
     );
 
@@ -57,7 +169,7 @@ class OrchidPalette {
       );
     final copper = ThemeData(colorScheme: scheme, useMaterial3: true,
       fontFamily: 'Roboto');
-    OutlineInputBorder inputBorder(Color color, {double width = 1.2}) => OutlineInputBorder(
+    OutlineInputBorder inputBorder(Color color, {double width = 1.2}) => OrchidCopperInput(
       borderRadius: BorderRadius.circular(12),
       borderSide: BorderSide(color: color, width: width));
     return copper.copyWith(
@@ -65,7 +177,7 @@ class OrchidPalette {
       textTheme: copper.textTheme.apply(bodyColor: ink, displayColor: ink),
       dialogTheme: copper.dialogTheme.copyWith(backgroundColor: surface,
         surfaceTintColor: Colors.transparent,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22),
+        shape: OrchidCopperShape(borderRadius: BorderRadius.circular(22),
           side: BorderSide(color: line, width: 1.2))),
       bottomSheetTheme: copper.bottomSheetTheme.copyWith(backgroundColor: surface,
         modalBackgroundColor: surface, surfaceTintColor: Colors.transparent,
@@ -76,6 +188,10 @@ class OrchidPalette {
         filled: true, fillColor: const Color(0xff171719),
         border: inputBorder(line), enabledBorder: inputBorder(line),
         focusedBorder: inputBorder(primary, width: 1.7),
+        errorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: scheme.error, width: 1.2)),
+        focusedErrorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: scheme.error, width: 1.7)),
         labelStyle: TextStyle(color: muted),
         floatingLabelStyle: TextStyle(color: primary),
       ),
@@ -88,7 +204,7 @@ class OrchidPalette {
       outlinedButtonTheme: OutlinedButtonThemeData(style: OutlinedButton.styleFrom(
         foregroundColor: primary, backgroundColor: panel,
         side: BorderSide(color: line, width: 1.2), minimumSize: const Size(0, 46),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        shape: OrchidCopperShape(borderRadius: BorderRadius.circular(12)),
       )),
       textButtonTheme: TextButtonThemeData(style: TextButton.styleFrom(foregroundColor: primary)),
       sliderTheme: copper.sliderTheme.copyWith(activeTrackColor: primary, thumbColor: primary,
@@ -139,7 +255,7 @@ Future<T?> showOrchidSheet<T>({required BuildContext context,
     context: context, useSafeArea: useSafeArea,
     isScrollControlled: isScrollControlled, showDragHandle: showDragHandle,
     backgroundColor: OrchidPalette.of(context).surface,
-    shape: const RoundedRectangleBorder(
+    shape: const OrchidCopperShape(
       borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
       side: BorderSide(color: Color(0xffad7959), width: 1.2)),
     clipBehavior: Clip.antiAlias,
@@ -156,6 +272,7 @@ class OrchidAction extends StatelessWidget {
     final p = OrchidPalette.of(context);
     if (onPressed == null) return FilledButton(onPressed: null, child: Text(label));
     return DecoratedBox(decoration: BoxDecoration(gradient: p.actionGradient,
+      border: const OrchidCopperBorder(),
       borderRadius: BorderRadius.circular(12),
       boxShadow: [BoxShadow(color: p.shadow, blurRadius: 7, offset: const Offset(0, 3))]),
       child: FilledButton(style: FilledButton.styleFrom(backgroundColor: Colors.transparent,

@@ -1126,7 +1126,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       width: 40, height: 40,
       decoration: BoxDecoration(
         gradient: p.actionGradient,
-        border: Border.all(color: accent.withAlpha(160)),
+        border: OrchidCopperBorder(side: BorderSide(color: accent.withValues(alpha: .85))),
         borderRadius: BorderRadius.circular(11),
         boxShadow: [BoxShadow(color: p.shadow, offset: const Offset(0, 2), blurRadius: 2)],
       ),
@@ -1188,7 +1188,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(15),
         gradient: p.panelGradient,
-        border: Border.all(color: p.line, width: 1.2),
+        border: const OrchidCopperBorder(),
         boxShadow: [BoxShadow(color: p.shadow, offset: const Offset(0, 2), blurRadius: 2)],
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -3957,7 +3957,7 @@ class _PadBanksSheet extends StatelessWidget {
       decoration: BoxDecoration(
         gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
           colors: selected ? const [Color(0xff40322b), Color(0xff292526)] : [p.panelAlt, p.surface]),
-        border: Border.all(color: border, width: selected ? 1.5 : 1),
+        border: OrchidCopperBorder(side: BorderSide(color: border, width: selected ? 1.5 : 1.2)),
         borderRadius: radius,
         boxShadow: selected ? [BoxShadow(color: p.shadow, blurRadius: 8, offset: const Offset(0, 3))] : null,
       ),
@@ -3971,7 +3971,7 @@ class _PadBanksSheet extends StatelessWidget {
                     gradient: selected ? p.actionGradient : null,
                     color: selected ? null : p.panelAlt,
                     borderRadius: BorderRadius.circular(11),
-                    border: selected ? null : Border.all(color: p.line.withAlpha(150))),
+                    border: selected ? null : OrchidCopperBorder(side: BorderSide(color: p.line.withAlpha(185)))),
                     child: Icon(selected ? Icons.check_rounded : Icons.folder_outlined,
                       color: selected ? p.onPrimary : p.primary, size: 24)),
                   const SizedBox(width: 11),
@@ -4166,7 +4166,7 @@ class _BoardSearchDialogState extends State<_BoardSearchDialog> {
                   decoration: const InputDecoration(
                     prefixIcon: Icon(Icons.search),
                     hintText: 'Bank or song name',
-                    border: OutlineInputBorder(),
+                    border: OrchidCopperInput(),
                   ),
                 ),
                 const SizedBox(height: 6),

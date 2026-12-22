@@ -631,8 +631,8 @@ class _PremiumAppearanceDialogState extends State<PremiumAppearanceDialog> {
         backgroundColor: _palette.surface,
         clipBehavior: Clip.antiAlias,
         surfaceTintColor: Colors.transparent,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(23),
-          side: BorderSide(color: _palette.line)),
+        shape: OrchidCopperShape(borderRadius: BorderRadius.circular(23),
+          side: BorderSide(color: _palette.line, width: 1.3)),
         child: OrchidSurface(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 420),
           child: Padding(padding: const EdgeInsets.all(15),
             child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -722,7 +722,7 @@ class _PremiumAppearanceDialogState extends State<PremiumAppearanceDialog> {
                 ),
                 ClipRRect(borderRadius: BorderRadius.circular(14), child: DecoratedBox(
                   decoration: BoxDecoration(
-                    border: paid ? Border.all(color: const Color(0xff947b4b)) : null,
+                    border: paid ? Border.all(color: const Color(0xff947b4b)) : const OrchidCopperBorder(),
                     borderRadius: BorderRadius.circular(14),
                     gradient: LinearGradient(
                     begin: Alignment.topLeft, end: Alignment.bottomRight,
@@ -793,7 +793,7 @@ class _PremiumAppearanceDialogState extends State<PremiumAppearanceDialog> {
               Row(children: [
                 Expanded(child: OutlinedButton(onPressed: loading ? null : () => Navigator.pop(context),
                   style: OutlinedButton.styleFrom(foregroundColor: _muted, minimumSize: const Size(0, 46),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))),
+                    shape: OrchidCopperShape(borderRadius: BorderRadius.circular(10))),
                   child: const Text('Cancel'))),
                 const SizedBox(width: 9),
                 Expanded(flex: 2, child: OrchidAction(
@@ -873,7 +873,7 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
       decoration: BoxDecoration(
         color: _palette.panelAlt, borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: _border),
+        border: OrchidCopperBorder(side: BorderSide(color: _border, width: 1.2)),
       ),
       child: Text(_formatted(value, unit),
         maxLines: 1, style: _type(size, color: _accent,
@@ -931,7 +931,7 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
         side: BorderSide(color: _border),
         minimumSize: const Size(0, 52),
         padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
+        shape: OrchidCopperShape(borderRadius: BorderRadius.circular(11)),
       ),
       onPressed: restarting ? null : restart,
       child: Row(children: [
@@ -969,7 +969,7 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
         decoration: BoxDecoration(
           color: _palette.panel,
           borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: _border),
+          border: OrchidCopperBorder(side: BorderSide(color: _border, width: 1.2)),
         ),
         child: Column(children: [
           Text(label, style: _type(13, weight: FontWeight.w700)),
@@ -998,7 +998,7 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
                     decoration: BoxDecoration(
                       color: _palette.panelAlt,
                       borderRadius: BorderRadius.circular(5),
-                      border: Border.all(color: _border),
+                      border: OrchidCopperBorder(side: BorderSide(color: _border, width: 1.2)),
                     ),
                   )),
                   IgnorePointer(child: SizedBox(
@@ -1103,7 +1103,7 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
         side: BorderSide(color: _border),
         padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 8),
         minimumSize: const Size(0, 40),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        shape: OrchidCopperShape(borderRadius: BorderRadius.circular(8)),
       ),
       icon: Icon(icon, size: 16),
       label: Text(name, style: _type(12, color: restarting ? _muted : _ink,
@@ -1116,7 +1116,7 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
       style: OutlinedButton.styleFrom(
         foregroundColor: _muted, minimumSize: const Size(0, 48),
         side: BorderSide(color: _border),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        shape: OrchidCopperShape(borderRadius: BorderRadius.circular(10)),
       ),
       child: Text('Cancel', style: _type(14, color: _muted, weight: FontWeight.w700)),
     )),
@@ -1133,7 +1133,7 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
           shadowColor: Colors.transparent, elevation: 0,
           minimumSize: const Size(0, 48),
           padding: const EdgeInsets.symmetric(horizontal: 9),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+          shape: OrchidCopperShape(borderRadius: BorderRadius.circular(10)),
         ),
         icon: const Icon(Icons.check_rounded, size: 20),
         label: Text('Save', style: _type(15, color: _palette.onPrimary, weight: FontWeight.w800)),
@@ -1145,8 +1145,8 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
       insetPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
       backgroundColor: _background, surfaceTintColor: Colors.transparent,
       clipBehavior: Clip.antiAlias,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22),
-        side: BorderSide(color: _border)),
+      shape: OrchidCopperShape(borderRadius: BorderRadius.circular(22),
+        side: BorderSide(color: _border, width: 1.3)),
       child: OrchidSurface(child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 440),
         child: Padding(
@@ -1159,7 +1159,7 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
                   width: 39, height: 39,
                   decoration: BoxDecoration(
                     color: _palette.panelAlt, borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: _border),
+                    border: OrchidCopperBorder(side: BorderSide(color: _border, width: 1.2)),
                   ),
                   child: Icon(Icons.tune_rounded, color: _accent, size: 23),
                 ),

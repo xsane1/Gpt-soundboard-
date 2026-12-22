@@ -759,7 +759,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
         padding: const EdgeInsets.symmetric(horizontal: 7),
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         side: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+        shape: OrchidCopperShape(borderRadius: BorderRadius.circular(6)),
       ),
       onPressed: canEdit && validMarker(first) ? () => setPoint(first, markerPosition) : null,
       child: const Text('Use marker', style: TextStyle(fontSize: 11,
@@ -767,7 +767,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
     );
     return Container(
       decoration: BoxDecoration(color: surface.withAlpha(150),
-        borderRadius: BorderRadius.circular(7)),
+        borderRadius: BorderRadius.circular(7), border: const OrchidCopperBorder()),
       clipBehavior: Clip.antiAlias,
       child: Container(
         decoration: BoxDecoration(border: Border(left: BorderSide(color: color, width: 3))),
@@ -853,7 +853,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
       decoration: BoxDecoration(
         color: Theme.of(context).colorScheme.surfaceContainerHighest.withAlpha(130),
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
+        border: const OrchidCopperBorder(),
       ),
       child: Row(children: [
         readout('Total song length', trimTime(total), durationLabel, blue),
@@ -870,7 +870,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
       final actionStyle = FilledButton.styleFrom(
         minimumSize: const Size(0, 44),
         padding: const EdgeInsets.symmetric(horizontal: 8),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        shape: OrchidCopperShape(borderRadius: BorderRadius.circular(8)),
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
       );
       final loopControl = InkWell(
@@ -956,7 +956,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
         minimumSize: const Size(0, 44),
         padding: const EdgeInsets.symmetric(horizontal: 6),
         backgroundColor: Theme.of(context).colorScheme.surfaceContainerHighest.withAlpha(150),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        shape: OrchidCopperShape(borderRadius: BorderRadius.circular(8)),
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
       ),
       onPressed: busy || total == 0 ? null : reset,
@@ -1143,6 +1143,9 @@ class _TrimWaveformPainter extends CustomPainter {
         Paint()..color = (dark ? const Color(0xffcc926c) : const Color(0xff7856ac))..style = PaintingStyle.stroke..strokeWidth = 1.4);
     }
     canvas.restore();
+    if (dark) const OrchidCopperBorder(side: BorderSide(
+      color: Color(0xffad7959), width: 1.2)).paint(canvas, area,
+        borderRadius: BorderRadius.circular(7));
     final centers = _trimHandleCenters(x(start), x(end), width);
     void marker(int time, double? handleX, Color color) {
       if (handleX == null) return;
