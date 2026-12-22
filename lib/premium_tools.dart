@@ -775,7 +775,7 @@ class _PremiumAppearanceDialogState extends State<PremiumAppearanceDialog> {
                     ]),
                     const SizedBox(height: 4),
                     Text.rich(TextSpan(
-                      text: 'Long-press a loaded pad → ',
+                      text: 'Long-press a loaded pad to access ',
                       children: const [
                         TextSpan(text: 'Pitch, Speed & EQ.',
                           style: TextStyle(fontWeight: FontWeight.w700)),
