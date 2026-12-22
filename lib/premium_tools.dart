@@ -609,16 +609,9 @@ class _PremiumAppearanceDialogState extends State<PremiumAppearanceDialog> {
     final periodEnd = widget.paidExpiry?.call();
     final paidDetail = periodEnd == null ? 'Subscription active · Ad-free'
       : '${widget.paidPlan?.call() ?? 'Subscription'} · Period ends ${MaterialLocalizations.of(context).formatMediumDate(periodEnd)}';
-    return PopScope(canPop: !loading, child: Dialog(
-        insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-        backgroundColor: _palette.surface,
-        clipBehavior: Clip.antiAlias,
-        surfaceTintColor: Colors.transparent,
-        shape: OrchidCopperShape(borderRadius: BorderRadius.circular(23),
-          side: BorderSide(color: _palette.line, width: 1.3)),
-        child: OrchidSurface(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 420),
-          child: Padding(padding: const EdgeInsets.all(15),
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
+    return PopScope(canPop: !loading, child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+          child: Column(mainAxisSize: MainAxisSize.max, children: [
               Row(children: [
                 Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text('SOUNDBOARD X', style: TextStyle(color: _muted, fontSize: 10,
@@ -631,7 +624,7 @@ class _PremiumAppearanceDialogState extends State<PremiumAppearanceDialog> {
                   icon: Icon(Icons.close, color: _muted)),
               ]),
               const SizedBox(height: 10),
-              Flexible(child: SingleChildScrollView(child: Column(
+              Expanded(child: SingleChildScrollView(child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 if (active && !paid) Container(
                   margin: const EdgeInsets.only(bottom: 12), padding: const EdgeInsets.all(13),
@@ -775,7 +768,6 @@ class _PremiumAppearanceDialogState extends State<PremiumAppearanceDialog> {
                   label: 'Apply Theme')),
               ]),
             ]),
-          ))),
     ));
   }
 }

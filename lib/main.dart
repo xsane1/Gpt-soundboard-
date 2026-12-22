@@ -730,27 +730,10 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       else message('Open Settings to choose a subscription.');
       return;
     }
-    // Membership needs an opaque full-viewport backdrop. A modal dialog's
-    // translucent barrier exposes the light board and its system-bar area.
-    // Keep the existing copper dialog and its actions on a dedicated dark
-    // route instead, including the area outside the dialog and safe insets.
-    final openTools = await Navigator.of(context, rootNavigator: true).push<bool>(
-      PageRouteBuilder<bool>(
-        opaque: true,
-        transitionDuration: Duration.zero,
-        reverseTransitionDuration: Duration.zero,
-        pageBuilder: (routeContext, animation, secondaryAnimation) => OrchidRouteTheme(
-          builder: (pageContext) => Scaffold(
-            backgroundColor: OrchidPalette.of(pageContext).surface,
-            body: OrchidSurface(child: SizedBox.expand(child: SafeArea(
-              child: SubscriptionDetailsDialog(
-                subscription: subscription,
-                onManage: () => unawaited(openSupportLink('manage-subscription'))),
-            ))),
-          ),
-        ),
-      ),
-    );
+    final openTools = await showOrchidPage<bool>(context: context,
+      builder: (_) => SubscriptionDetailsDialog(
+        subscription: subscription,
+        onManage: () => unawaited(openSupportLink('manage-subscription'))));
     if (mounted && openTools == true && premiumTimeValid) {
       await openPremium();
     }
@@ -822,10 +805,17 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   // Free board themes must be available without any entitlement or ad.
   Future<void> chooseFreeTheme() async {
     if (!mounted || stopping || !ready) return;
-    final selected = await showOrchidDialog<bool>(context: context,
-      builder: (dialogContext) => SimpleDialog(
-        title: const Text('Free themes'),
+    final selected = await showOrchidPage<bool>(context: context,
+      builder: (pageContext) => ListView(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 18),
         children: [
+          Row(children: [
+            const Expanded(child: Text('Free themes', style: TextStyle(
+              fontSize: 23, fontWeight: FontWeight.w800))),
+            IconButton(tooltip: 'Close', onPressed: () => Navigator.pop(pageContext),
+              icon: const Icon(Icons.close)),
+          ]),
+          const SizedBox(height: 12),
           for (final option in [false, true])
             ListTile(
               leading: Icon(option ? Icons.dark_mode_outlined : Icons.light_mode_outlined),
@@ -834,7 +824,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
               selected: (!premiumSession || premiumSkin == 0) && freeCharcoal == option,
               trailing: Icon((!premiumSession || premiumSkin == 0) && freeCharcoal == option
                   ? Icons.radio_button_checked : Icons.radio_button_unchecked),
-              onTap: () => Navigator.pop(dialogContext, option),
+              onTap: () => Navigator.pop(pageContext, option),
             ),
           const SizedBox(height: 8),
         ],
@@ -864,8 +854,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     if (!mounted || !premiumTimeValid || stopping) return;
     final subscribed = subscription.active;
     if (!subscribed && premiumRewardCount < PremiumReward.maxAds) unawaited(PremiumReward.preload(_canPreloadPremium));
-    final result = await showOrchidDialog<PremiumAppearance>(context: context,
-      barrierDismissible: false,
+    final result = await showOrchidPage<PremiumAppearance>(context: context,
       builder: (_) => PremiumAppearanceDialog(initial: PremiumAppearance(premiumSkin),
         expires: DateTime.fromMillisecondsSinceEpoch(premiumUntil),
         rewardCount: premiumRewardCount, onExtend: extendPremium,

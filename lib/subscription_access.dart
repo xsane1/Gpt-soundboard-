@@ -830,15 +830,8 @@ class SubscriptionDetailsDialog extends StatelessWidget {
         );
       }
         final palette = OrchidPalette.of(context);
-        return Dialog(
-          insetPadding: const EdgeInsets.symmetric(horizontal: 13, vertical: 15),
-          backgroundColor: palette.surface,
-          surfaceTintColor: Colors.transparent,
-          clipBehavior: Clip.antiAlias,
-          shape: OrchidCopperShape(borderRadius: BorderRadius.circular(24),
-            side: BorderSide(color: palette.line, width: 1.3)),
-          child: OrchidSurface(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 430),
-            child: SingleChildScrollView(padding: const EdgeInsets.fromLTRB(15, 12, 15, 10),
+        return SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 18),
               child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 Row(children: [
                   const Expanded(child: Text('Your membership', style: TextStyle(
@@ -866,7 +859,7 @@ class SubscriptionDetailsDialog extends StatelessWidget {
                   const Padding(padding: EdgeInsets.fromLTRB(7, 0, 7, 7),
                     child: Text('Your last verified access is still active. Reconnect to refresh membership details.',
                       textAlign: TextAlign.center, style: TextStyle(color: PremiumMembershipCard._muted, fontSize: 12))),
-              ])))),
+              ]),
         );
     });
   }
