@@ -657,36 +657,71 @@ class _PremiumAppearanceDialogState extends State<PremiumAppearanceDialog> {
                 if (active && !paid) Container(
                   margin: const EdgeInsets.only(bottom: 12), padding: const EdgeInsets.all(13),
                   decoration: BoxDecoration(
-                    gradient: _palette.panelGradient,
+                    color: const Color(0xff1c1c1c),
                     borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: _palette.line)),
+                    border: Border.all(color: const Color(0xffffc400), width: 1.5)),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                     Row(children: [
                       Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Text('EXTEND ACCESS', style: TextStyle(color: _accent,
-                          fontSize: 10, letterSpacing: 1, fontWeight: FontWeight.w700)),
+                        const Text('EXTEND PREMIUM ACCESS', style: TextStyle(
+                          color: Color(0xffffd700), fontSize: 11, letterSpacing: .7,
+                          fontWeight: FontWeight.w800, fontStyle: FontStyle.normal)),
                         const SizedBox(height: 4),
-                        Text(limitReached ? 'Extension limit reached' : '+${PremiumReward.hoursPerAd} Hours',
-                          style: TextStyle(color: _ink, fontSize: 22, fontWeight: FontWeight.w800)),
+                        Text(limitReached ? 'Extension limit reached' : '${PremiumReward.hoursPerAd} More Hours',
+                          style: const TextStyle(color: Color(0xffffd700), fontSize: 22,
+                            fontWeight: FontWeight.w800, fontStyle: FontStyle.normal)),
                       ])),
                       Icon(limitReached ? Icons.check_circle_outline : Icons.schedule,
-                        size: 28, color: _accent),
+                        size: 28, color: const Color(0xffffd700)),
                     ]),
                     const SizedBox(height: 7),
                     Text(limitReached ? 'All extensions used. Enjoy your remaining access. A new cycle starts after expiry.'
-                      : 'Watch one optional rewarded ad session (may include two videos) to add ${PremiumReward.hoursPerAd} hours. ${PremiumReward.maxAds - rewardCount} extensions left. Up to ${PremiumReward.maxHours} hours per access period. Banner ads remain.',
-                      style: TextStyle(color: _muted, fontSize: 12, height: 1.4)),
+                      : 'Watch an optional rewarded ad session to extend your Premium access by ${PremiumReward.hoursPerAd} hours. May include two videos.',
+                      style: const TextStyle(color: Colors.white, fontSize: 13, height: 1.4,
+                        fontStyle: FontStyle.normal)),
+                    if (!limitReached) ...[
+                      const SizedBox(height: 6),
+                      Text('${PremiumReward.maxAds - rewardCount} ${PremiumReward.maxAds - rewardCount == 1 ? 'extension' : 'extensions'} remaining · Up to ${PremiumReward.maxHours} hours per access period. Banner ads remain.',
+                        style: const TextStyle(color: Color(0xffcccccc), fontSize: 12,
+                          height: 1.35, fontStyle: FontStyle.normal)),
+                    ],
                     const SizedBox(height: 10),
-                    FilledButton.icon(
-                      style: FilledButton.styleFrom(backgroundColor: _accent,
-                        foregroundColor: _palette.onPrimary, minimumSize: const Size(0, 44),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9))),
-                      onPressed: loading || limitReached ? null : extend,
-                      icon: loading ? const SizedBox(width: 16, height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2)) :
-                        Icon(limitReached ? Icons.check : Icons.play_circle_outline, size: 18),
-                      label: Text(loading ? 'Loading ad…' : limitReached ? 'All rewards used' :
-                        'Watch Ad · +${PremiumReward.hoursPerAd} Hours')),
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(9),
+                        border: Border.all(color: loading || limitReached
+                          ? const Color(0xff686050) : const Color(0xffffe56a)),
+                        gradient: loading || limitReached
+                          ? const LinearGradient(colors: [Color(0xff45413a), Color(0xff302d28)],
+                              begin: Alignment.topCenter, end: Alignment.bottomCenter)
+                          : const LinearGradient(
+                              begin: Alignment.topCenter, end: Alignment.bottomCenter,
+                              colors: [Color(0xffffed73), Color(0xffffd700), Color(0xffedaa00)],
+                              stops: [0, .45, 1])),
+                      child: FilledButton(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: Colors.transparent,
+                          disabledBackgroundColor: Colors.transparent,
+                          foregroundColor: const Color(0xff151515),
+                          disabledForegroundColor: const Color(0xffded6bf),
+                          shadowColor: Colors.transparent,
+                          minimumSize: const Size(0, 46),
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                          textStyle: const TextStyle(fontSize: 15,
+                            fontWeight: FontWeight.w900, fontStyle: FontStyle.normal),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9))),
+                        onPressed: loading || limitReached ? null : extend,
+                        child: loading
+                          ? const Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                              SizedBox(width: 16, height: 16, child: CircularProgressIndicator(
+                                strokeWidth: 2, color: Color(0xffded6bf))),
+                              SizedBox(width: 8),
+                              Flexible(child: Text('Loading ad…', textAlign: TextAlign.center)),
+                            ])
+                          : Text(limitReached ? 'All rewards used' : 'Watch Ad & Extend Access',
+                              textAlign: TextAlign.center),
+                      ),
+                    ),
                   ]),
                 ),
                 ClipRRect(borderRadius: BorderRadius.circular(14), child: DecoratedBox(
