@@ -148,7 +148,8 @@ class PremiumReward {
   static const int hoursPerAd = 2;
   static const int maxAds = 4;
   static const int maxHours = hoursPerAd * maxAds;
-  static const id = String.fromEnvironment('ADMOB_REWARDED_ID');
+  static const id = AdDiagnostics.sampleRewarded
+      ? AdDiagnostics.sampleRewardedId : String.fromEnvironment('ADMOB_REWARDED_ID');
   static bool get available => Platform.isAndroid && id.isNotEmpty;
   static RewardedAd? _cached;
   static DateTime? _cachedAt;
@@ -209,7 +210,8 @@ class PremiumReward {
       if (!await ConsentInformation.instance.canRequestAds() || !valid()) return;
       if (!await AdDelivery.reward.reserve() || !valid()) return;
       requested = true;
-      if (AdDiagnostics.enabled) AdDiagnostics.event('Rewarded', 'Request started');
+      if (AdDiagnostics.enabled) AdDiagnostics.event('Rewarded',
+          AdDiagnostics.sampleRewarded ? 'Request started · Google sample unit' : 'Request started · configured unit');
       final loaded = Completer<RewardedAd?>();
       // Bound the entire SDK load wait, including callback failure. Dispose
       // late completions rather than letting a timed-out request show an ad.

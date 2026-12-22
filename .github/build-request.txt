@@ -1,1 +1,1 @@
-Signed AAB for Google Play Internal Testing: 1.0.11+22. Passive, opt-in build-time Ad Diagnostics only. Do not promote this diagnostic bundle to production.
+Signed AAB for Google Play Internal Testing: 1.0.12+23. Google sample rewarded ad unit and local, redacted error diagnostics. Same SDK and existing consent, request cooldown, premium and real banner configuration. Do not promote this sample-ad diagnostic bundle to production.

@@ -7,6 +7,9 @@ import 'orchid_ui.dart';
 // enabled by the internal-test workflow's compile-time flag.
 class AdDiagnostics {
   static const enabled = bool.fromEnvironment('ENABLE_AD_DIAGNOSTICS');
+  // Both flags must be enabled by the isolated internal build.
+  static const sampleRewarded = enabled && bool.fromEnvironment('USE_SAMPLE_REWARDED_AD');
+  static const sampleRewardedId = 'ca-app-pub-3940256099942544/5224354917';
   static final changes = ValueNotifier<int>(0);
   static Map<String, String> _adapters = {};
   static String _sdk = 'Waiting for normal SDK initialization';
@@ -52,17 +55,37 @@ class AdDiagnostics {
     } catch (_) {}
   }
 
+  // Retain useful SDK error text, but not URL paths, queries or raw credentials.
+  static String _message(String text) {
+    final safe = text
+        .replaceAllMapped(RegExp(r'https?://[^\s]+', caseSensitive: false), (match) {
+          final uri = Uri.tryParse(match.group(0)!);
+          return uri != null && uri.host.isNotEmpty
+              ? uri.scheme + '://' + uri.host + '/[details omitted]' : '[URL omitted]';
+        })
+        .replaceAll(RegExp(r'(?:Bearer\s+|(?:api[_-]?key|token|authorization|password|signature)\s*[:=]\s*)[^\s,;]+', caseSensitive: false), '[credential omitted]')
+        .trim();
+    if (safe.isEmpty) return 'No SDK message reported';
+    return safe.length > 1500 ? safe.substring(0, 1500) + '…' : safe;
+  }
+
   static String _responseDetails(ResponseInfo? response) {
-    if (response == null) return '';
-    final details = <String>[];
-    for (final adapter in (response.adapterResponses ?? <AdapterResponseInfo>[]).take(8)) {
+    if (response == null) return '\nResponse info: not reported';
+    final responseId = response.responseId;
+    final adapters = response.adapterResponses ?? <AdapterResponseInfo>[];
+    final details = <String>[
+      'Response ID: ' + (responseId == null || responseId.isEmpty ? 'not reported' : 'present'),
+      'Adapter responses: ' + adapters.length.toString(),
+    ];
+    for (final adapter in adapters.take(8)) {
       final name = adapter.adSourceName.isNotEmpty
           ? adapter.adSourceName : _network(adapter.adapterClassName);
       final error = adapter.adError;
-      final result = error == null ? 'no error reported' : 'error ${error.code}';
+      final result = error == null ? 'no error reported' :
+          '${error.domain} / ${error.code}: ${_message(error.message)}';
       details.add('  $name: $result');
     }
-    return details.isEmpty ? '' : '\nAdapter responses:\n' + details.join('\n');
+    return '\n' + details.join('\n');
   }
 
   static void loaded(String format, ResponseInfo? response) {
@@ -85,9 +108,11 @@ class AdDiagnostics {
     try {
       if (error is LoadAdError) {
         event(format, '$stage · ' + error.domain + ' / ' + error.code.toString() +
+            '\nSDK message: ${_message(error.message)}' +
             _responseDetails(error.responseInfo));
       } else if (error is AdError) {
-        event(format, '$stage · ' + error.domain + ' / ' + error.code.toString());
+        event(format, '$stage · ' + error.domain + ' / ' + error.code.toString() +
+            '\nSDK message: ${_message(error.message)}');
       } else {
         event(format, '$stage · ' + (error is String ? error : error.runtimeType.toString()));
       }
@@ -110,6 +135,12 @@ class AdDiagnostics {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   const Text('Internal test only · Live session'),
+                  if (sampleRewarded) ...[
+                    const SizedBox(height: 8),
+                    const Text('Rewarded: Google sample ad unit (not mediation). Do not publish this build.',
+                        style: TextStyle(fontWeight: FontWeight.bold)),
+                    const Text('Banner configuration is unchanged. Do not click banner ads.'),
+                  ],
                   const SizedBox(height: 8),
                   const Text('Shows ordinary ad requests; no extra requests are sent. A loaded ad does not confirm test mode. Do not click ads unless test mode is verified.'),
                   const Divider(),
