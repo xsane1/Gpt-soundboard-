@@ -3067,7 +3067,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                 decoration: const InputDecoration(labelText: 'Sound name'), maxLength: 36),
               if (supportsPadColour) ...[
                 const SizedBox(height: 8),
-                const Text('Pad light colour'),
+                Text('Pad light colour', style: TextStyle(color: palette.ink)),
                 const SizedBox(height: 12),
                 Wrap(spacing: 12, runSpacing: 12, children: List.generate(colors.length, (i) =>
                   InkWell(
