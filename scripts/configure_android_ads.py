@@ -460,6 +460,7 @@ class MainActivity : FlutterActivity() {
                             "youtube" -> "https://www.youtube.com/@audioxpertt"
                             "email" -> "mailto:audioxpert123@gmail.com"
                             "manage-subscription" -> "https://play.google.com/store/account/subscriptions?sku=soundboardx_premium&package=com.soundboardx"
+                            "app-privacy" -> "https://xsane1.github.io/Soundboard-x-privacy-policy-/"
                             "google-privacy" -> "https://policies.google.com/privacy"
                             "google-partners" -> "https://policies.google.com/technologies/partner-sites"
                             else -> null

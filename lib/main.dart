@@ -1101,7 +1101,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
             mainAxisSize: MainAxisSize.min,
             children: [
               const Text('Soundboard X • AudioXpert', style: TextStyle(fontWeight: FontWeight.w700)),
-              const Text('Updated 19 December 2026', style: TextStyle(fontSize: 12)),
+              const Text('Updated $privacyPolicyUpdated', style: TextStyle(fontSize: 12)),
               for (final section in privacySections) ...[
                 const SizedBox(height: 16),
                 Text(section.$1, style: const TextStyle(fontWeight: FontWeight.w700)),
@@ -1109,6 +1109,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                 Text(section.$2),
               ],
               const SizedBox(height: 12),
+              TextButton(onPressed: () => openSupportLink('app-privacy'), child: const Text('View online policy & provider privacy links')),
               TextButton(onPressed: () => openSupportLink('google-privacy'), child: const Text('Google Privacy Policy')),
               TextButton(onPressed: () => openSupportLink('google-partners'), child: const Text('Google partner data practices')),
               TextButton(onPressed: () => openSupportLink('email'), child: const Text('Contact AudioXpert')),
