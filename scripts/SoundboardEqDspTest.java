@@ -37,7 +37,7 @@ public final class SoundboardEqDspTest {
     // This detects gain pumping or changes to unrelated ranges, rather than
     // relying on a single isolated sine tone.
     private static double[] mixedResponse(int rate, SoundboardEqDsp.Target settings) {
-        double[] frequencies = {50, 1000, 10000};
+        double[] frequencies = {90, 700, 10000};
         SoundboardEqDsp dsp = new SoundboardEqDsp();
         dsp.configure(rate, 2, settings);
         ByteBuffer in = bytes(rate * 4), out = bytes(rate * 4);
@@ -89,6 +89,77 @@ public final class SoundboardEqDspTest {
                 }
             }
         }
+    }
+
+    // Vocal-like harmonic mixture at normal headroom, including the
+    // fundamental, lower body, mids, and presence. Confirm that a mid
+    // boost does not reduce the other components.
+    private static double[] vocalResponse(int rate, SoundboardEqDsp.Target settings) {
+        double[] hz = {120, 360, 600, 1200, 4800};
+        double[] amplitudes = {2400, 1700, 1300, 900, 600};
+        SoundboardEqDsp dsp = new SoundboardEqDsp();
+        dsp.configure(rate, 1, settings);
+        ByteBuffer in = bytes(rate * 2), out = bytes(rate * 2);
+        for (int i = 0; i < rate; i++) {
+            double v = 0;
+            for (int j = 0; j < hz.length; j++)
+                v += amplitudes[j] * Math.sin(2*Math.PI*hz[j]*i/rate);
+            in.putShort((short)Math.round(v));
+        }
+        in.flip();
+        dsp.process(in, out, settings);
+        out.flip();
+        double[] re = new double[hz.length], im = new double[hz.length];
+        for (int i = 0; i < rate; i++) {
+            double v = out.getShort();
+            if (i < rate/2) continue;
+            for (int j = 0; j < hz.length; j++) {
+                double phase = 2*Math.PI*hz[j]*i/rate;
+                re[j] += v*Math.cos(phase);
+                im[j] += v*Math.sin(phase);
+            }
+        }
+        double[] result = new double[hz.length];
+        for (int j = 0; j < hz.length; j++)
+            result[j] = 20*Math.log10(Math.hypot(re[j], im[j])/(rate/4.0*amplitudes[j]));
+        return result;
+    }
+
+    private static void checkVocalMixture() {
+        for (int rate : new int[]{22050, 44100, 48000, 96000}) {
+            double[] mid = vocalResponse(rate, new SoundboardEqDsp.Target(0, 9, 0));
+            check(Math.abs(mid[0]) < .15 && Math.abs(mid[4]) < .15,
+                "mid boost changed vocal fundamental or upper presence");
+            check(mid[1] > 8 && mid[2] > 8.8 && mid[3] > 8.7,
+                "mid boost failed to preserve and increase vocal body");
+            double[] bass = vocalResponse(rate, new SoundboardEqDsp.Target(9, 0, 0));
+            check(bass[0] > 8.6, "bass did not boost the low fundamental");
+            for (int j = 1; j < bass.length; j++)
+                check(Math.abs(bass[j]) < .15, "bass boost changed vocal body or presence");
+            if (rate == 48000)
+                System.out.println("Vocal mixture mid boost (120/360/600/1200/4800 Hz): " + Arrays.toString(mid));
+        }
+    }
+
+    private static void checkWindowResponse() {
+        for (double gain : new double[]{-9, -6, 6, 9}) {
+            SoundboardEqDsp.Target bass = new SoundboardEqDsp.Target(gain, 0, 0);
+            SoundboardEqDsp.Target mid = new SoundboardEqDsp.Target(0, gain, 0);
+            // Edges are half-gain by design; the passband is nearly flat.
+            for (double hz : new double[]{40, 200})
+                check(Math.abs(response(hz, bass) - gain/2) < .35, "bass edge at " + hz);
+            for (double hz : new double[]{250, 2000})
+                check(Math.abs(response(hz, mid) - gain/2) < .35, "mid edge at " + hz);
+            for (double hz : new double[]{60, 90, 120})
+                check(Math.abs(response(hz, bass) - gain) < .75, "bass passband at " + hz);
+            for (double hz : new double[]{400, 500, 700, 1000})
+                check(Math.abs(response(hz, mid) - gain) < .40, "vocal body/mid passband at " + hz);
+            for (double hz : new double[]{20, 350, 500, 1000, 5000})
+                check(Math.abs(response(hz, bass)) < .25, "bass leaked at " + hz);
+            for (double hz : new double[]{40, 100, 150, 4000, 10000})
+                check(Math.abs(response(hz, mid)) < .25, "mid leaked at " + hz);
+        }
+        System.out.println("Band windows: bass 40–200 Hz, mid 250–2000 Hz; independent boost and cut confirmed.");
     }
 
     // Real mastered tracks may already peak almost at full scale. A +9 dB
@@ -171,6 +242,8 @@ public final class SoundboardEqDspTest {
 
     public static void main(String[] args) {
         checkBandSeparation();
+        checkWindowResponse();
+        checkVocalMixture();
         for (int rate : new int[]{44100, 48000, 96000}) {
             checkLoudTone(rate, 50, new SoundboardEqDsp.Target(9, 0, 0));
             checkLoudTone(rate, 1000, new SoundboardEqDsp.Target(0, 9, 0));
@@ -192,7 +265,7 @@ public final class SoundboardEqDspTest {
         SoundboardEqDsp.Target bass = new SoundboardEqDsp.Target(6, 0, 0);
         SoundboardEqDsp.Target mid = new SoundboardEqDsp.Target(0, 6, 0);
         SoundboardEqDsp.Target treble = new SoundboardEqDsp.Target(0, 0, 6);
-        check(response(50, bass) > 5.5, "bass boost did not increase bass");
+        check(response(90, bass) > 5.8, "bass boost did not increase bass");
         check(Math.abs(response(6000, bass)) < 0.2, "bass changed unrelated treble");
         check(response(1000, mid) > 5.8, "mid boost did not increase mids");
         check(response(10000, treble) > 5.7, "treble boost did not increase highs");
