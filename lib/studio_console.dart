@@ -548,12 +548,13 @@ class _StudioMusicGlyphPainter extends CustomPainter {
 class StudioPadFace extends StatelessWidget {
   const StudioPadFace({super.key, required this.number, required this.assigned,
     required this.playing, required this.travel, required this.light,
-    required this.label, required this.loop, this.pulse});
+    required this.label, required this.loop, this.pulse, this.emptyBranding});
   final int number;
   final bool assigned, playing, loop;
   final double travel;
   final Color light;
   final Widget label;
+  final Widget? emptyBranding;
   final Animation<double>? pulse;
 
   @override
@@ -580,7 +581,8 @@ class StudioPadFace extends StatelessWidget {
                   child: FittedBox(fit: BoxFit.scaleDown,
                     child: Padding(padding: const EdgeInsets.all(14),
                       child: _studioPadGlyph(number))))))
-            : const SizedBox.shrink()),
+            : emptyBranding == null ? const SizedBox.shrink()
+              : FractionallySizedBox(widthFactor: .64, child: emptyBranding)),
         )),
       ))),
       const SizedBox(height: 5),

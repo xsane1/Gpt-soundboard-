@@ -289,13 +289,14 @@ class _PercussionKeyState extends State<_PercussionKey> {
 class PercussionPadFace extends StatelessWidget {
   const PercussionPadFace({super.key, required this.number, required this.assigned,
     required this.playing, required this.travel, required this.light,
-    required this.label, required this.loop, this.pulse});
+    required this.label, required this.loop, this.pulse, this.emptyBranding});
 
   final int number;
   final bool assigned, playing, loop;
   final double travel;
   final Color light;
   final Widget label;
+  final Widget? emptyBranding;
   final Animation<double>? pulse;
 
   @override
@@ -311,7 +312,9 @@ class PercussionPadFace extends StatelessWidget {
             style: const TextStyle(fontFamily: 'monospace', fontSize: 10, height: 1.1,
               fontWeight: FontWeight.w600, color: Color(0xffb9beb9)))),
           if (assigned)
-            Center(child: Padding(padding: const EdgeInsets.only(top: 10, bottom: 9), child: label)),
+            Center(child: Padding(padding: const EdgeInsets.only(top: 10, bottom: 9), child: label))
+          else if (emptyBranding != null)
+            Center(child: Padding(padding: const EdgeInsets.only(top: 10, bottom: 9), child: emptyBranding!)),
           if (loop)
             const Align(alignment: Alignment.bottomLeft,
               child: Icon(Icons.repeat, size: 10, color: Color(0xffb9beb9))),

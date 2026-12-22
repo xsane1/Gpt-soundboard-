@@ -3947,6 +3947,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                         return FrostPad(
                           key: ValueKey(index),
                           number: i + 1, pad: pads[index]!, skin: skin,
+                          showBranding: !subscription.adFree,
                           lit: !stopping && (mix || soloPad == index) &&
                               (active.contains(index) || pending.containsKey(index)),
                           playing: !stopping && (mix || soloPad == index) &&
@@ -4479,8 +4480,10 @@ class _PadEditorBannerState extends State<_PadEditorBanner> with WidgetsBindingO
 
 class FrostPad extends StatefulWidget {
   const FrostPad({super.key, required this.number, required this.pad,
-    required this.lit, required this.playing, required this.onTap, required this.onHold, this.skin = 0});
+    required this.lit, required this.playing, required this.onTap, required this.onHold,
+    this.skin = 0, this.showBranding = false});
   final int skin;
+  final bool showBranding;
   final int number;
   final Pad pad;
   final bool lit;
@@ -4573,6 +4576,9 @@ class _FrostPadState extends State<FrostPad> with TickerProviderStateMixin {
         fontWeight: FontWeight.w700, fontStyle: FontStyle.normal),
     );
 
+    final emptyBranding = pad.file == null && widget.showBranding
+        ? _EmptyPadBranding(ink: labelColor) : null;
+
     return Semantics(
       button: true,
       label: 'Pad ${widget.number}, ${pad.file == null ? 'add audio' : pad.name}',
@@ -4594,13 +4600,13 @@ class _FrostPadState extends State<FrostPad> with TickerProviderStateMixin {
               if (percussion) {
                 return PercussionPadFace(number: widget.number, assigned: pad.file != null,
                   playing: widget.playing, travel: travel, light: colors[pad.colorIndex],
-                  label: songLabel, loop: pad.loop,
+                  label: songLabel, loop: pad.loop, emptyBranding: emptyBranding,
                   pulse: widget.playing && !reduceMotion ? pulse : null);
               }
               if (studio) {
                 return StudioPadFace(number: widget.number, assigned: pad.file != null,
                   playing: widget.playing, travel: travel, light: colors[pad.colorIndex],
-                  label: songLabel, loop: pad.loop,
+                  label: songLabel, loop: pad.loop, emptyBranding: emptyBranding,
                   pulse: widget.playing && !reduceMotion ? pulse : null);
               }
               return ClipRect(
@@ -4670,6 +4676,9 @@ class _FrostPadState extends State<FrostPad> with TickerProviderStateMixin {
                             ],
                           ],
                         ),
+                        if (emptyBranding != null)
+                          Center(child: Padding(padding: const EdgeInsets.symmetric(vertical: 14),
+                            child: emptyBranding)),
                         if (pad.loop)
                           Align(alignment: Alignment.bottomRight,
                             child: Icon(Icons.repeat, size: 10, color: labelColor)),
@@ -4685,6 +4694,29 @@ class _FrostPadState extends State<FrostPad> with TickerProviderStateMixin {
       ),
     );
   }
+}
+
+// Static wordmark printed on an unassigned pad, not an ad link or button.
+class _EmptyPadBranding extends StatelessWidget {
+  const _EmptyPadBranding({required this.ink});
+  final Color ink;
+
+  @override
+  Widget build(BuildContext context) => ExcludeSemantics(child: IgnorePointer(
+    child: FittedBox(fit: BoxFit.scaleDown, child: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text('SOUNDBOARD X', maxLines: 1,
+          style: TextStyle(fontFamily: 'Roboto', fontSize: 10, height: 1.1,
+            fontWeight: FontWeight.w800, fontStyle: FontStyle.italic,
+            letterSpacing: .2, color: ink.withValues(alpha: .70))),
+        const SizedBox(height: 3),
+        Text('Download from\nGoogle Play Store', textAlign: TextAlign.center,
+          style: TextStyle(fontFamily: 'Roboto', fontSize: 8, height: 1.15,
+            fontWeight: FontWeight.w500, color: ink.withValues(alpha: .62))),
+      ],
+    )),
+  ));
 }
 
 // Paint a solid, shallow translucent key cap. All illumination is clipped
