@@ -574,11 +574,18 @@ class _StudioDiscPainter extends CustomPainter {
     if (playing) {
       final intensity = .65 + .35 * Curves.easeInOut.transform(pulse?.value ?? 1.0);
       final active = Color.lerp(const Color(0xff303b36), light, intensity)!;
-      final glow = Paint()..style = PaintingStyle.stroke..strokeWidth = r * .12
-        ..color = light.withValues(alpha: .55 * intensity)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.8);
-      canvas.drawCircle(c, (ringOuter + buttonR) / 2, glow);
+      // The light pipe is a fitted annulus: keep its illumination and
+      // highlights outside the opaque actuator, without a blurred halo.
+      canvas.save();
+      canvas.clipPath(Path()
+        ..fillType = PathFillType.evenOdd
+        ..addOval(Rect.fromCircle(center: c, radius: ringOuter))
+        ..addOval(Rect.fromCircle(center: c, radius: buttonR)));
       canvas.drawCircle(c, ringOuter, p..color = active);
+      canvas.drawCircle(c, ringOuter - r * .025, Paint()
+        ..style = PaintingStyle.stroke..strokeWidth = r * .025
+        ..color = Color.lerp(active, Colors.white, .23)!);
+      canvas.restore();
     } else {
       canvas.drawCircle(c, ringOuter - .5, p..color = const Color(0xff303b36));
     }
@@ -593,10 +600,14 @@ class _StudioDiscPainter extends CustomPainter {
     final capRadius = buttonR * (1 - .045 * press);
     final center = c.translate(0, math.min(.6, buttonR * .025) * press);
     final cap = Rect.fromCircle(center: center, radius: capRadius);
+    // Keep the playing cap crisp and opaque; only the LED pulses.
     final colors = assigned
-      ? [Color.lerp(const Color(0xffe3e5dd), const Color(0xffa3aaa1), press)!,
-         Color.lerp(const Color(0xffc4c7bd), const Color(0xffb4b9af), press)!,
-         Color.lerp(const Color(0xffadafa5), const Color(0xffd0d4c9), press)!]
+      ? [Color.lerp(playing ? const Color(0xfff8f9f4) : const Color(0xffe3e5dd),
+           const Color(0xffa3aaa1), press)!,
+         Color.lerp(playing ? const Color(0xffeceee8) : const Color(0xffc4c7bd),
+           const Color(0xffb4b9af), press)!,
+         Color.lerp(playing ? const Color(0xffd1d5cc) : const Color(0xffadafa5),
+           const Color(0xffd0d4c9), press)!]
       : const [Color(0xff777f81), Color(0xff505a5e), Color(0xff394448)];
     canvas.drawCircle(center, capRadius, p..shader = LinearGradient(
       begin: Alignment.lerp(Alignment.topLeft, Alignment.topCenter, press)!,
@@ -604,7 +615,9 @@ class _StudioDiscPainter extends CustomPainter {
       stops: const [0, .55, 1]).createShader(cap));
     p.shader = null;
     canvas.drawCircle(center, capRadius - .35, p..style = PaintingStyle.stroke
-      ..strokeWidth = .7..color = assigned ? const Color(0xffb4b8af) : const Color(0xff606c70));
+      ..strokeWidth = .7..color = assigned
+        ? (playing ? const Color(0xff59605b) : const Color(0xffb4b8af))
+        : const Color(0xff606c70));
     canvas.drawCircle(center, capRadius * .72, p..strokeWidth = .5
       ..color = const Color(0x22ffffff));
     if (press > 0) {
