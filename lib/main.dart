@@ -2827,6 +2827,12 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     setState(() => editing = true);
     final pad = pads[index]!;
     final controller = TextEditingController(text: pad.name);
+    // Match the visible board: the dark default, flight case and metal
+    // console use fixed lighting; only these other skins use the pad palette.
+    final editorSkin = premiumSession ? premiumSkin : 0;
+    final supportsPadColour = (editorSkin == 0 && !freeCharcoal) ||
+        editorSkin == PremiumAppearance.studioSkin ||
+        editorSkin == PremiumAppearance.percussionSkin;
     var selected = pad.colorIndex;
     var loop = pad.loop;
     var volume = pad.volume;
@@ -3059,18 +3065,20 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
               if (!reserve) ...[title(), const SizedBox(height: 16)],
               TextField(key: const ValueKey('pad-editor-sound-name'), controller: controller,
                 decoration: const InputDecoration(labelText: 'Sound name'), maxLength: 36),
-              const SizedBox(height: 8),
-              const Text('Pad light colour'),
-              const SizedBox(height: 12),
-              Wrap(spacing: 12, runSpacing: 12, children: List.generate(colors.length, (i) =>
-                InkWell(
-                  borderRadius: BorderRadius.circular(24),
-                  onTap: () => update(() => selected = i),
-                  child: Container(width: 40, height: 40,
-                    decoration: BoxDecoration(color: colors[i], shape: BoxShape.circle),
-                    child: selected == i ? const Icon(Icons.check, color: Color(0xff404653)) : null),
-                ),
-              )),
+              if (supportsPadColour) ...[
+                const SizedBox(height: 8),
+                const Text('Pad light colour'),
+                const SizedBox(height: 12),
+                Wrap(spacing: 12, runSpacing: 12, children: List.generate(colors.length, (i) =>
+                  InkWell(
+                    borderRadius: BorderRadius.circular(24),
+                    onTap: () => update(() => selected = i),
+                    child: Container(width: 40, height: 40,
+                      decoration: BoxDecoration(color: colors[i], shape: BoxShape.circle),
+                      child: selected == i ? const Icon(Icons.check, color: Color(0xff404653)) : null),
+                  ),
+                )),
+              ],
               const SizedBox(height: 14),
               OrchidPanel(child: Padding(padding: const EdgeInsets.fromLTRB(12, 10, 12, 2),
                 child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -3253,7 +3261,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
            pad.effects.treble != effects.treble);
       setState(() {
         pad.name = name;
-        pad.colorIndex = selected;
+        if (supportsPadColour) pad.colorIndex = selected;
         pad.loop = loop;
         pad.volume = volume;
         _padVolumeDraft = null;
