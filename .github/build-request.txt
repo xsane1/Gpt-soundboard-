@@ -1,1 +1,1 @@
-Signed AAB for Google Play Internal Testing: 1.0.17+28. Fresh build of verified copper Premium Tools and EQ restart fixes from v27, with a higher version code for update testing. No application UI or functionality changes. Internal testing only; no Play publishing.
+Signed AAB for Google Play Internal Testing: 1.0.18+29. Focused Bass/Mid EQ bands, search-result play/pause/resume without closing search, and matching copper-charcoal membership details. Internal testing only; no Play publishing.
