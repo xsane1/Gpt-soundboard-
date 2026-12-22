@@ -482,17 +482,65 @@ class _StudioTracePainter extends CustomPainter {
     oldDelegate.history != history || oldDelegate.playing != playing;
 }
 
-String _roman(int value) {
-  var remaining = value;
-  final result = StringBuffer();
-  for (final (number, symbol) in const [(50, 'L'), (40, 'XL'), (10, 'X'), (9, 'IX'),
-    (5, 'V'), (4, 'IV'), (1, 'I')]) {
-    while (remaining >= number) {
-      result.write(symbol);
-      remaining -= number;
-    }
+// Cycle the nine musical symbols by the pad's bank-local number.
+const _studioGlyphColour = Color(0xff36453d);
+Widget _studioPadGlyph(int number) {
+  final slot = (number - 1) % 9;
+  // Draw the double note and drum to match the compact musical glyph set.
+  if (slot == 1 || slot == 2) {
+    return CustomPaint(
+      size: const Size.square(24),
+      painter: _StudioMusicGlyphPainter(drum: slot == 2),
+    );
   }
-  return result.toString();
+  final icon = switch (slot) {
+    0 => Icons.music_note,
+    3 => Icons.speaker,
+    4 => Icons.graphic_eq,
+    5 => Icons.album,
+    6 => Icons.mic,
+    7 => Icons.piano,
+    _ => Icons.headphones,
+  };
+  return Icon(icon, size: 24, color: _studioGlyphColour);
+}
+
+class _StudioMusicGlyphPainter extends CustomPainter {
+  const _StudioMusicGlyphPainter({required this.drum});
+  final bool drum;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.save();
+    canvas.scale(size.width / 24, size.height / 24);
+    final ink = Paint()..color = _studioGlyphColour
+      ..strokeWidth = 1.7..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round..style = PaintingStyle.stroke;
+    if (drum) {
+      // Elliptical drum head, shell and two crossing drumsticks.
+      canvas.drawOval(const Rect.fromLTWH(3, 8, 18, 6), ink);
+      final shell = Path()..moveTo(3, 11)..lineTo(3, 18)
+        ..cubicTo(3, 22, 21, 22, 21, 18)..lineTo(21, 11);
+      canvas.drawPath(shell, ink);
+      canvas.drawLine(const Offset(7, 14), const Offset(7, 19.5), ink);
+      canvas.drawLine(const Offset(17, 14), const Offset(17, 19.5), ink);
+      canvas.drawLine(const Offset(4, 2), const Offset(14, 9), ink);
+      canvas.drawLine(const Offset(20, 2), const Offset(10, 9), ink);
+    } else {
+      ink.style = PaintingStyle.fill;
+      canvas.drawOval(const Rect.fromLTWH(2, 15, 7, 5.5), ink);
+      canvas.drawOval(const Rect.fromLTWH(13, 12, 7, 5.5), ink);
+      final notes = Path()..moveTo(7, 17.5)..lineTo(7, 5)
+        ..lineTo(20, 2)..lineTo(20, 14.5)..lineTo(18, 14.5)
+        ..lineTo(18, 7)..lineTo(9, 9)..lineTo(9, 17.5)..close();
+      canvas.drawPath(notes, ink);
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _StudioMusicGlyphPainter oldDelegate) =>
+      oldDelegate.drum != drum;
 }
 
 /// Entire cell is clickable in the shared FrostPad. Only the round actuator
@@ -523,15 +571,16 @@ class StudioPadFace extends StatelessWidget {
         child: RepaintBoundary(child: CustomPaint(
           painter: _StudioDiscPainter(assigned: assigned, playing: playing,
             travel: travel, light: light, pulse: pulse),
-          // Only the lettering physically printed on the ivory cap follows its
-          // press. The LED housing, pad ID and song label remain stationary.
-          child: Center(child: assigned ? Transform.translate(
-            offset: Offset(0, .6 * travel),
-            child: Transform.scale(scale: 1 - .035 * travel,
-              child: FittedBox(fit: BoxFit.scaleDown,
-                child: Padding(padding: const EdgeInsets.all(18), child: Text(_roman(number),
-                  style: const TextStyle(fontFamily: 'Roboto', fontSize: 17, height: 1,
-                    fontWeight: FontWeight.w700, color: Color(0xff616c59))))))) : const SizedBox.shrink()),
+          // Only the printed glyph follows the cap's physical press.
+          // The LED ring, pad ID and song label stay stationary.
+          child: Center(child: assigned
+            ? ExcludeSemantics(child: Transform.translate(
+                offset: Offset(0, .6 * travel),
+                child: Transform.scale(scale: 1 - .035 * travel,
+                  child: FittedBox(fit: BoxFit.scaleDown,
+                    child: Padding(padding: const EdgeInsets.all(14),
+                      child: _studioPadGlyph(number))))))
+            : const SizedBox.shrink()),
         )),
       ))),
       const SizedBox(height: 5),
