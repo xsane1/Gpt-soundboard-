@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
+import 'sliding_label.dart';
 
 /// A moulded percussion surface, independent of the audio and bank logic.
 class PercussionDeckLogo extends StatelessWidget {
@@ -163,10 +164,13 @@ class _PercussionLcd extends StatelessWidget {
                       overflow: TextOverflow.ellipsis, textScaler: TextScaler.noScaling,
                       style: const TextStyle(fontFamily: 'monospace', fontSize: 15,
                         height: 1.1, fontWeight: FontWeight.w800, color: Color(0xff293219))))),
-                  Text(currentSong, maxLines: 1, overflow: TextOverflow.ellipsis,
-                    textScaler: TextScaler.noScaling,
-                    style: const TextStyle(fontFamily: 'Roboto', fontSize: 11,
-                      height: 1.1, fontWeight: FontWeight.w500, color: Color(0xff354321))),
+                  MediaQuery.withNoTextScaling(
+                    child: RepaintBoundary(child: SlidingLabel(
+                      text: currentSong,
+                      style: const TextStyle(fontFamily: 'Roboto', fontSize: 11,
+                        height: 1.1, fontWeight: FontWeight.w500, color: Color(0xff354321)),
+                    )),
+                  ),
                 ]),
               );
             }),

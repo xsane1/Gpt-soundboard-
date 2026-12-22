@@ -20,6 +20,7 @@ import 'metal_console.dart';
 import 'flight_case.dart';
 import 'studio_console.dart';
 import 'percussion_deck.dart';
+import 'sliding_label.dart';
 import 'orchid_ui.dart';
 import 'ad_delivery.dart';
 
@@ -4524,7 +4525,7 @@ class _FrostPadState extends State<FrostPad> with TickerProviderStateMixin {
     final labelColor = percussion ? const Color(0xfff0f0e8) : studio ? const Color(0xffecf2fb) : flight ? const Color(0xfff3f6fa) : metal ? const Color(0xffe0e3e5) : dark
         ? const Color(0xffd9c7ff)
         : const Color(0xff29313e);
-    final songLabel = _SlidingPadLabel(
+    final songLabel = SlidingLabel(
       text: studio || percussion ? (pad.name.isEmpty ? 'Audio' : pad.name) : (pad.name.isEmpty ? 'Audio' : pad.name).toUpperCase(),
       style: TextStyle(fontFamily: studio || percussion ? 'Roboto' : 'monospace', fontSize: percussion ? 14 : studio ? 12 : 13,
         height: 1.1, color: labelColor,
@@ -5371,124 +5372,6 @@ class _PhysicalPadPainter extends CustomPainter {
       old.light != light || old.tint != tint || old.lit != lit ||
       old.playing != playing || old.travel != travel || old.pulse != pulse ||
       old.charcoal != charcoal || old.runningLight != runningLight;
-}
-
-// Animate only overflowing labels. Text is clipped to its own pad.
-class _SlidingPadLabel extends StatelessWidget {
-  const _SlidingPadLabel({required this.text, required this.style});
-  final String text;
-  final TextStyle style;
-
-  @override
-  Widget build(BuildContext context) {
-    return LayoutBuilder(builder: (context, constraints) {
-      final painter = TextPainter(
-        text: TextSpan(text: text, style: style),
-        textDirection: Directionality.of(context),
-        textScaler: MediaQuery.textScalerOf(context),
-        maxLines: 1,
-      )..layout();
-      final width = painter.width;
-      final height = painter.height;
-      painter.dispose();
-      final overflow = width - constraints.maxWidth;
-      if (overflow <= .5 || MediaQuery.disableAnimationsOf(context)) {
-        return Text(text, style: style, maxLines: 1,
-          softWrap: false, overflow: TextOverflow.ellipsis);
-      }
-      return _MovingLabel(
-        text: text, style: style, textWidth: width,
-        height: height, overflow: overflow,
-      );
-    });
-  }
-}
-
-class _MovingLabel extends StatefulWidget {
-  const _MovingLabel({required this.text, required this.style,
-    required this.textWidth, required this.height, required this.overflow});
-  final String text;
-  final TextStyle style;
-  final double textWidth;
-  final double height;
-  final double overflow;
-
-  @override
-  State<_MovingLabel> createState() => _MovingLabelState();
-}
-
-class _MovingLabelState extends State<_MovingLabel>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController controller;
-  double get travelMs => (widget.overflow / 23 * 1000).clamp(450.0, 180000.0).toDouble();
-  double get cycleMs => 2000 + travelMs * 2;
-
-  @override
-  void initState() {
-    super.initState();
-    controller = AnimationController(vsync: this);
-    restart();
-  }
-
-  void restart() {
-    controller.duration = Duration(milliseconds: cycleMs.round());
-    controller.value = 0;
-    controller.repeat();
-  }
-
-  @override
-  void didUpdateWidget(covariant _MovingLabel oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.text != widget.text ||
-        (oldWidget.overflow - widget.overflow).abs() > .5) restart();
-  }
-
-  @override
-  void dispose() {
-    controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Semantics(
-      label: widget.text,
-      child: ExcludeSemantics(
-        child: SizedBox(
-          height: widget.height,
-          width: double.infinity,
-          child: ClipRect(
-            child: AnimatedBuilder(
-              animation: controller,
-              child: Text(widget.text, style: widget.style,
-                maxLines: 1, softWrap: false),
-              builder: (context, child) {
-                final t = controller.value * cycleMs;
-                final double fraction;
-                if (t < 1000) {
-                  fraction = 0;
-                } else if (t < 1000 + travelMs) {
-                  fraction = (t - 1000) / travelMs;
-                } else if (t < 2000 + travelMs) {
-                  fraction = 1;
-                } else {
-                  fraction = 1 - (t - 2000 - travelMs) / travelMs;
-                }
-                return Stack(clipBehavior: Clip.hardEdge, children: [
-                  Positioned(
-                    left: -widget.overflow * fraction.clamp(0.0, 1.0).toDouble(),
-                    top: 0,
-                    width: widget.textWidth + 1,
-                    child: child!,
-                  ),
-                ]);
-              },
-            ),
-          ),
-        ),
-      ),
-    );
-  }
 }
 
 class _HeaderMark extends CustomPainter {
