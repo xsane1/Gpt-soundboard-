@@ -388,23 +388,6 @@ class _PremiumAccessStatusState extends State<PremiumAccessStatus> {
   }
 }
 
-class _PremiumContourPainter extends CustomPainter {
-  const _PremiumContourPainter();
-  @override void paint(Canvas canvas, Size size) {
-    final p = Paint()..color = const Color(0x45eee5ff)
-      ..style = PaintingStyle.stroke..strokeWidth = .75;
-    for (var i = 0; i < 13; i++) {
-      final x = i * 9.0;
-      final path = Path()..moveTo(size.width * .67 + x, -20)
-        ..cubicTo(size.width * .12 + x, size.height * .22,
-          size.width * .79 + x, size.height * .55,
-          x - 30, size.height + 24);
-      canvas.drawPath(path, p);
-    }
-  }
-  @override bool shouldRepaint(covariant _PremiumContourPainter oldDelegate) => false;
-}
-
 class _PremiumThemeThumbnail extends StatelessWidget {
   const _PremiumThemeThumbnail({required this.skin, required this.dark});
   final int skin;
@@ -653,53 +636,47 @@ class _PremiumAppearanceDialogState extends State<PremiumAppearanceDialog> {
                 if (active && !paid) Container(
                   margin: const EdgeInsets.only(bottom: 12), padding: const EdgeInsets.all(13),
                   decoration: BoxDecoration(
-                    color: const Color(0xff1c1c1c),
+                    gradient: _palette.panelGradient,
                     borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: const Color(0xffffc400), width: 1.5)),
+                    border: const OrchidCopperBorder()),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                     Row(children: [
                       Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        const Text('EXTEND PREMIUM ACCESS', style: TextStyle(
-                          color: Color(0xffffd700), fontSize: 11, letterSpacing: .7,
+                        Text('EXTEND PREMIUM ACCESS', style: TextStyle(
+                          color: _accent, fontSize: 11, letterSpacing: .7,
                           fontWeight: FontWeight.w800, fontStyle: FontStyle.normal)),
                         const SizedBox(height: 4),
                         Text(limitReached ? 'Extension limit reached' : '${PremiumReward.hoursPerAd} More Hours',
-                          style: const TextStyle(color: Color(0xffffd700), fontSize: 22,
+                          style: TextStyle(color: _accent, fontSize: 22,
                             fontWeight: FontWeight.w800, fontStyle: FontStyle.normal)),
                       ])),
                       Icon(limitReached ? Icons.check_circle_outline : Icons.schedule,
-                        size: 28, color: const Color(0xffffd700)),
+                        size: 28, color: _accent),
                     ]),
                     const SizedBox(height: 7),
                     Text(limitReached ? 'All extensions used. Enjoy your remaining access. A new cycle starts after expiry.'
                       : 'Watch an optional rewarded ad session to extend your Premium access by ${PremiumReward.hoursPerAd} hours. May include two videos.',
-                      style: const TextStyle(color: Colors.white, fontSize: 13, height: 1.4,
+                      style: TextStyle(color: _ink, fontSize: 13, height: 1.4,
                         fontStyle: FontStyle.normal)),
                     if (!limitReached) ...[
                       const SizedBox(height: 6),
                       Text('${PremiumReward.maxAds - rewardCount} ${PremiumReward.maxAds - rewardCount == 1 ? 'extension' : 'extensions'} remaining · Up to ${PremiumReward.maxHours} hours per access period. Banner ads remain.',
-                        style: const TextStyle(color: Color(0xffcccccc), fontSize: 12,
+                        style: TextStyle(color: _muted, fontSize: 12,
                           height: 1.35, fontStyle: FontStyle.normal)),
                     ],
                     const SizedBox(height: 10),
                     DecoratedBox(
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(9),
-                        border: Border.all(color: loading || limitReached
-                          ? const Color(0xff686050) : const Color(0xffffe56a)),
-                        gradient: loading || limitReached
-                          ? const LinearGradient(colors: [Color(0xff45413a), Color(0xff302d28)],
-                              begin: Alignment.topCenter, end: Alignment.bottomCenter)
-                          : const LinearGradient(
-                              begin: Alignment.topCenter, end: Alignment.bottomCenter,
-                              colors: [Color(0xffffed73), Color(0xffffd700), Color(0xffedaa00)],
-                              stops: [0, .45, 1])),
+                        border: OrchidCopperBorder(side: BorderSide(color: loading || limitReached
+                          ? _palette.line.withValues(alpha: .55) : _accent)),
+                        gradient: loading || limitReached ? _palette.panelGradient : _palette.actionGradient),
                       child: FilledButton(
                         style: FilledButton.styleFrom(
                           backgroundColor: Colors.transparent,
                           disabledBackgroundColor: Colors.transparent,
-                          foregroundColor: const Color(0xff151515),
-                          disabledForegroundColor: const Color(0xffded6bf),
+                          foregroundColor: _palette.onPrimary,
+                          disabledForegroundColor: _muted,
                           shadowColor: Colors.transparent,
                           minimumSize: const Size(0, 46),
                           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
@@ -708,11 +685,11 @@ class _PremiumAppearanceDialogState extends State<PremiumAppearanceDialog> {
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9))),
                         onPressed: loading || limitReached ? null : extend,
                         child: loading
-                          ? const Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                          ? Row(mainAxisAlignment: MainAxisAlignment.center, children: [
                               SizedBox(width: 16, height: 16, child: CircularProgressIndicator(
-                                strokeWidth: 2, color: Color(0xffded6bf))),
-                              SizedBox(width: 8),
-                              Flexible(child: Text('Loading ad…', textAlign: TextAlign.center)),
+                                strokeWidth: 2, color: _muted)),
+                              const SizedBox(width: 8),
+                              const Flexible(child: Text('Loading ad…', textAlign: TextAlign.center)),
                             ])
                           : Text(limitReached ? 'All rewards used' : 'Watch Ad & Extend Access',
                               textAlign: TextAlign.center),
@@ -722,36 +699,32 @@ class _PremiumAppearanceDialogState extends State<PremiumAppearanceDialog> {
                 ),
                 ClipRRect(borderRadius: BorderRadius.circular(14), child: DecoratedBox(
                   decoration: BoxDecoration(
-                    border: paid ? Border.all(color: const Color(0xff947b4b)) : const OrchidCopperBorder(),
+                    border: const OrchidCopperBorder(),
                     borderRadius: BorderRadius.circular(14),
                     gradient: LinearGradient(
                     begin: Alignment.topLeft, end: Alignment.bottomRight,
-                    colors: paid ? const [Color(0xff35332f), Color(0xff191b1b), Color(0xff2b251a)]
-                      : [_palette.panelAlt, _palette.panel, _palette.surface])),
-                  child: Stack(children: [
-                    const Positioned.fill(child: CustomPaint(painter: _PremiumContourPainter())),
-                    Padding(padding: const EdgeInsets.all(16), child: Column(
+                    colors: [_palette.panelAlt, _palette.panel, _palette.surface])),
+                  child: Padding(padding: const EdgeInsets.all(16), child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start, children: [
                         Text(paid ? '● SUBSCRIPTION ACTIVE' : active ? '● PREMIUM ACTIVE' : 'PREMIUM EXPIRED',
-                          style: TextStyle(color: paid ? const Color(0xffe8c77d) : _accent, fontSize: 10,
+                          style: TextStyle(color: _accent, fontSize: 10,
                             letterSpacing: 1.3, fontWeight: FontWeight.w800)),
                         const SizedBox(height: 6),
-                        Text(remainingLabel, style: TextStyle(color: paid ? const Color(0xfff5e5bf) : _ink,
+                        Text(remainingLabel, style: TextStyle(color: _ink,
                           fontSize: paid ? 24 : 30, fontWeight: FontWeight.w800, height: 1.15)),
-                        Text(paid ? paidDetail : 'Premium access remaining', style: TextStyle(color: paid ? const Color(0xffe2e7fa) : _muted, fontSize: 11)),
+                        Text(paid ? paidDetail : 'Premium access remaining', style: TextStyle(color: _muted, fontSize: 11)),
                         const SizedBox(height: 12),
                         if (!paid) ClipRRect(borderRadius: BorderRadius.circular(4), child: LinearProgressIndicator(
                           value: fraction, minHeight: 4, color: _accent,
                           backgroundColor: _palette.line)),
                         if (paid) TextButton(onPressed: widget.onManage,
-                          child: const Text('Manage subscription', style: TextStyle(color: Color(0xffe8c77d)))),
+                          child: Text('Manage subscription', style: TextStyle(color: _accent))),
                         const SizedBox(height: 9),
                         Wrap(spacing: 12, runSpacing: 4, children: [
                           for (final name in const ['Pitch', 'Speed', 'EQ', 'Themes'])
-                            Text('✓ $name', style: TextStyle(color: paid ? const Color(0xffe8ecff) : _muted, fontSize: 11)),
+                            Text('✓ $name', style: TextStyle(color: _muted, fontSize: 11)),
                         ]),
                       ])),
-                  ]),
                 )),
                 const SizedBox(height: 8),
                 Container(
