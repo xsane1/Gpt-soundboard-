@@ -1,1 +1,1 @@
-Signed AAB for Google Play Internal Testing: 1.0.18+29. Focused Bass/Mid EQ bands, search-result play/pause/resume without closing search, and matching copper-charcoal membership details. Internal testing only; no Play publishing.
+Signed AAB for Google Play Internal Testing: 1.0.19+30. Fix the entire membership backdrop with an opaque charcoal route, including the space outside the copper dialog and system-bar background. Retain prior EQ, search and membership UI changes. Internal testing only; no Play publishing.

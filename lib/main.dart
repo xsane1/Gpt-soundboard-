@@ -730,9 +730,27 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       else message('Open Settings to choose a subscription.');
       return;
     }
-    final openTools = await showOrchidDialog<bool>(context: context, builder: (_) => SubscriptionDetailsDialog(
-      subscription: subscription,
-      onManage: () => unawaited(openSupportLink('manage-subscription'))));
+    // Membership needs an opaque full-viewport backdrop. A modal dialog's
+    // translucent barrier exposes the light board and its system-bar area.
+    // Keep the existing copper dialog and its actions on a dedicated dark
+    // route instead, including the area outside the dialog and safe insets.
+    final openTools = await Navigator.of(context, rootNavigator: true).push<bool>(
+      PageRouteBuilder<bool>(
+        opaque: true,
+        transitionDuration: Duration.zero,
+        reverseTransitionDuration: Duration.zero,
+        pageBuilder: (routeContext, animation, secondaryAnimation) => OrchidRouteTheme(
+          builder: (pageContext) => Scaffold(
+            backgroundColor: OrchidPalette.of(pageContext).surface,
+            body: OrchidSurface(child: SizedBox.expand(child: SafeArea(
+              child: SubscriptionDetailsDialog(
+                subscription: subscription,
+                onManage: () => unawaited(openSupportLink('manage-subscription'))),
+            ))),
+          ),
+        ),
+      ),
+    );
     if (mounted && openTools == true && premiumTimeValid) {
       await openPremium();
     }
