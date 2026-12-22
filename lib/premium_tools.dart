@@ -8,7 +8,6 @@ import 'package:google_mobile_ads/google_mobile_ads.dart';
 import 'package:just_audio/just_audio.dart';
 import 'orchid_ui.dart';
 import 'ad_delivery.dart';
-import 'ad_diagnostics.dart';
 
 // In-process Premium expiry is expressed in Android elapsed-realtime
 // milliseconds, never the adjustable wall clock. The native record also
@@ -148,8 +147,7 @@ class PremiumReward {
   static const int hoursPerAd = 2;
   static const int maxAds = 4;
   static const int maxHours = hoursPerAd * maxAds;
-  static const id = AdDiagnostics.sampleRewarded
-      ? AdDiagnostics.sampleRewardedId : String.fromEnvironment('ADMOB_REWARDED_ID');
+  static const id = String.fromEnvironment('ADMOB_REWARDED_ID');
   static bool get available => Platform.isAndroid && id.isNotEmpty;
   static RewardedAd? _cached;
   static DateTime? _cachedAt;
@@ -210,9 +208,6 @@ class PremiumReward {
       if (!await ConsentInformation.instance.canRequestAds() || !valid()) return;
       if (!await AdDelivery.reward.reserve() || !valid()) return;
       requested = true;
-      if (AdDiagnostics.enabled) AdDiagnostics.event('Rewarded',
-          AdDiagnostics.sampleRewarded ? 'Request started · Google sample unit' :
-              'Request started · configured unit /${id.split('/').last}');
       final loaded = Completer<RewardedAd?>();
       // Bound the entire SDK load wait, including callback failure. Dispose
       // late completions rather than letting a timed-out request show an ad.
@@ -221,25 +216,21 @@ class PremiumReward {
           onAdLoaded: (value) {
             if (loaded.isCompleted) { unawaited(value.dispose()); }
             else {
-              if (AdDiagnostics.enabled) AdDiagnostics.loaded('Rewarded', value.responseInfo);
               loaded.complete(value);
             }
           },
           onAdFailedToLoad: (error) {
             if (!loaded.isCompleted) {
-              if (AdDiagnostics.enabled) AdDiagnostics.failed('Rewarded', error);
               loaded.complete(null);
             }
           },
         )).catchError((Object error) {
           if (!loaded.isCompleted) {
-            if (AdDiagnostics.enabled) AdDiagnostics.failed('Rewarded', error);
             loaded.complete(null);
           }
         }));
       candidate = await loaded.future.timeout(const Duration(seconds: 15), onTimeout: () {
         if (!loaded.isCompleted) {
-          if (AdDiagnostics.enabled) AdDiagnostics.event('Rewarded', 'Load timed out');
           loaded.complete(null);
         }
         return null;
@@ -290,14 +281,10 @@ class PremiumReward {
       final dismissed = Completer<void>();
       final rewardArrived = Completer<void>();
       ad.fullScreenContentCallback = FullScreenContentCallback<RewardedAd>(
-        onAdShowedFullScreenContent: (_) {
-          if (AdDiagnostics.enabled) AdDiagnostics.event('Rewarded', 'Ad shown');
-        },
         onAdDismissedFullScreenContent: (_) {
           if (!dismissed.isCompleted) dismissed.complete();
         },
         onAdFailedToShowFullScreenContent: (_, error) {
-          if (AdDiagnostics.enabled) AdDiagnostics.failed('Rewarded', error, stage: 'Show failed');
           failedToShow = true;
           unawaited(AdDelivery.reward.failed());
           if (!dismissed.isCompleted) dismissed.complete();
