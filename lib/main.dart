@@ -73,7 +73,7 @@ const legacyPadsPerBank = 24;
 const padPalette = [0,1,2,3,4,2,1,0,6,4,0,1,3,1,6,4,2,0,0,1,4,3,2,6];
 
 // Restore the original free Charcoal hardware only. Modal routes continue
-// to use the fixed light Royal Orchid palette.
+// to use the fixed charcoal and copper secondary palette.
 final _originalCharcoalBoardTheme = ThemeData(
   useMaterial3: true,
   fontFamily: 'Roboto',
@@ -1117,7 +1117,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         ));
   }
 
-  // Flat, coloured setting rows keep the ordinary tools visually distinct
+  // Copper-framed setting rows keep the ordinary tools visually distinct
   // from the single, vibrant premium card.
   Widget setupIcon(IconData icon, Color color) {
     const p = OrchidPalette();
@@ -1125,10 +1125,12 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     return Container(
       width: 40, height: 40,
       decoration: BoxDecoration(
-        color: accent.withAlpha(24),
+        gradient: p.actionGradient,
+        border: Border.all(color: accent.withAlpha(160)),
         borderRadius: BorderRadius.circular(11),
+        boxShadow: [BoxShadow(color: p.shadow, offset: const Offset(0, 2), blurRadius: 2)],
       ),
-      child: Icon(icon, color: accent, size: 22),
+      child: Icon(icon, color: p.onPrimary, size: 22),
     );
   }
 
@@ -1186,7 +1188,8 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(15),
         gradient: p.panelGradient,
-        border: Border.all(color: p.line),
+        border: Border.all(color: p.line, width: 1.2),
+        boxShadow: [BoxShadow(color: p.shadow, offset: const Offset(0, 2), blurRadius: 2)],
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1228,7 +1231,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
           child: FilledButton.icon(
             style: FilledButton.styleFrom(backgroundColor: Colors.transparent,
               disabledBackgroundColor: Colors.transparent,
-              foregroundColor: p.onPrimary, disabledForegroundColor: teal,
+              foregroundColor: Colors.white, disabledForegroundColor: teal,
               shadowColor: Colors.transparent, elevation: 0,
               minimumSize: const Size(0, 48), padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 9),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))),
@@ -3021,11 +3024,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
             final palette = OrchidPalette.of(context);
             return Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: BoxDecoration(
-                gradient: palette.panelGradient,
-                border: Border.all(color: palette.line),
-                borderRadius: BorderRadius.circular(14),
-              ),
+              decoration: palette.panelDecoration(radius: 14),
               child: Row(children: [
                 Container(width: 36, height: 36,
                   decoration: BoxDecoration(
@@ -3075,7 +3074,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                     onTap: () => update(() => selected = i),
                     child: Container(width: 40, height: 40,
                       decoration: BoxDecoration(color: colors[i], shape: BoxShape.circle),
-                      child: selected == i ? const Icon(Icons.check, color: Color(0xff404653)) : null),
+                      child: selected == i ? const Icon(Icons.check, color: Color(0xff262126)) : null),
                   ),
                 )),
               ],
@@ -3957,7 +3956,7 @@ class _PadBanksSheet extends StatelessWidget {
     return Padding(padding: const EdgeInsets.only(bottom: 9), child: DecoratedBox(
       decoration: BoxDecoration(
         gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
-          colors: selected ? const [Color(0xfff9f2ff), Color(0xffe1d2f0)] : [p.panel, p.surface]),
+          colors: selected ? const [Color(0xff40322b), Color(0xff292526)] : [p.panelAlt, p.surface]),
         border: Border.all(color: border, width: selected ? 1.5 : 1),
         borderRadius: radius,
         boxShadow: selected ? [BoxShadow(color: p.shadow, blurRadius: 8, offset: const Offset(0, 3))] : null,
@@ -4007,7 +4006,7 @@ class _PadBanksSheet extends StatelessWidget {
 
   Widget _actions(BuildContext context) {
     final p = OrchidPalette.of(context);
-    const danger = Color(0xff963039);
+    const danger = Color(0xffffa39b);
     Widget primaryAction(String label, IconData icon, String action) =>
       DecoratedBox(decoration: BoxDecoration(gradient: p.actionGradient,
         borderRadius: BorderRadius.circular(12),

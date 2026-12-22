@@ -688,33 +688,33 @@ class _SettingsSubscriptionPlansState extends State<SettingsSubscriptionPlans> {
     final enabled = s.configured && plan != null && !s.active &&
         !s.loadingPlans && !s.checkingOwnedVisibly && !s.purchasing;
     final yearly = id == SubscriptionAccess.yearly;
-    final accent = yearly ? const Color(0xff66348b) : const Color(0xff294b83);
-    final border = yearly ? const Color(0xffb49bcf) : const Color(0xff97add0);
-    final tint = yearly ? const Color(0xffe7d5f4) : const Color(0xffdce7fa);
-    final disabled = yearly ? const Color(0xffe0d0eb) : const Color(0xffd2dff2);
-    final buttonGradient = LinearGradient(
-      begin: Alignment.topLeft, end: Alignment.bottomRight,
-      colors: [yearly ? const Color(0xff8253a7) : const Color(0xff456eae), accent],
+    // Distinguish the plans without returning to pale purple/blue panels.
+    final accent = yearly ? const Color(0xffe6ad83) : const Color(0xffcbd5dc);
+    final border = yearly ? const Color(0xffad7959) : const Color(0xff7f8d98);
+    final tint = yearly ? const Color(0xff241e1b) : const Color(0xff20262b);
+    final disabled = yearly ? const Color(0xff46372e) : const Color(0xff39434b);
+    final buttonGradient = yearly ? _palette.actionGradient : const LinearGradient(
+      begin: Alignment.topCenter, end: Alignment.bottomCenter,
+      colors: [Color(0xffe0e7ec), Color(0xffa0aeb8)],
     );
+    final onButton = yearly ? _palette.onPrimary : const Color(0xff1c252c);
     return Container(
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
         gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
-          colors: [yearly ? const Color(0xfffcf8ff) : const Color(0xfff9fbff), tint]),
-        borderRadius: BorderRadius.circular(14), border: Border.all(color: border)),
+          colors: [yearly ? const Color(0xff392d27) : const Color(0xff343b41), tint]),
+        borderRadius: BorderRadius.circular(14), border: Border.all(color: border, width: 1.2),
+        boxShadow: [BoxShadow(color: _palette.shadow, offset: const Offset(0, 2), blurRadius: 2)]),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Align(alignment: Alignment.centerLeft,
           child: Container(width: 40, height: 40,
             decoration: BoxDecoration(
-              gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
-                colors: yearly
-                  ? const [Color(0xff8d61b4), Color(0xff63378d)]
-                  : const [Color(0xff5079b8), Color(0xff315a9e)]),
+              gradient: buttonGradient,
               borderRadius: BorderRadius.circular(11),
               boxShadow: const [BoxShadow(color: Color(0x18000000),
                 offset: Offset(0, 2), blurRadius: 5)]),
             child: Icon(yearly ? Icons.workspace_premium_rounded : Icons.calendar_month_rounded,
-              color: Colors.white, size: 24))),
+              color: onButton, size: 24))),
         const SizedBox(height: 9),
         Text(label, style: TextStyle(color: accent, fontSize: 15, fontWeight: FontWeight.w800)),
         const SizedBox(height: 6),
@@ -729,7 +729,7 @@ class _SettingsSubscriptionPlansState extends State<SettingsSubscriptionPlans> {
           borderRadius: BorderRadius.circular(9)),
           child: FilledButton(
             style: FilledButton.styleFrom(
-              backgroundColor: Colors.transparent, foregroundColor: Colors.white,
+              backgroundColor: Colors.transparent, foregroundColor: onButton,
               disabledBackgroundColor: Colors.transparent, disabledForegroundColor: accent,
               shadowColor: Colors.transparent, elevation: 0,
               minimumSize: const Size(0, 42), padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 8),

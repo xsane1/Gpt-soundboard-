@@ -598,11 +598,7 @@ class _PremiumAppearanceDialogState extends State<PremiumAppearanceDialog> {
     final selected = skin == value;
     return Padding(padding: const EdgeInsets.only(bottom: 6),
       child: Semantics(selected: selected, button: true,
-        child: Material(
-          color: selected ? _palette.panelAlt : _palette.panel,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11),
-            side: BorderSide(color: selected ? _accent : _palette.line)),
-          clipBehavior: Clip.antiAlias,
+        child: OrchidPanel(selected: selected, margin: EdgeInsets.zero, radius: 11,
           child: InkWell(onTap: loading || !active ? null : () => setState(() => skin = value),
             child: Padding(padding: const EdgeInsets.all(8), child: Row(children: [
               _PremiumThemeThumbnail(skin: value, dark: PremiumAppearance.usesDarkBoard(value)),
@@ -760,11 +756,7 @@ class _PremiumAppearanceDialogState extends State<PremiumAppearanceDialog> {
                 const SizedBox(height: 8),
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: _palette.panelAlt,
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: _accent.withValues(alpha: .55)),
-                  ),
+                  decoration: _palette.panelDecoration(radius: 10),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
                       Icon(Icons.tune_rounded, color: _accent, size: 18),
@@ -804,13 +796,10 @@ class _PremiumAppearanceDialogState extends State<PremiumAppearanceDialog> {
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))),
                   child: const Text('Cancel'))),
                 const SizedBox(width: 9),
-                Expanded(flex: 2, child: FilledButton(
+                Expanded(flex: 2, child: OrchidAction(
                   onPressed: loading || !active || !PremiumAppearance.exclusiveSkins.contains(skin) ?
                     null : () => Navigator.pop(context, PremiumAppearance(skin)),
-                  style: FilledButton.styleFrom(backgroundColor: _accent,
-                    foregroundColor: _palette.onPrimary, minimumSize: const Size(0, 46),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))),
-                  child: const Text('Apply Theme', style: TextStyle(fontWeight: FontWeight.w800)))),
+                  label: 'Apply Theme')),
               ]),
             ]),
           ))),
@@ -850,7 +839,7 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
     setState(change);
     widget.onChanged?.call(current);
   }
-  // Match the secondary-page Orchid design independently of the board skin.
+  // Match the copper secondary design independently of the board skin.
   OrchidPalette get _palette => OrchidPalette.of(context);
   Color get _background => _palette.surface;
   Color get _surface => _palette.panel;
@@ -875,11 +864,7 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
   Widget _panel({required Widget child, EdgeInsets padding = const EdgeInsets.all(12)}) =>
     Container(
       padding: padding,
-      decoration: BoxDecoration(
-        color: _surface, borderRadius: BorderRadius.circular(13),
-        border: Border.all(color: _border),
-        gradient: _palette.panelGradient,
-      ),
+      decoration: _palette.panelDecoration(radius: 13),
       child: child,
     );
 
@@ -1258,11 +1243,11 @@ class _EffectsFaderThumb extends SliderComponentShape {
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1
       ..color = const Color(0xff111214));
-    // The orchid reference stripe marks the exact gain value.
+    // The copper reference stripe marks the exact gain value.
     canvas.drawLine(Offset(center.dx, rect.top + 4), Offset(center.dx, rect.bottom - 4),
       Paint()
         ..strokeWidth = 1.6
         ..strokeCap = StrokeCap.round
-        ..color = Color.lerp(const Color(0xff8b8c90), const Color(0xff62478f), enabled)!);
+        ..color = Color.lerp(const Color(0xff8b8c90), const Color(0xff94532d), enabled)!);
   }
 }

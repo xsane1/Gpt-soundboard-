@@ -157,7 +157,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
       ? markerPosition >= 0 && markerPosition <= end - minimum
       : markerPosition >= start + minimum && markerPosition <= total;
   bool get dark => Theme.of(context).brightness == Brightness.dark;
-  Color get blue => dark ? const Color(0xffaab6ed) : const Color(0xff435385);
+  Color get blue => dark ? const Color(0xffe6ad83) : const Color(0xff435385);
   Color get green => dark ? const Color(0xff72ddb0) : const Color(0xff0c6040);
   Color get red => dark ? const Color(0xffffa2a2) : const Color(0xff963039);
 
@@ -668,7 +668,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
         Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('Marker · ${trimTime(markerPosition)}', maxLines: 1,
             overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12,
-              color: dark ? const Color(0xffe0c7ff) : const Color(0xff63359e))),
+              color: dark ? const Color(0xfff5d6b7) : const Color(0xff63359e))),
           Text(waveformLoading ? 'Analyzing actual audio…'
               : waveform.isEmpty ? 'Waveform unavailable' : 'Overview · tap to zoom here',
             style: const TextStyle(fontSize: 10)),
@@ -827,7 +827,7 @@ class _AudioTrimEditorState extends State<AudioTrimEditor> {
     final durationLabel = hours > 0
         ? '${hours} hr ${minutes % 60} min ${seconds} sec'
         : '${minutes} min ${seconds} sec';
-    final cursorColor = dark ? const Color(0xffe0c7ff) : const Color(0xff63359e);
+    final cursorColor = dark ? const Color(0xfff5d6b7) : const Color(0xff63359e);
     Widget readout(String label, String time, String detail, Color color) {
       return Expanded(child: Semantics(
         label: '$label, $time',
@@ -1086,7 +1086,7 @@ class _TrimWaveformPainter extends CustomPainter {
     }
     canvas.save();
     canvas.clipRRect(RRect.fromRectAndRadius(area, const Radius.circular(7)));
-    canvas.drawRect(area, Paint()..color = dark ? const Color(0xff272d39) : const Color(0xffe7ebf1));
+    canvas.drawRect(area, Paint()..color = dark ? const Color(0xff222124) : const Color(0xffe7ebf1));
     if (right > left) canvas.drawRect(Rect.fromLTRB(left, top, right, bottom),
       Paint()..color = blue.withAlpha(dark ? 55 : 32));
     for (final range in quietRanges) {
@@ -1140,7 +1140,7 @@ class _TrimWaveformPainter extends CustomPainter {
     if (!detail && detailSpan < total) {
       final l = safe(x(detailStart)), r = safe(x(detailStart + detailSpan));
       canvas.drawRect(Rect.fromLTRB(l, top, r, bottom),
-        Paint()..color = const Color(0xff7856ac)..style = PaintingStyle.stroke..strokeWidth = 1.4);
+        Paint()..color = (dark ? const Color(0xffcc926c) : const Color(0xff7856ac))..style = PaintingStyle.stroke..strokeWidth = 1.4);
     }
     canvas.restore();
     final centers = _trimHandleCenters(x(start), x(end), width);
@@ -1167,7 +1167,7 @@ class _TrimWaveformPainter extends CustomPainter {
     if (cursor >= 0 && cursor <= width) {
       // A fine, high-contrast marker reveals the exact waveform position.
       // Only its paint changes: the waveform's touch area stays the same.
-      final cursorColor = dark ? const Color(0xffe0c7ff) : const Color(0xff63359e);
+      final cursorColor = dark ? const Color(0xfff5d6b7) : const Color(0xff63359e);
       final outline = Paint()..color = (dark ? const Color(0xff10131a) : Colors.white)
         ..strokeWidth = 3..strokeCap = StrokeCap.round;
       final paint = Paint()..color = cursorColor..strokeWidth = 1.5..strokeCap = StrokeCap.round;
