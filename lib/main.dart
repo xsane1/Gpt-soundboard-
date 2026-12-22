@@ -1261,9 +1261,15 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     setState(() => editing = true);
     unawaited(PremiumReward.preload(_canPreloadPremium));
     try {
-      Future<String?> showSettingsSheet() {
+      Future<String?> showSettingsSheet() async {
         final premiumTicks = Stream<int>.periodic(const Duration(seconds: 5), (tick) => tick);
-        return showOrchidSheet<String>(
+        // Apply the two performance preferences inside this sheet. Never pop
+        // and reopen the route just to toggle a switch, or reset its scroll.
+        var displayedMix = mix;
+        var displayedAwake = keepScreenAwake;
+        var mixSaving = false, awakeSaving = false;
+        Future<void>? pendingMix, pendingAwake;
+        final action = await showOrchidSheet<String>(
           context: context,
           useSafeArea: true,
           showDragHandle: true,
@@ -1297,23 +1303,67 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                         : (freeCharcoal ? 'Default Dark Theme' : 'Default Light Theme'),
                     'free-theme'),
                   setupHeading('PERFORMANCE'),
-                  SwitchListTile(
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                    secondary: setupIcon(Icons.layers_outlined, const Color(0xff8051d2)),
-                    title: const Text('Mix sounds', style: TextStyle(fontWeight: FontWeight.w600)),
-                    subtitle: const Text('Play multiple pads together', style: TextStyle(fontSize: 12)),
-                    value: mix,
-                    onChanged: (value) => Navigator.pop(sheetContext, value ? 'mix-on' : 'mix-off'),
-                  ),
-                  SwitchListTile(
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                    secondary: setupIcon(Icons.screen_lock_portrait_outlined, const Color(0xff139b82)),
-                    title: const Text('Keep screen awake', style: TextStyle(fontWeight: FontWeight.w600)),
-                    subtitle: const Text('Prevent screen timeout during performances', style: TextStyle(fontSize: 12)),
-                    value: keepScreenAwake,
-                    onChanged: Platform.isAndroid
-                        ? (value) => Navigator.pop(sheetContext, value ? 'awake-on' : 'awake-off')
-                        : null,
+                  StatefulBuilder(builder: (performanceContext, redraw) =>
+                    Column(mainAxisSize: MainAxisSize.min, children: [
+                      SwitchListTile(
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        secondary: setupIcon(Icons.layers_outlined, const Color(0xff8051d2)),
+                        title: const Text('Mix sounds', style: TextStyle(fontWeight: FontWeight.w600)),
+                        subtitle: const Text('Play multiple pads together', style: TextStyle(fontSize: 12)),
+                        value: displayedMix,
+                        onChanged: mixSaving ? null : (value) {
+                          if (mixSaving || !mounted) return;
+                          redraw(() { displayedMix = value; mixSaving = true; });
+                          pendingMix = () async {
+                            try {
+                              // Retain the original safe playback transition.
+                              await stopAll();
+                              if (!mounted) return;
+                              setState(() => mix = value);
+                              try { await save(); } catch (_) {
+                                _rollbackBoard();
+                                rethrow;
+                              }
+                            } catch (_) {
+                              message('Could not save mix sounds preference.');
+                            } finally {
+                              if (mounted && performanceContext.mounted) {
+                                redraw(() { displayedMix = mix; mixSaving = false; });
+                              }
+                            }
+                          }();
+                        },
+                      ),
+                      SwitchListTile(
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        secondary: setupIcon(Icons.screen_lock_portrait_outlined, const Color(0xff139b82)),
+                        title: const Text('Keep screen awake', style: TextStyle(fontWeight: FontWeight.w600)),
+                        subtitle: const Text('Prevent screen timeout during performances', style: TextStyle(fontSize: 12)),
+                        value: displayedAwake,
+                        onChanged: !Platform.isAndroid || awakeSaving ? null : (value) {
+                          if (awakeSaving || !mounted) return;
+                          redraw(() { displayedAwake = value; awakeSaving = true; });
+                          pendingAwake = () async {
+                            try {
+                              final saved = await _supportChannel.invokeMethod<bool>(
+                                'setKeepScreenAwake', {'enabled': value});
+                              if (!mounted) return;
+                              if (saved == true) {
+                                setState(() => keepScreenAwake = value);
+                              } else {
+                                message('Could not save screen awake preference.');
+                              }
+                            } catch (_) {
+                              message('Could not save screen awake preference.');
+                            } finally {
+                              if (mounted && performanceContext.mounted) {
+                                redraw(() { displayedAwake = keepScreenAwake; awakeSaving = false; });
+                              }
+                            }
+                          }();
+                        },
+                      ),
+                    ]),
                   ),
                   const Divider(height: 14),
                   setupHeading('AUDIO & STORAGE'),
@@ -1339,6 +1389,13 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
             ),
           ),
         );
+        // If the user closes settings immediately after a toggle, complete
+        // its existing persistence before leaving the editing session.
+        await Future.wait<void>([
+          if (pendingMix != null) pendingMix!,
+          if (pendingAwake != null) pendingAwake!,
+        ]);
+        return action;
       }
       String? action;
       while (mounted && !stopping) {
@@ -1359,23 +1416,6 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         await openPremium();
       } else if (action == 'subscription') {
         await openMembershipDetails();
-      } else if (action == 'awake-on' || action == 'awake-off') {
-        final value = action == 'awake-on';
-        final saved = await _supportChannel.invokeMethod<bool>('setKeepScreenAwake', {'enabled': value});
-        if (!mounted) return;
-        if (saved == true) {
-          setState(() => keepScreenAwake = value);
-        } else {
-          message('Could not save screen awake preference.');
-        }
-      } else if (action == 'mix-on' || action == 'mix-off') {
-        await stopAll();
-        if (!mounted) return;
-        setState(() => mix = action == 'mix-on');
-        try { await save(); } catch (_) {
-          _rollbackBoard();
-          rethrow;
-        }
       } else if (action == 'bulk-import') {
         await bulkImport();
       } else if (action == 'backup-create') {
