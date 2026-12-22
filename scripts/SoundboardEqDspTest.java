@@ -240,7 +240,127 @@ public final class SoundboardEqDspTest {
         }
     }
 
+
+    // Previous coefficient ramps moved neutral poles from 0 to the bass
+    // frequencies and produced peaks even when the source contained no bass.
+    // Check both full-range slider moves and rapid direction reversals.
+    private static void checkBassTransition(int rate, boolean rapid) {
+        SoundboardEqDsp dsp = new SoundboardEqDsp();
+        SoundboardEqDsp.Target flat = SoundboardEqDsp.FLAT;
+        SoundboardEqDsp.Target boost = new SoundboardEqDsp.Target(9, 0, 0);
+        SoundboardEqDsp.Target cut = new SoundboardEqDsp.Target(-9, 0, 0);
+        dsp.configure(rate, 2, flat);
+        int[] blocks = {257, 1024, 513, 1536, 211, 97};
+        int pos = 0, blockIndex = 0;
+        double peak = 0, maxDifferenceStep = 0, previous = 0, previousDry = 0;
+        while (pos < rate * 3) {
+            int n = Math.min(blocks[blockIndex++ % blocks.length], rate*3-pos);
+            double sec = pos/(double)rate;
+            SoundboardEqDsp.Target target =
+                sec < .25 ? flat : sec < 1.1 ? boost : sec < 1.4 ? cut :
+                sec < 2.4 ? boost : flat;
+            if (rapid && sec > .25 && sec < 1.2)
+                target = blockIndex % 2 == 0 ? boost : cut;
+            ByteBuffer in = bytes(n*4), out = bytes(n*4);
+            short[] dry = new short[n];
+            for (int j=0; j<n; j++) {
+                double s = (pos+j)/(double)rate;
+                dry[j] = (short)Math.round(8500*Math.sin(2*Math.PI*700*s+.4)
+                    + 3000*Math.sin(2*Math.PI*5300*s+1.2));
+                in.putShort(dry[j]);
+                in.putShort((short)0);
+            }
+            in.flip();
+            dsp.process(in, out, target);
+            check(out.position() == n*4 && !in.hasRemaining(), "live bass changed frame count");
+            out.flip();
+            for (int j=0; j<n; j++) {
+                double v = out.getShort();
+                check(out.getShort() == 0, "live bass changed silent channel");
+                peak = Math.max(peak, Math.abs(v));
+                maxDifferenceStep = Math.max(maxDifferenceStep,
+                    Math.abs((v-previous)-(dry[j]-previousDry)));
+                previous = v;
+                previousDry = dry[j];
+            }
+            pos += n;
+        }
+        check(peak < 13000, "bass movement created out-of-band peak: " + peak);
+        check(maxDifferenceStep < 400 * 48000.0/rate,
+            "bass movement created abrupt out-of-band step: " + maxDifferenceStep);
+        System.out.printf(java.util.Locale.ROOT,
+            "Live bass %d Hz (%s): unrelated-signal peak %.0f, max extra step %.0f%n",
+            rate, rapid ? "rapid reversals" : "full-range moves", peak, maxDifferenceStep);
+    }
+
+    // A mastered track has finite digital headroom. With sustained overload,
+    // protect the selected boost before broadband peak protection, so the
+    // vocal and high-frequency content do not become permanently quieter.
+    // After the recording becomes quiet, full requested boost must recover.
+    private static void checkHotMixedBass(int rate) {
+        SoundboardEqDsp dsp = new SoundboardEqDsp();
+        SoundboardEqDsp.Target boost = new SoundboardEqDsp.Target(9,0,0);
+        dsp.configure(rate, 2, SoundboardEqDsp.FLAT);
+        double[] hz = {90,700,5300}, loudAmps = {12000,8000,3000},
+            quietAmps = {1000,1000,1000};
+        double[][] re = new double[2][3], im = new double[2][3];
+        int[] measured = new int[2], blocks = {257,1024,513,1536,211};
+        int pos = 0, blockIndex=0;
+        double peak = 0;
+        while (pos < rate*8) {
+            int n = Math.min(blocks[blockIndex++%blocks.length], rate*8-pos);
+            ByteBuffer in = bytes(n*4), out = bytes(n*4);
+            SoundboardEqDsp.Target setting = pos < rate/4 ? SoundboardEqDsp.FLAT : boost;
+            for(int j=0;j<n;j++) {
+                int i=pos+j;
+                double[] amps=i<2*rate ? loudAmps : quietAmps;
+                double x = 0;
+                for(int b=0;b<3;b++)
+                    x+=amps[b]*Math.sin(2*Math.PI*hz[b]*i/rate);
+                in.putShort((short)Math.round(x));
+                in.putShort((short)Math.round(x*.5));
+            }
+            in.flip();
+            dsp.process(in,out,setting);
+            check(!in.hasRemaining() && out.position()==n*4,"hot mix lost frames");
+            out.flip();
+            for(int j=0;j<n;j++) {
+                double v=out.getShort(), right=out.getShort();
+                int i=pos+j;
+                check(Math.abs(v-2*right)<=7,"hot mix stereo balance changed");
+                peak=Math.max(peak,Math.abs(v));
+                int window=i>=rate*1.5 && i<rate*2 ? 0 : i>=rate*7.5 ? 1 : -1;
+                if(window<0) continue;
+                for(int b=0;b<3;b++) {
+                    double phase=2*Math.PI*hz[b]*i/rate;
+                    re[window][b]+=v*Math.cos(phase);
+                    im[window][b]+=v*Math.sin(phase);
+                }
+                measured[window]++;
+            }
+            pos+=n;
+        }
+        double[][] gain=new double[2][3];
+        for(int w=0;w<2;w++) for(int b=0;b<3;b++)
+            gain[w][b]=20*Math.log10(Math.hypot(re[w][b],im[w][b]) /
+                (measured[w]/2.0*(w==0?loudAmps[b]:quietAmps[b])));
+        check(peak<=SoundboardEqDsp.PEAK_CEILING*32768+1,"hot live bass exceeded headroom");
+        check(gain[0][0]>1.5, "adaptive protection removed useful bass boost");
+        check(Math.abs(gain[0][1])<1 && Math.abs(gain[0][2])<1,
+            "hot bass boost suppressed unrelated music: "+Arrays.toString(gain[0]));
+        check(gain[1][0]>8.7 && Math.abs(gain[1][1])<.15 && Math.abs(gain[1][2])<.15,
+            "full clean boost did not recover: "+Arrays.toString(gain[1]));
+        System.out.printf(java.util.Locale.ROOT,
+            "Hot mixed bass %d Hz: %s dB; after quiet recovery: %s dB%n",
+            rate,Arrays.toString(gain[0]),Arrays.toString(gain[1]));
+    }
+
     public static void main(String[] args) {
+        for (int rate : new int[]{44100,48000,96000}) {
+            checkBassTransition(rate, false);
+            checkBassTransition(rate, true);
+            checkHotMixedBass(rate);
+        }
         checkBandSeparation();
         checkWindowResponse();
         checkVocalMixture();
