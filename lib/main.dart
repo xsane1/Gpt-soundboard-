@@ -3072,6 +3072,9 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     // Reserve only for a free, consented editor session. A late ad response
     // or permission change must not insert space above a tapped control.
     final reserveEditorBanner = _padBannerPermission.value;
+    // Preserve the same TextField/focus when a keyboard or short viewport
+    // moves the name between the fixed header and the compact scroll layout.
+    final soundNameKey = GlobalKey();
     String? action;
     try {
       action = await showOrchidSheet<String>(
@@ -3086,6 +3089,20 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
               viewport.maxWidth >= _PadEditorBannerHeader.minWidth &&
               viewport.maxHeight >= _PadEditorBannerHeader.minHeight;
           final palette = OrchidPalette.of(context);
+          // Keep the whole name field above the scroll viewport on normal
+          // screens, so its floating label cannot slide under the fixed ad.
+          // On very short/keyboard-reduced screens, allow normal scrolling
+          // instead of forcing an oversized fixed header.
+          final textScaler = MediaQuery.textScalerOf(context);
+          final pinSoundName = reserve || viewport.maxHeight - keyboard >=
+              270 + math.max(0.0, textScaler.scale(100) - 100);
+          final fixedTitle = reserve || pinSoundName;
+          Widget soundName() => KeyedSubtree(
+            key: soundNameKey,
+            child: TextField(key: const ValueKey('pad-editor-sound-name'),
+              controller: controller,
+              decoration: const InputDecoration(labelText: 'Sound name'), maxLength: 36),
+          );
           Widget title() {
             return Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -3108,27 +3125,28 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
             padding: EdgeInsets.only(top: 8, bottom: 24 + keyboard),
             child: Column(mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                // Only the form scrolls. Its controls cannot pass behind
-                // the fixed ad header or its untappable clearance.
-                if (reserve) ...[
+                // The banner retains its existing reserved space. The title
+                // and name are fixed above the independently scrolling controls.
+                if (fixedTitle)
                   Padding(padding: const EdgeInsets.symmetric(horizontal: 24), child: title()),
+                if (reserve)
                   _PadEditorBannerHeader(permission: _padBannerPermission,
                     blocked: openingTrim || openingEffects),
-                ],
+                if (pinSoundName)
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(24,
+                      reserve ? textScaler.scale(14) : 16, 24, 0),
+                    child: soundName(),
+                  ),
                 Flexible(key: const ValueKey('pad-editor-form'), child: SingleChildScrollView(
-                  // The outlined field's floating label paints above its top
-                  // border. Give it room inside the clipped scroll viewport
-                  // when the fixed banner/title are outside the form.
-                  padding: EdgeInsets.fromLTRB(24,
-                    reserve ? MediaQuery.textScalerOf(context).scale(14) : 0,
-                    24, 0),
+                  primary: false,
+                  padding: const EdgeInsets.symmetric(horizontal: 24),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-              if (!reserve) ...[title(), const SizedBox(height: 16)],
-              TextField(key: const ValueKey('pad-editor-sound-name'), controller: controller,
-                decoration: const InputDecoration(labelText: 'Sound name'), maxLength: 36),
+              if (!fixedTitle) ...[title(), const SizedBox(height: 16)],
+              if (!pinSoundName) soundName(),
               if (supportsPadColour) ...[
                 const SizedBox(height: 8),
                 Text('Pad light colour', style: TextStyle(color: palette.ink)),
