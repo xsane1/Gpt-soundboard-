@@ -56,7 +56,6 @@ final class SoundboardEqDsp {
     private final double[] coefficients = new double[5];
     private int rate, channels;
     private Target target = FLAT;
-    private double requestedBoost;
     private boolean requestedActive;
 
     // Leave 1 dB of peak margin for the downstream playback-speed/pitch
@@ -66,13 +65,6 @@ final class SoundboardEqDsp {
     private double[] filtered, requiredGain;
     private double headroomGain = 1, attackStep, releaseStep, flatReleaseStep;
     private int holdFrames, holdRemaining;
-    // Dynamic EQ headroom: reduce only positive EQ gain on hot material,
-    // rather than permanently turning down the entire song (including voice).
-    // Requested cuts and quiet-signal boosts remain unchanged.
-    private double boostCapDb = 9, measuredPeak;
-    private int measuredFrames, quietFrames;
-
-
     void configure(int sampleRate, int channelCount, Target settings) {
         rate = sampleRate;
         channels = channelCount;
@@ -81,9 +73,6 @@ final class SoundboardEqDsp {
         requiredGain = new double[MAX_BLOCK_FRAMES];
         headroomGain = 1;
         holdRemaining = 0;
-        boostCapDb = 9;
-        measuredPeak = 0;
-        measuredFrames = quietFrames = 0;
         attackStep = 1.0 / Math.max(1, sampleRate * 12 / 1000);
         holdFrames = Math.max(1, sampleRate * 60 / 1000);
         // Avoid repeating gain changes on every low-frequency cycle.
@@ -110,10 +99,10 @@ final class SoundboardEqDsp {
         if (next.same(target)) return;
         target = next;
         refreshRequested();
-        measuredPeak = 0;
-        measuredFrames = quietFrames = 0;
-        if (maxRequestedBoost() == 0) boostCapDb = 9;
-        updateEffectiveTargets();
+        // Peak protection acts on the stereo output only. Reducing a band
+        // here would silently undo positive fader moves on mastered tracks.
+        int frames = Math.max(1, rate * RAMP_MS / 1000);
+        for (int i = 0; i < BAND_COUNT; i++) ramps[i].set(requestedGain(i), frames);
     }
 
     private double requestedGain(int band) {
@@ -121,64 +110,8 @@ final class SoundboardEqDsp {
     }
 
     private void refreshRequested() {
-        requestedBoost = 0;
         requestedActive = false;
-        for (int i = 0; i < BAND_COUNT; i++) {
-            double gain = requestedGain(i);
-            requestedBoost = Math.max(requestedBoost, gain);
-            requestedActive |= gain != 0;
-        }
-    }
-
-    private double maxRequestedBoost() { return requestedBoost; }
-
-    private void updateEffectiveTargets() {
-        int frames = Math.max(1, rate * RAMP_MS / 1000);
-        for (int i = 0; i < BAND_COUNT; i++)
-            ramps[i].set(Math.min(requestedGain(i), boostCapDb), frames);
-    }
-
-    private boolean controlsSettled() {
-        for (GainRamp ramp : ramps) if (ramp.remaining != 0) return false;
-        return true;
-    }
-
-    // Measure a stable, stereo-linked full-band peak across several bass
-    // cycles. Wait for gain moves to settle before estimating the correction;
-    // that prevents repeatedly subtracting the same overload during a ramp.
-    private void measureBoostHeadroom(double peak) {
-        if (maxRequestedBoost() == 0 || !controlsSettled()) return;
-        measuredPeak = Math.max(measuredPeak, peak);
-        measuredFrames++;
-    }
-
-    private void adaptBoostHeadroom() {
-        if (measuredFrames < rate / 16) return;
-        double maxGain = maxRequestedBoost();
-        double effective = Math.min(maxGain, boostCapDb);
-        double next = boostCapDb;
-        if (measuredPeak > PEAK_CEILING * 1.015 && effective > 0) {
-            double excessDb = 20 * Math.log10(measuredPeak / PEAK_CEILING);
-            next = Math.max(0, effective - excessDb - 0.25);
-            quietFrames = 0;
-        } else if (measuredPeak < PEAK_CEILING * 0.94 && boostCapDb < maxGain) {
-            quietFrames += measuredFrames;
-            if (quietFrames >= rate / 4) {
-                double marginDb = 20 * Math.log10(PEAK_CEILING * 0.94 /
-                    Math.max(1e-9, measuredPeak));
-                // Restore boost progressively when the recording has room.
-                next = Math.min(9, boostCapDb + Math.min(1, marginDb * 0.5));
-                quietFrames = 0;
-            }
-        } else {
-            quietFrames = 0;
-        }
-        measuredFrames = 0;
-        measuredPeak = 0;
-        if (next != boostCapDb) {
-            boostCapDb = next;
-            updateEffectiveTargets();
-        }
+        for (int i = 0; i < BAND_COUNT; i++) requestedActive |= requestedGain(i) != 0;
     }
 
     private void advanceControls() {
@@ -274,11 +207,9 @@ final class SoundboardEqDsp {
                     filtered[offset + ch] = v;
                     peak = Math.max(peak, Math.abs(v));
                 }
-                measureBoostHeadroom(peak);
                 requiredGain[i] = equalizing && peak > PEAK_CEILING
                     ? PEAK_CEILING / peak : 1;
             }
-            adaptBoostHeadroom();
             // Anticipate peaks already present in this PCM block. The
             // backward pass gives gain time to fall before a peak, without
             // withholding audio across blocks or changing any timestamps.

@@ -239,10 +239,8 @@ public final class SoundboardEqDspTest {
             rate, rapid ? "rapid reversals" : "full-range moves", peak, maxDifferenceStep);
     }
 
-    // A mastered track has finite digital headroom. With sustained overload,
-    // protect the selected boost before broadband peak protection, so the
-    // vocal and high-frequency content do not become permanently quieter.
-    // After the recording becomes quiet, full requested boost must recover.
+    // A linked limiter may reduce output level, but the spectral balance of
+    // a mastered track must follow the same EQ curve as a quiet recording.
     private static void checkHotMixedBass(int rate, boolean both) {
         SoundboardEqDsp dsp = new SoundboardEqDsp();
         SoundboardEqDsp.Target boost = both ? bothBass() : band(1,9);
@@ -291,9 +289,12 @@ public final class SoundboardEqDspTest {
             gain[w][b]=20*Math.log10(Math.hypot(re[w][b],im[w][b]) /
                 (measured[w]/2.0*(w==0?loudAmps[b]:quietAmps[b])));
         check(peak<=SoundboardEqDsp.PEAK_CEILING*32768+1,"hot live bass exceeded headroom");
-        check(gain[0][0]>1.5, "adaptive protection removed useful bass boost");
-        check(Math.abs(gain[0][1])<1 && Math.abs(gain[0][2])<1,
-            "hot bass boost suppressed unrelated music: "+Arrays.toString(gain[0]));
+        for (int b = 1; b < 3; b++) {
+            double loudDifference = gain[0][0] - gain[0][b];
+            double quietDifference = gain[1][0] - gain[1][b];
+            check(Math.abs(loudDifference - quietDifference) < .15,
+                "limiting changed EQ balance: " + Arrays.deepToString(gain));
+        }
         check(gain[1][0]>(both ? 9.8 : 8.7) && Math.abs(gain[1][1])<.25 && Math.abs(gain[1][2])<.15,
             "full clean boost did not recover: "+Arrays.toString(gain[1]));
         System.out.printf(java.util.Locale.ROOT,
@@ -348,7 +349,52 @@ public final class SoundboardEqDspTest {
         check(!SoundboardEqBridge.setForSession(41,gains),"released session still active");
     }
 
+    // Move a single live fader on a nearly full-scale mix. Measure the
+    // selected tone relative to a distant tone, independent of master gain.
+    private static void checkLiveFader(int rate, int index) {
+        SoundboardEqDsp dsp = new SoundboardEqDsp();
+        dsp.configure(rate, 1, SoundboardEqDsp.FLAT);
+        double hz = SoundboardEqDsp.centerHz(index);
+        double reference = hz <= 500 ? 8000 : 100;
+        int[] steps = {-9, 0, 3, 6, 9, 3};
+        double[] response = new double[steps.length];
+        ByteBuffer in = bytes(2 * 509), out = bytes(2 * 509);
+        for (int step = 0; step < steps.length; step++) {
+            SoundboardEqDsp.Target target = band(index, steps[step]);
+            double re = 0, im = 0, refRe = 0, refIm = 0;
+            for (int pos = 0; pos < 2 * rate; pos += 509) {
+                int count = Math.min(509, 2 * rate - pos);
+                in.clear();
+                out.clear();
+                for (int i = pos; i < pos + count; i++) {
+                    double t = 2 * Math.PI * i / rate;
+                    in.putShort((short)Math.round(23000 * Math.cos(hz*t) + 9000 * Math.cos(reference*t)));
+                }
+                in.flip();
+                dsp.process(in, out, target);
+                out.flip();
+                for (int i = pos; i < pos + count; i++) {
+                    double y = out.getShort();
+                    if (i < rate) continue;
+                    if (steps[step] != 0) check(Math.abs(y) <= SoundboardEqDsp.PEAK_CEILING * 32768 + 1,
+                        "live EQ peak overflow");
+                    double t = 2 * Math.PI * i / rate;
+                    re += y * Math.cos(hz*t);
+                    im += y * Math.sin(hz*t);
+                    refRe += y * Math.cos(reference*t);
+                    refIm += y * Math.sin(reference*t);
+                }
+            }
+            response[step] = 20 * Math.log10(Math.hypot(re, im) * 9000 / (Math.hypot(refRe, refIm) * 23000));
+        }
+        System.out.println(rate + " Hz sample rate, " + hz + " Hz fader: " + Arrays.toString(response));
+        for (int step = 0; step < steps.length; step++)
+            check(Math.abs(response[step] - steps[step]) < .15, "live fader lost gain at " + hz + " Hz");
+    }
+
     public static void main(String[] args) {
+        for (int rate : new int[]{44100, 48000, 96000})
+            for (int i = 0; i < COUNT; i++) checkLiveFader(rate, i);
         checkBridge();
         checkFlatAndUnsupported();
         checkBandSeparation();
