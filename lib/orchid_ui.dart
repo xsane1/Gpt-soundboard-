@@ -252,26 +252,35 @@ Future<T?> showOrchidDialog<T>({required BuildContext context,
 // opaque route (not a dimmed modal barrier) so hardware themes never show
 // through the edges or system bars, regardless of the selected board skin.
 Future<T?> showOrchidPage<T>({required BuildContext context,
-    required WidgetBuilder builder}) =>
-  Navigator.of(context, rootNavigator: true).push<T>(PageRouteBuilder<T>(
+    required WidgetBuilder builder}) {
+  final reduceMotion = MediaQuery.disableAnimationsOf(context);
+  return Navigator.of(context, rootNavigator: true).push<T>(PageRouteBuilder<T>(
     opaque: true,
-    transitionDuration: Duration.zero,
-    reverseTransitionDuration: Duration.zero,
+    transitionDuration: reduceMotion ? Duration.zero : const Duration(milliseconds: 250),
+    reverseTransitionDuration: reduceMotion ? Duration.zero : const Duration(milliseconds: 200),
     pageBuilder: (context, animation, secondaryAnimation) => OrchidRouteTheme(
       builder: (context) {
         final palette = OrchidPalette.of(context);
+        // Match the Settings bottom sheet, moving only the frame. Keep
+        // the opaque background and system bar regions stationary.
+        final position = animation
+            .drive(CurveTween(curve: Easing.legacyDecelerate))
+            .drive(Tween<Offset>(begin: const Offset(0, 1), end: Offset.zero));
         return Scaffold(
           backgroundColor: palette.surface,
           body: OrchidSurface(child: SafeArea(bottom: false,
-            child: SizedBox.expand(child: Material(
-              color: palette.surface,
-              shape: OrchidCopperShape(
-                borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
-                side: BorderSide(color: palette.line, width: 1.2)),
-              clipBehavior: Clip.antiAlias,
-              child: OrchidSurface(child: SafeArea(
-                top: false, left: false, right: false,
-                child: Builder(builder: builder),
+            child: ClipRect(child: SlideTransition(
+              position: position,
+              child: SizedBox.expand(child: Material(
+                color: palette.surface,
+                shape: OrchidCopperShape(
+                  borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
+                  side: BorderSide(color: palette.line, width: 1.2)),
+                clipBehavior: Clip.antiAlias,
+                child: OrchidSurface(child: SafeArea(
+                  top: false, left: false, right: false,
+                  child: Builder(builder: builder),
+                )),
               )),
             )),
           )),
@@ -279,6 +288,7 @@ Future<T?> showOrchidPage<T>({required BuildContext context,
       },
     ),
   ));
+}
 
 Future<T?> showOrchidSheet<T>({required BuildContext context,
     required WidgetBuilder builder, bool useSafeArea = false,
