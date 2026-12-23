@@ -1,4 +1,4 @@
-name: Soundboard X Internal Test AAB
+name: Soundboard X Internal Test
 on:
   push:
     branches: [premium-internal-test]
@@ -32,7 +32,7 @@ jobs:
             fi
           done
           if [[ ! "$REVENUECAT_ANDROID_API_KEY" =~ ^goog_[A-Za-z0-9_-]+$ ]]; then
-            echo "::error::Set Soundboard X's RevenueCat Android public SDK key in REVENUECAT_ANDROID_API_KEY before building a payment-test AAB."
+            echo "::error::Set Soundboard X's RevenueCat Android public SDK key in REVENUECAT_ANDROID_API_KEY before building a payment-test build."
             exit 1
           fi
           echo "RevenueCat Android public SDK key configured. Store connection, products and real entitlement validation still require device testing."
@@ -197,7 +197,14 @@ jobs:
         run: |
           dart run scripts/subscription_lease_test.dart
           flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings
-      - name: Build signed Google Play App Bundle
+      - name: Select internal build format (manual runs default to AAB)
+        run: |
+          format=appbundle
+          if [[ "$GITHUB_EVENT_NAME" == push ]] && grep -q '^APK:' .github/build-request.txt; then
+            format=apk
+          fi
+          echo "BUILD_FORMAT=$format" >> "$GITHUB_ENV"
+      - name: Build signed internal release
         env:
           PLAY_KEYSTORE_PASSWORD: ${{ secrets.PLAY_KEYSTORE_PASSWORD }}
           PLAY_KEY_ALIAS: ${{ secrets.PLAY_KEY_ALIAS }}
@@ -216,7 +223,21 @@ jobs:
           if [[ -n "$ADMOB_REWARDED_ID" ]]; then
             [[ "$ADMOB_REWARDED_ID" =~ ^ca-app-pub-[0-9]{16}/[0-9]{10}$ ]] && [[ "$ADMOB_REWARDED_ID" != ca-app-pub-3940256099942544/* ]] && [[ "$ADMOB_REWARDED_ID" != "$ADMOB_BANNER_ID" ]] || { echo "::error::Set a separate production rewarded ad unit ID"; exit 1; }
           fi
-          flutter build appbundle --release --no-pub --obfuscate --split-debug-info="$RUNNER_TEMP/soundboard-dart-symbols" --dart-define=USE_NEXT_GEN_SDK=true --build-number="$VERSION_CODE" --build-name="$VERSION_NAME" --dart-define="ADMOB_BANNER_ID=$ADMOB_BANNER_ID" --dart-define="ADMOB_REWARDED_ID=$ADMOB_REWARDED_ID" --dart-define="REVENUECAT_ANDROID_API_KEY=$REVENUECAT_ANDROID_API_KEY"
+          flutter build "$BUILD_FORMAT" --release --no-pub --obfuscate --split-debug-info="$RUNNER_TEMP/soundboard-dart-symbols" --dart-define=USE_NEXT_GEN_SDK=true --build-number="$VERSION_CODE" --build-name="$VERSION_NAME" --dart-define="ADMOB_BANNER_ID=$ADMOB_BANNER_ID" --dart-define="ADMOB_REWARDED_ID=$ADMOB_REWARDED_ID" --dart-define="REVENUECAT_ANDROID_API_KEY=$REVENUECAT_ANDROID_API_KEY"
+          if [[ "$BUILD_FORMAT" == apk ]]; then
+            apk="SoundboardX-v${VERSION_CODE}-EQ.apk"
+            cp build/app/outputs/flutter-apk/app-release.apk "$apk"
+            python3 scripts/check_native_alignment.py "$apk"
+            sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+            tools="$sdk_root/build-tools/36.0.0"
+            "$tools/apksigner" verify --print-certs "$apk" > "$RUNNER_TEMP/apk-signers.txt"
+            cert=$(openssl x509 -in upload_certificate.pem -outform DER | sha256sum | cut -d' ' -f1)
+            grep -Fxi "Signer #1 certificate SHA-256 digest: $cert" "$RUNNER_TEMP/apk-signers.txt"
+            "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/apk-info.txt"
+            grep -F "package: name='com.soundboardx' versionCode='$VERSION_CODE' versionName='$VERSION_NAME'" "$RUNNER_TEMP/apk-info.txt"
+            sha256sum "$apk"
+            exit 0
+          fi
           aab=build/app/outputs/bundle/release/app-release.aab
           python3 scripts/check_native_alignment.py "$aab"
           jarsigner -verify "$aab"
@@ -258,6 +279,7 @@ jobs:
           set -euo pipefail
           mapping=build/app/outputs/mapping/release/mapping.txt
           test -s "$mapping" || { echo "::error::Release R8 mapping.txt is missing"; exit 1; }
+          if [[ "$BUILD_FORMAT" == apk ]]; then exit 0; fi
           cp "$mapping" mapping.txt
           python3 - <<'PY'
           import zipfile
@@ -270,7 +292,16 @@ jobs:
                   raise SystemExit("Embedded mapping differs from the release mapping")
           print("Verified release R8 mapping is embedded in the AAB.")
           PY
+      - name: Upload signed phone-test APK
+        if: env.BUILD_FORMAT == 'apk'
+        uses: actions/upload-artifact@v4
+        with:
+          name: SoundboardX-v${{ env.VERSION_CODE }}-EQ-APK
+          path: SoundboardX-v${{ env.VERSION_CODE }}-EQ.apk
+          retention-days: 3
+          if-no-files-found: error
       - name: Upload internal-test AAB artifact (no Play publishing)
+        if: env.BUILD_FORMAT == 'appbundle'
         uses: actions/upload-artifact@v4
         with:
           name: SoundboardX-Internal-v32-7BandEQ

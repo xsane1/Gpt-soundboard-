@@ -1,1 +1,1 @@
-Signed AAB for Google Play Internal Testing: 1.0.21+32. Preserve all seven EQ boosts and use emergency sample-peak protection at -0.1 dBFS. Internal testing only; no Play publishing.
+APK: Soundboard X 1.0.21+32 signed universal APK for EQ testing only. No AAB or Play upload.
