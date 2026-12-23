@@ -1029,10 +1029,11 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
   Widget _eqFader(BuildContext context, int band) {
     final value = gains[band];
     return Expanded(child: Column(children: [
-      Text(_bandLabel(band), maxLines: 1, style: _type(12, weight: FontWeight.w800)),
+      FittedBox(fit: BoxFit.scaleDown, child: Text(_bandLabel(band),
+        maxLines: 1, style: _type(12, weight: FontWeight.w800))),
       const SizedBox(height: 5),
-      Text('${value > 0 ? '+' : ''}${value.toStringAsFixed(1)}',
-        maxLines: 1, style: _type(11, color: _accent, numeric: true, weight: FontWeight.w700)),
+      FittedBox(fit: BoxFit.scaleDown, child: Text('${value > 0 ? '+' : ''}${value.toStringAsFixed(1)}',
+        maxLines: 1, style: _type(11, color: _accent, numeric: true, weight: FontWeight.w700))),
       const SizedBox(height: 4),
       SizedBox(height: 144, child: Stack(alignment: Alignment.center, children: [
         IgnorePointer(child: Container(
@@ -1048,9 +1049,13 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
           child: RotatedBox(quarterTurns: 3,
             child: SliderTheme(data: _sliderStyle(context, fader: true),
               child: Slider(
-                value: value, min: -9, max: 9, divisions: 36,
+                value: value, min: -9, max: 9,
                 semanticFormatterCallback: (v) => '${_bandName(band)}, ${_formatted(v, 'dB')}',
-                onChanged: restarting ? null : (v) => _changeBand(band, v),
+                // Keep half-dB steps without animating between discrete ticks.
+                onChanged: restarting ? null : (v) {
+                  final next = (v * 2).round() / 2;
+                  if (next != gains[band]) _changeBand(band, next);
+                },
               ),
             ),
           ),
@@ -1058,27 +1063,6 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
       ])),
     ]));
   }
-
-  Widget _eqFaderRow(BuildContext context, int first, int count) =>
-    Container(
-      padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 9),
-      decoration: BoxDecoration(
-        color: _palette.panelAlt,
-        borderRadius: BorderRadius.circular(10),
-        border: OrchidCopperBorder(side: BorderSide(color: _border, width: 1.2)),
-      ),
-      child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-        SizedBox(width: 23, height: 144, child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 12),
-          child: Column(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-            Text('+9', style: _type(10, color: _muted, numeric: true)),
-            Text('0', style: _type(10, color: _accent, numeric: true)),
-            Text('−9', style: _type(10, color: _muted, numeric: true)),
-          ]),
-        )),
-        for (var i = first; i < first + count; i++) _eqFader(context, i),
-      ]),
-    );
 
   Widget _equalizer(BuildContext context) => _panel(
     padding: const EdgeInsets.all(10),
@@ -1093,24 +1077,16 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
       Text('Frequency (Hz)', style: _type(11, color: _muted)),
       const SizedBox(height: 8),
       LayoutBuilder(builder: (context, limits) {
-        // Horizontal controls remain available at large accessibility
-        // text sizes or in a particularly narrow window.
-        if (limits.maxWidth < 235 || MediaQuery.textScalerOf(context).scale(1) > 1.25) {
-          return Column(children: [
-            for (var i = 0; i < gains.length; i++) ...[
-              if (i > 0) const SizedBox(height: 8),
-              _horizontalControl(context, _bandName(i), Icons.equalizer,
-                gains[i], -9, 9, 36, 'dB', '−9 dB', '+9 dB',
-                (v) => _changeBand(i, v)),
-            ],
-          ]);
-        }
-        if (limits.maxWidth >= 369) return _eqFaderRow(context, 0, 7);
-        return Column(children: [
-          _eqFaderRow(context, 0, 4),
-          const SizedBox(height: 6),
-          _eqFaderRow(context, 4, 3),
-        ]);
+        // One bank of seven. Only exceptionally narrow windows or enlarged
+        // text need sideways scrolling to keep the handles usable.
+        final scale = MediaQuery.textScalerOf(context).scale(12) / 12;
+        final width = math.max(limits.maxWidth, math.max(34.0, 29.0 * scale) * gains.length);
+        final row = SizedBox(width: width, child: Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [for (var i = 0; i < gains.length; i++) _eqFader(context, i)],
+        ));
+        if (width <= limits.maxWidth) return row;
+        return SingleChildScrollView(scrollDirection: Axis.horizontal, child: row);
       }),
     ]),
   );

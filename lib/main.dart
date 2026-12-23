@@ -2964,7 +2964,6 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     bool previewFailed = false;
     bool previewWarned = false;
     bool previewTouched = false;
-    Timer? previewTimer;
 
     bool sameEffects(PadEffects a, PadEffects b) => a.sameAs(b);
     bool ownsPreviewPlayer() => mounted && editing && !stopping &&
@@ -3025,31 +3024,27 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       unawaited(work.whenComplete(() {
         previewWork = null;
         if (pendingEffects != null && canPreview() && premiumTimeValid) {
-          previewTimer?.cancel();
-          previewTimer = Timer(const Duration(milliseconds: 70), flushPreview);
+          flushPreview();
         }
       }));
     }
     void schedulePreview(PadEffects target) {
       if (!canPreview() || !premiumTimeValid) return;
       pendingEffects = target;
-      if (previewWork == null && !(previewTimer?.isActive ?? false)) {
-        previewTimer = Timer(const Duration(milliseconds: 70), flushPreview);
-      }
+      // Send the first change immediately. While native work is in flight,
+      // flushPreview keeps only the latest control position.
+      flushPreview();
     }
     Future<void> settlePreview(PadEffects target, {bool restoring = false}) async {
-      previewTimer?.cancel();
       pendingEffects = null;
       final work = previewWork;
       if (work != null) await work;
-      previewTimer?.cancel();
       pendingEffects = null;
       if (canPreview() && (restoring || premiumTimeValid)) {
         await enqueuePlayback(() => applyPreview(target, restoring: restoring));
       }
     }
     Future<void> restartPreview(_EffectPreviewSession preview, PadEffects current) async {
-      previewTimer?.cancel();
       pendingEffects = null;
       final work = previewWork;
       if (work != null) await work;
@@ -3303,7 +3298,6 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     }
     final name = controller.text.trim();
     controller.dispose();
-    previewTimer?.cancel();
     pendingEffects = null;
     volumeEditorClosed = true;
     volumeDirty = false;

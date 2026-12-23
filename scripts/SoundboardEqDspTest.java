@@ -108,9 +108,7 @@ public final class SoundboardEqDspTest {
         check(bounds.gain(0)==9 && bounds.gain(1)==-9 && bounds.gain(2)==0,
             "EQ bounds or target immutability failed");
     }
-    // Real mastered tracks may already peak almost at full scale. A +9 dB
-    // boost must preserve a loud sine's shape instead of turning it into a
-    // flattened waveform. Feed irregular buffers to exercise block boundaries.
+    // Leave enough input headroom to measure the filter without PCM overflow.
     private static void checkLoudTone(int rate, double hz, SoundboardEqDsp.Target settings) {
         SoundboardEqDsp dsp = new SoundboardEqDsp();
         dsp.configure(rate, 2, settings);
@@ -123,7 +121,7 @@ public final class SoundboardEqDspTest {
             int n = Math.min(lengths[block++ % lengths.length], frames - pos);
             ByteBuffer in = bytes(n * 4), out = bytes(n * 4);
             for (int j = 0; j < n; j++) {
-                double v = 31500 * Math.sin(2 * Math.PI * hz * (pos + j) / rate);
+                double v = 10500 * Math.sin(2 * Math.PI * hz * (pos + j) / rate);
                 in.putShort((short)Math.round(v));
                 in.putShort((short)Math.round(v * 0.5));
             }
@@ -146,46 +144,48 @@ public final class SoundboardEqDspTest {
         }
         double tonePower = 2 * (real*real + imag*imag) / count;
         double distortion = Math.sqrt(Math.max(0, power-tonePower) / tonePower);
-        check(peak <= SoundboardEqDsp.PEAK_CEILING * 32768 + 1, "boost exceeded peak headroom");
+        check(peak < 32767, "boost exceeded peak headroom");
         check(peak > 26000, "headroom made loud music unnecessarily quiet");
         check(distortion < 0.015, "boosted tone distorted at " + hz + " Hz: " + distortion);
         System.out.printf(java.util.Locale.ROOT, "%d Hz, %.0f Hz tone: residual %.3f%%, peak %.0f%n",
             rate, hz, distortion * 100, peak);
     }
 
-    private static void checkOverloadRecovery() {
+    // With all faders up, an overload must only saturate the individual
+    // sample. The other channel gives us a scaled, unclipped reference even
+    // immediately after a loud transient. No automatic gain or release tail.
+    private static void checkDirectOutput(int rate) {
         SoundboardEqDsp dsp = new SoundboardEqDsp();
-        SoundboardEqDsp.Target all = new SoundboardEqDsp.Target(9, 9, 9, 9, 9, 9, 9);
-        dsp.configure(RATE, 2, all);
-        int block = 257, pos = 0;
-        // Alternating loud and quiet stereo mixes, including live reset.
-        // No wrapped samples or lost frames even at block transitions.
-        for (int k = 0; k < 640; k++) {
-            boolean loud = k < 100 || (k >= 180 && k < 280);
-            SoundboardEqDsp.Target setting = k < 300 ? all : SoundboardEqDsp.FLAT;
-            ByteBuffer in = bytes(block * 4), out = bytes(block * 4);
-            for (int j = 0; j < block; j++) {
-                double t = (pos + j) / (double) RATE;
-                double v = (loud ? 10500 : 700) * (Math.sin(2*Math.PI*50*t)
-                    + Math.sin(2*Math.PI*1000*t) + Math.sin(2*Math.PI*10000*t));
-                in.putShort((short)Math.round(v));
-                in.putShort((short)Math.round(v * 0.5));
+        SoundboardEqDsp.Target all = new SoundboardEqDsp.Target(9,9,9,9,9,9,9);
+        dsp.configure(rate, 2, SoundboardEqDsp.FLAT);
+        int high = 0, low = 0;
+        double peak = 0;
+        for (int k = 0; k < 250; k++) {
+            ByteBuffer in = bytes(1024), out = bytes(1024);
+            for (int i = 0; i < 256; i++) {
+                double phase = 2*Math.PI*1500*(k*256+i)/rate;
+                int sample = (int)Math.round((k>=50 && k<75 ? 3800 : 500)*Math.sin(phase));
+                in.putShort((short)(8*sample)).putShort((short)sample);
             }
-            byte[] original = in.array().clone();
             in.flip();
-            dsp.process(in, out, setting);
-            check(out.position() == block * 4 && !in.hasRemaining(), "mixed EQ lost frames");
+            dsp.process(in, out, k < 5 || k >= 210 ? SoundboardEqDsp.FLAT : all);
             out.flip();
-            while (out.hasRemaining()) {
-                double l = out.getShort(), r = out.getShort();
-                check(Math.abs(l) <= SoundboardEqDsp.PEAK_CEILING * 32768 + 1, "mixed EQ clipped");
-                check(Math.abs(l - 2*r) <= 7, "mixed EQ altered stereo balance");
+            check(out.remaining() == 1024 && !in.hasRemaining(), "frames lost");
+            if(k >= 220) check(Arrays.equals(in.array(),out.array()), "reset gain lingered");
+            while(out.hasRemaining()) {
+                int left = out.getShort(), right = out.getShort();
+                int expected = Math.max(-32768, Math.min(32767, 8*right));
+                check(Math.abs(left-expected) <= 5, "PCM overflow wrapped or changed stereo gain");
+                if(left == 32767) high++;
+                if(left == -32768) low++;
+                if(k >= 5 && k < 50) peak = Math.max(peak, Math.abs(left));
+                if(k >= 50 && k < 75) check(Math.abs(right) < 18000, "reference overloaded");
             }
-            if (k >= 600) check(Arrays.equals(original, out.array()), "neutral path did not recover");
-            pos += block;
+            if(k==5+(rate*20/1000)/256) check(peak>9500, "all-band change delayed");
         }
+        check(high>0 && low>0, "automatic attenuation detected on overload");
+        System.out.println(rate+" Hz: all-band output, PCM saturation and reset passed");
     }
-
 
     // Previous coefficient ramps moved neutral poles from 0 to the bass
     // frequencies and produced peaks even when the source contained no bass.
@@ -239,70 +239,6 @@ public final class SoundboardEqDspTest {
             rate, rapid ? "rapid reversals" : "full-range moves", peak, maxDifferenceStep);
     }
 
-    // A linked limiter may reduce output level, but the spectral balance of
-    // a mastered track must follow the same EQ curve as a quiet recording.
-    private static void checkHotMixedBass(int rate, boolean both) {
-        SoundboardEqDsp dsp = new SoundboardEqDsp();
-        SoundboardEqDsp.Target boost = both ? bothBass() : band(1,9);
-        dsp.configure(rate, 2, SoundboardEqDsp.FLAT);
-        double[] hz = {125,700,5300}, loudAmps = {12000,8000,3000},
-            quietAmps = {1000,1000,1000};
-        double[][] re = new double[2][3], im = new double[2][3];
-        int[] measured = new int[2], blocks = {257,1024,513,1536,211};
-        int pos = 0, blockIndex=0;
-        double peak = 0;
-        while (pos < rate*8) {
-            int n = Math.min(blocks[blockIndex++%blocks.length], rate*8-pos);
-            ByteBuffer in = bytes(n*4), out = bytes(n*4);
-            SoundboardEqDsp.Target setting = pos < rate/4 ? SoundboardEqDsp.FLAT : boost;
-            for(int j=0;j<n;j++) {
-                int i=pos+j;
-                double[] amps=i<2*rate ? loudAmps : quietAmps;
-                double x = 0;
-                for(int b=0;b<3;b++)
-                    x+=amps[b]*Math.sin(2*Math.PI*hz[b]*i/rate);
-                in.putShort((short)Math.round(x));
-                in.putShort((short)Math.round(x*.5));
-            }
-            in.flip();
-            dsp.process(in,out,setting);
-            check(!in.hasRemaining() && out.position()==n*4,"hot mix lost frames");
-            out.flip();
-            for(int j=0;j<n;j++) {
-                double v=out.getShort(), right=out.getShort();
-                int i=pos+j;
-                check(Math.abs(v-2*right)<=7,"hot mix stereo balance changed");
-                peak=Math.max(peak,Math.abs(v));
-                int window=i>=rate*1.5 && i<rate*2 ? 0 : i>=rate*7.5 ? 1 : -1;
-                if(window<0) continue;
-                for(int b=0;b<3;b++) {
-                    double phase=2*Math.PI*hz[b]*i/rate;
-                    re[window][b]+=v*Math.cos(phase);
-                    im[window][b]+=v*Math.sin(phase);
-                }
-                measured[window]++;
-            }
-            pos+=n;
-        }
-        double[][] gain=new double[2][3];
-        for(int w=0;w<2;w++) for(int b=0;b<3;b++)
-            gain[w][b]=20*Math.log10(Math.hypot(re[w][b],im[w][b]) /
-                (measured[w]/2.0*(w==0?loudAmps[b]:quietAmps[b])));
-        check(peak<=SoundboardEqDsp.PEAK_CEILING*32768+1,"hot live bass exceeded headroom");
-        for (int b = 1; b < 3; b++) {
-            double loudDifference = gain[0][0] - gain[0][b];
-            double quietDifference = gain[1][0] - gain[1][b];
-            check(Math.abs(loudDifference - quietDifference) < .15,
-                "limiting changed EQ balance: " + Arrays.deepToString(gain));
-        }
-        check(gain[1][0]>(both ? 9.8 : 8.7) && Math.abs(gain[1][1])<.25 && Math.abs(gain[1][2])<.15,
-            "full clean boost did not recover: "+Arrays.toString(gain[1]));
-        System.out.printf(java.util.Locale.ROOT,
-            "Hot mixed bass %d Hz (%s): %s dB; after quiet recovery: %s dB%n",
-            rate,both ? "both low bands" : "125 Hz",Arrays.toString(gain[0]),Arrays.toString(gain[1]));
-    }
-
-
     // Repeated changes and resets across every band. Keep stereo channels
     // independent and ensure every input frame survives.
     private static void checkRapidAllBands(int rate) {
@@ -326,7 +262,7 @@ public final class SoundboardEqDspTest {
             check(!in.hasRemaining() && out.position()==n*4,"rapid 7-band settings lost frames");
             out.flip();
             while(out.hasRemaining()) {
-                check(Math.abs((double)out.getShort())<=SoundboardEqDsp.PEAK_CEILING*32768+1,
+                check(Math.abs((double)out.getShort())<=32766,
                     "rapid 7-band settings clipped");
                 check(out.getShort()==0,"rapid 7-band settings mixed stereo channels");
             }
@@ -349,7 +285,7 @@ public final class SoundboardEqDspTest {
         check(!SoundboardEqBridge.setForSession(41,gains),"released session still active");
     }
 
-    // Move a single live fader on a nearly full-scale mix. Measure the
+    // Move a single live fader on a mix with headroom. Measure the
     // selected tone relative to a distant tone, independent of master gain.
     private static void checkLiveFader(int rate, int index) {
         SoundboardEqDsp dsp = new SoundboardEqDsp();
@@ -368,7 +304,7 @@ public final class SoundboardEqDspTest {
                 out.clear();
                 for (int i = pos; i < pos + count; i++) {
                     double t = 2 * Math.PI * i / rate;
-                    in.putShort((short)Math.round(23000 * Math.cos(hz*t) + 9000 * Math.cos(reference*t)));
+                    in.putShort((short)Math.round(8000 * Math.cos(hz*t) + 5000 * Math.cos(reference*t)));
                 }
                 in.flip();
                 dsp.process(in, out, target);
@@ -376,7 +312,7 @@ public final class SoundboardEqDspTest {
                 for (int i = pos; i < pos + count; i++) {
                     double y = out.getShort();
                     if (i < rate) continue;
-                    if (steps[step] != 0) check(Math.abs(y) <= SoundboardEqDsp.PEAK_CEILING * 32768 + 1,
+                    if (steps[step] != 0) check(Math.abs(y) <= 32766,
                         "live EQ peak overflow");
                     double t = 2 * Math.PI * i / rate;
                     re += y * Math.cos(hz*t);
@@ -385,7 +321,7 @@ public final class SoundboardEqDspTest {
                     refIm += y * Math.sin(reference*t);
                 }
             }
-            response[step] = 20 * Math.log10(Math.hypot(re, im) * 9000 / (Math.hypot(refRe, refIm) * 23000));
+            response[step] = 20 * Math.log10(Math.hypot(re, im) * 5000 / (Math.hypot(refRe, refIm) * 8000));
         }
         System.out.println(rate + " Hz sample rate, " + hz + " Hz fader: " + Arrays.toString(response));
         for (int step = 0; step < steps.length; step++)
@@ -428,12 +364,10 @@ public final class SoundboardEqDspTest {
         for(int rate:new int[]{44100,48000,96000}) {
             checkBassTransition(rate,false);
             checkBassTransition(rate,true);
-            checkHotMixedBass(rate,false);
-            checkHotMixedBass(rate,true);
+            checkDirectOutput(rate);
             checkRapidAllBands(rate);
             for(int i=0;i<COUNT;i++) checkLoudTone(rate,SoundboardEqDsp.centerHz(i),band(i,9));
         }
-        checkOverloadRecovery();
-        System.out.println("7-band PCM EQ checks passed: gain accuracy, independent frequency control, stable transitions, clipping protection, stereo, exact bypass and recovery.");
+        System.out.println("7-band PCM EQ checks passed: gain accuracy, independent frequency control, stable transitions, PCM saturation, stereo, exact bypass and recovery.");
     }
 }
