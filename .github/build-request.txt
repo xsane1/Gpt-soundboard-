@@ -1,1 +1,1 @@
-Signed AAB for Google Play Internal Testing: 1.0.20+31. Seven-band per-pad EQ, live gain smoothing and adaptive peak protection. Retain current membership, search and pad-editor fixes. Internal testing only; no Play publishing.
+Signed AAB for Google Play Internal Testing: 1.0.21+32. Preserve all seven EQ boosts and use emergency sample-peak protection at -0.1 dBFS. Internal testing only; no Play publishing.

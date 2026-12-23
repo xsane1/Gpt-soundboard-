@@ -392,7 +392,34 @@ public final class SoundboardEqDspTest {
             check(Math.abs(response[step] - steps[step]) < .15, "live fader lost gain at " + hz + " Hz");
     }
 
+    // A loud 1.5 kHz tone still fits after moving the distant bass fader.
+    // Compare with an identical quieter channel in a separate processor to
+    // detect gain reduction without confusing filter phase with attenuation.
+    private static void checkCleanHeadroom(int rate) {
+        SoundboardEqDsp loud = new SoundboardEqDsp(), quiet = new SoundboardEqDsp();
+        loud.configure(rate, 1, SoundboardEqDsp.FLAT);
+        quiet.configure(rate, 1, SoundboardEqDsp.FLAT);
+        ByteBuffer a = bytes(512), b = bytes(512), x = bytes(512), y = bytes(512);
+        SoundboardEqDsp.Target bass = band(0, 9);
+        for (int pos = 0; pos < 2 * rate; pos += 256) {
+            a.clear(); b.clear(); x.clear(); y.clear();
+            for (int i = 0; i < 256; i++) {
+                int v = (int)Math.round(15700 * Math.sin(2*Math.PI*1500*(pos+i)/rate));
+                a.putShort((short)(2*v));
+                b.putShort((short)v);
+            }
+            a.flip(); b.flip();
+            SoundboardEqDsp.Target t = pos < rate/4 || pos >= rate*3/2 ? SoundboardEqDsp.FLAT : bass;
+            loud.process(a, x, t);
+            quiet.process(b, y, t);
+            x.flip(); y.flip();
+            while (x.hasRemaining())
+                check(Math.abs(x.getShort() - 2*y.getShort()) <= 2, "clean midrange ducked during bass change");
+        }
+    }
+
     public static void main(String[] args) {
+        for (int rate : new int[]{44100, 48000, 96000}) checkCleanHeadroom(rate);
         for (int rate : new int[]{44100, 48000, 96000})
             for (int i = 0; i < COUNT; i++) checkLiveFader(rate, i);
         checkBridge();

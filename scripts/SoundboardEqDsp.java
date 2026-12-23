@@ -58,9 +58,10 @@ final class SoundboardEqDsp {
     private Target target = FLAT;
     private boolean requestedActive;
 
-    // Leave 1 dB of peak margin for the downstream playback-speed/pitch
-    // processor and Android's audio output. Quiet EQ boosts are unchanged.
-    static final double PEAK_CEILING = Math.pow(10, -1.0 / 20);
+    // Emergency sample-peak protection only. Keep full gain through -0.1 dBFS
+    // so an unrelated fader move does not duck an already loud, clean mix.
+    // This ceiling applies before downstream pitch/speed and device mixing.
+    static final double PEAK_CEILING = Math.pow(10, -0.1 / 20);
     private static final int MAX_BLOCK_FRAMES = 2048;
     private double[] filtered, requiredGain;
     private double headroomGain = 1, attackStep, releaseStep, flatReleaseStep;
