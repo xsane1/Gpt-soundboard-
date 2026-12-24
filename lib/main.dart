@@ -249,9 +249,10 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   final _prepared = <int, _PreparedPad>{};
   Timer? _warmTimer;
   bool _warming = false, _warmRequested = false;
+  bool _startupWarm = false;
   int _warmGeneration = 0;
   int? _warmAnchor;
-  bool get _canWarm => mounted && ready && !mix && !editing && !stopping &&
+  bool get _canWarm => mounted && (ready || _startupWarm) && !mix && !editing && !stopping &&
       pending.isEmpty && (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed ||
       WidgetsBinding.instance.lifecycleState == null);
 
@@ -373,7 +374,11 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
           if (!valid()) continue;
           await player.setLoopMode(entry.loop ? LoopMode.one : LoopMode.off)
               .timeout(const Duration(seconds: 4));
-          await player.seek(Duration.zero).timeout(const Duration(seconds: 4));
+          // Newly loaded sources already start at zero. Avoid a second
+          // native seek unless the decoder reports a different position.
+          if (player.position != Duration.zero) {
+            await player.seek(Duration.zero).timeout(const Duration(seconds: 4));
+          }
           final latest = pads[index];
           if (valid() && latest != null && entry.matches(latest) &&
               !players.containsKey(index) && player.processingState == ProcessingState.ready) {
@@ -415,7 +420,8 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       // Use exactly the same source and original-file bounds as the editor.
       await loadTrimClip(player, pathFor(file), start, end);
     } else {
-      await player.setFilePath(pathFor(file)).timeout(const Duration(seconds: 12));
+      await player.setFilePath(pathFor(file), initialPosition: Duration.zero)
+          .timeout(const Duration(seconds: 12));
     }
   }
 
@@ -1602,6 +1608,26 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       await for (final entry in audioDirectory!.list(followLinks: false)) {
         if (entry is File) missing.remove(entry.uri.pathSegments.last);
       }
+      // On a cold opening of the starter bank, prime the same two silent
+      // streaming players before enabling the pads. Never decode all pads,
+      // and do not extend startup indefinitely on a slow device.
+      final firstLoaded = List.generate(padsPerBank, (slot) => currentBank.padKey(slot))
+          .where((index) => pads[index]?.file != null).take(2).toList();
+      final starterWindow = firstLoaded.isNotEmpty && firstLoaded.every((index) {
+        final slot = index % padsPerBank;
+        final pad = pads[index]!;
+        return slot < factorySoundNames.length &&
+            pad.file == 'factory_v1_${currentBankId}_$slot.wav' &&
+            pad.trimStartMs == 0 && pad.trimEndMs == null;
+      });
+      if (mounted && !mix && starterWindow && !_warming) {
+        _startupWarm = true;
+        try {
+          await _warmUpcoming().timeout(const Duration(milliseconds: 1200), onTimeout: () {});
+        } finally {
+          _startupWarm = false;
+        }
+      }
       if (mounted) {
         setState(() { ready = true; _storageError = false; });
         _scheduleWarm();
@@ -1644,6 +1670,11 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
           written.add(filename);
           final bytes = await compute(factorySoundWav, slot);
           await File(pathFor(filename)).writeAsBytes(bytes, flush: true);
+          // This exact PCM WAV was synthesized by our own generator, not
+          // imported. Record its known length; all pre-existing and external
+          // files still follow the native validation path.
+          _audioLengths[filename] = bytes.length;
+          verifiedAudioFiles.add(filename);
           pad.file = filename;
           pad.name = factorySoundNames[slot];
           pad.volume = .8;
@@ -2798,9 +2829,11 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
           await halt(index);
           return;
         }
+        var freshlyPrepared = preparedPlayer != null;
         if (loaded[index] != file || player.processingState == ProcessingState.idle) {
           await _prepareSource(player, file, pad.trimStartMs, pad.trimEndMs);
           loaded[index] = file;
+          freshlyPrepared = true;
         }
         if (!isCurrent()) {
           await halt(index);
@@ -2823,7 +2856,12 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         final duration = player.duration;
         final position = search != null && resumeAt != null && resumeAt > Duration.zero &&
             (duration == null || resumeAt < duration) ? resumeAt : Duration.zero;
-        await player.seek(position).timeout(const Duration(seconds: 4));
+        // Only skip the redundant seek for a newly prepared, ready source
+        // at zero. Replays, search resumes and non-zero positions still seek.
+        if (!freshlyPrepared || position != Duration.zero ||
+            player.position != Duration.zero || player.processingState != ProcessingState.ready) {
+          await player.seek(position).timeout(const Duration(seconds: 4));
+        }
         final mutedAtPlay = await _readMediaMuted();
         if (!isCurrent()) {
           await halt(index);
