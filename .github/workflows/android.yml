@@ -8,8 +8,8 @@ on:
 permissions:
   contents: read
 env:
-  VERSION_CODE: '32'
-  VERSION_NAME: '1.0.21'
+  VERSION_CODE: '35'
+  VERSION_NAME: '1.0.35'
 jobs:
   build:
     if: github.ref_name == 'premium-internal-test'
@@ -241,14 +241,14 @@ jobs:
           aab=build/app/outputs/bundle/release/app-release.aab
           python3 scripts/check_native_alignment.py "$aab"
           jarsigner -verify "$aab"
-          cp "$aab" SoundboardX-Internal-v32-7BandEQ.aab
+          cp "$aab" SoundboardX-Internal-v35-7BandEQ.aab
           # Compare the AAB signer's certificate with the exported upload key.
           python3 - <<'PY'
           import hashlib, ssl, subprocess
           from pathlib import Path
           expected = ssl.PEM_cert_to_DER_cert(Path("upload_certificate.pem").read_text())
           output = subprocess.check_output(
-              ["keytool", "-printcert", "-rfc", "-jarfile", "SoundboardX-Internal-v32-7BandEQ.aab"],
+              ["keytool", "-printcert", "-rfc", "-jarfile", "SoundboardX-Internal-v35-7BandEQ.aab"],
               text=True,
           )
           begin = "-----BEGIN CERTIFICATE-----"
@@ -261,7 +261,7 @@ jobs:
           print("Verified AAB signer matches upload certificate.")
           PY
           printf 'Package: com.soundboardx\nVersion code: %s\nVersion name: %s\nCommit: %s\n' "$VERSION_CODE" "$VERSION_NAME" "$GITHUB_SHA" > release-info.txt
-          sha256sum SoundboardX-Internal-v32-7BandEQ.aab >> release-info.txt
+          sha256sum SoundboardX-Internal-v35-7BandEQ.aab >> release-info.txt
       - name: Verify Dart obfuscation symbols
         run: |
           set -euo pipefail
@@ -284,7 +284,7 @@ jobs:
           python3 - <<'PY'
           import zipfile
           from pathlib import Path
-          with zipfile.ZipFile("SoundboardX-Internal-v32-7BandEQ.aab") as bundle:
+          with zipfile.ZipFile("SoundboardX-Internal-v35-7BandEQ.aab") as bundle:
               entry = "BUNDLE-METADATA/com.android.tools.build.obfuscation/proguard.map"
               if entry not in bundle.namelist():
                   raise SystemExit("AAB is missing embedded R8 mapping")
@@ -304,9 +304,9 @@ jobs:
         if: env.BUILD_FORMAT == 'appbundle'
         uses: actions/upload-artifact@v4
         with:
-          name: SoundboardX-Internal-v32-7BandEQ
+          name: SoundboardX-Internal-v35-7BandEQ
           path: |
-            SoundboardX-Internal-v32-7BandEQ.aab
+            SoundboardX-Internal-v35-7BandEQ.aab
             mapping.txt
             upload_certificate.pem
             upload_certificate_fingerprints.txt

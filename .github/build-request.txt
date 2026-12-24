@@ -1,1 +1,1 @@
-AAB: 2026-12-24 Round Pads Pro Signature display and Obsidian Platinum controls internal release
+AAB: 2026-12-24 signed internal release version 1.0.35 code 35; Round Pads Pro Signature display
