@@ -461,12 +461,6 @@ class PremiumMembershipCard extends StatelessWidget {
           _MembershipInfoRow(icon: Icons.calendar_today_outlined,
             label: member.autoRenew && !member.gracePeriod ? 'Current period ends' : 'Access valid until',
             value: '$date · $time'),
-          if (!compact) ...[
-            Padding(padding: const EdgeInsets.symmetric(vertical: 10),
-              child: Divider(color: palette.line.withValues(alpha: .42), height: 1)),
-            const _MembershipInfoRow(icon: Icons.account_balance_wallet_outlined,
-              label: 'Billing', value: 'Google Play'),
-          ],
           if (member.gracePeriod) const Padding(padding: EdgeInsets.only(top: 10),
             child: Text('Update your payment method in Google Play to keep Premium.',
               style: TextStyle(color: Color(0xffffbf47), fontSize: 12, height: 1.4))),
