@@ -439,6 +439,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   // Consent and the remote switch are independent gates.
   bool remoteAdsEnabled = false;
   final _padBannerPermission = ValueNotifier<bool>(false);
+  late final _PadBannerCache _padBannerCache = _PadBannerCache(_padBannerPermission);
   void _syncPadBannerPermission() {
     _padBannerPermission.value = Platform.isAndroid && adsAllowed &&
         remoteAdsEnabled && !subscription.adFree;
@@ -961,6 +962,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _padBannerCache.start();
     subscription.addListener(_subscriptionChanged);
     subscription.start();
     initialize();
@@ -999,6 +1001,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _padBannerCache.lifecycleChanged(state);
     if (state == AppLifecycleState.hidden || state == AppLifecycleState.paused) {
       // A pending load must not pop up an ad after the user leaves the app.
       // An already showing ad still delivers its real reward callback.
@@ -1024,6 +1027,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
 
   @override
   void didHaveMemoryPressure() {
+    _padBannerCache.memoryPressure();
     PremiumReward.clear();
     _clearPrepared();
     _releaseIdlePlayers(memoryPressure: true);
@@ -3124,7 +3128,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                   Padding(padding: const EdgeInsets.symmetric(horizontal: 24), child: title()),
                 if (reserve)
                   _PadEditorBannerHeader(permission: _padBannerPermission,
-                    blocked: openingTrim || openingEffects),
+                    cache: _padBannerCache, blocked: openingTrim || openingEffects),
                 if (pinSoundName)
                   Padding(
                     padding: EdgeInsets.fromLTRB(24,
@@ -3793,6 +3797,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     _mediaGuarded.clear();
     premiumTimer?.cancel();
     subscription.removeListener(_subscriptionChanged);
+    _padBannerCache.dispose();
     _padBannerPermission.dispose();
     subscription.dispose();
     PremiumReward.clear();
@@ -4357,8 +4362,10 @@ class _BoardSearchDialogState extends State<_BoardSearchDialog> {
 // Only the pad editor has a banner. Keep the ad slot outside the scrolling
 // controls and keep the space unchanged during load/failure or nested dialogs.
 class _PadEditorBannerHeader extends StatelessWidget {
-  const _PadEditorBannerHeader({required this.permission, required this.blocked});
+  const _PadEditorBannerHeader({required this.permission, required this.cache,
+    required this.blocked});
   final ValueListenable<bool> permission;
+  final _PadBannerCache cache;
   final bool blocked;
   static const double minWidth = 344; // 320 dp ad plus side clearance.
   static const double minHeight = 520; // Leave enough room for the editor.
@@ -4387,7 +4394,7 @@ class _PadEditorBannerHeader extends StatelessWidget {
             // Only attach the loaded ad after the sheet is stable and current.
             // Nested dialogs, closing routes and keyboards still remove the slot.
             return AnimatedBuilder(animation: animation, builder: (context, child) =>
-              canRequest() ? _PadEditorBanner(allowed: canRequest, visible: canShow)
+              canRequest() ? _PadEditorBanner(cache: cache, allowed: canRequest, visible: canShow)
                   : const SizedBox.shrink());
           },
         )),
@@ -4397,66 +4404,130 @@ class _PadEditorBannerHeader extends StatelessWidget {
   }
 }
 
-class _PadEditorBanner extends StatefulWidget {
-  const _PadEditorBanner({required this.allowed, required this.visible});
-  final bool Function() allowed, visible;
-  @override
-  State<_PadEditorBanner> createState() => _PadEditorBannerState();
-}
-
-class _PadEditorBannerState extends State<_PadEditorBanner> with WidgetsBindingObserver {
+// Board-owned single banner cache. Never share an AdWidget between routes,
+// preload on the board, refresh manually, or synthesize an impression.
+class _PadBannerCache extends ChangeNotifier {
+  _PadBannerCache(this.permission);
+  final ValueListenable<bool> permission;
   static const _productionBannerId = String.fromEnvironment('ADMOB_BANNER_ID');
   static const _testBannerId = 'ca-app-pub-3940256099942544/6300978111';
+  static const _idleLifetime = Duration(seconds: 60);
   BannerAd? _banner;
-  bool _loaded = false;
-  bool _scheduling = false, _attemptedThisVisit = false, _resumePending = false;
-  Timer? _retry, _loadTimeout;
+  Object? _owner;
+  bool Function()? _allowed;
+  bool _loaded = false, _scheduling = false, _attempted = false;
+  bool _handoff = false, _retiring = false, _disposed = false, _notificationPending = false;
+  int _generation = 0;
+  Timer? _retry, _loadTimeout, _idle;
 
   bool get _foreground => WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
-  bool get _eligible => mounted && _foreground && widget.allowed();
+  bool get _eligible => !_disposed && _foreground && permission.value &&
+      _owner != null && (_allowed?.call() ?? false);
 
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addObserver(this);
+  void start() => permission.addListener(_permissionChanged);
+
+  // A sheet can disappear during build/finalizeTree. Notify listeners only
+  // after that frame; never mark another route dirty while it is unmounting.
+  void _publish() {
+    if (_disposed || _notificationPending) return;
+    _notificationPending = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _notificationPending = false;
+      if (!_disposed) notifyListeners();
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  void attach(Object owner, bool Function() allowed) {
+    if (_disposed || !permission.value || !_foreground || !allowed() ||
+        _handoff || _owner != null) return;
+    // Plugin's mounted flag is an additional guard against simultaneous
+    // native platform views during rapid route changes.
+    if (_banner?.isMounted == true) _releaseBanner();
+    _owner = owner;
+    _allowed = allowed;
+    _idle?.cancel();
+    _idle = null;
+    _attempted = false;
+    _generation++;
+    _publish();
     unawaited(_schedule());
   }
 
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed) {
-      _retry?.cancel();
-      _retry = null;
-      // Inactive alone can be a notification shade or temporary overlay.
-      // Drop the ad only when the app is actually no longer visible.
-      if (state == AppLifecycleState.hidden || state == AppLifecycleState.paused ||
-          state == AppLifecycleState.detached) {
-        _resumePending = false;
-        _releaseBanner();
-      }
-    } else if (_banner == null) {
-      // A later eligible visit may retry, but the stored gate always applies.
-      _attemptedThisVisit = false;
-      if (_scheduling) {
-        _resumePending = true;
-      } else {
-        unawaited(_schedule());
-      }
+  BannerAd? bannerFor(Object owner) =>
+      identical(_owner, owner) && _eligible && _loaded ? _banner : null;
+
+  void detach(Object owner) {
+    if (_disposed || !identical(_owner, owner)) return;
+    _owner = null;
+    _allowed = null;
+    _generation++;
+    _attempted = false;
+    _retry?.cancel();
+    _retry = null;
+    // Do not transfer ownership until the previous AdWidget has unmounted.
+    _handoff = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _handoff = false;
+      if (!_disposed) _publish();
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+    if (!_loaded || !_foreground || !permission.value) {
+      _releaseBanner();
+    } else {
+      // Keep only a loaded, detached banner, and only for a short foreground
+      // visit gap. No request or AdWidget exists while no editor owns it.
+      _idle?.cancel();
+      _idle = Timer(_idleLifetime, () {
+        _idle = null;
+        if (_owner == null) _releaseBanner();
+      });
     }
-    if (mounted) setState(() {});
   }
 
-  @override
-  void didHaveMemoryPressure() {
-    // Retain a visible ad in the foreground, but free unused hidden ads.
-    final state = WidgetsBinding.instance.lifecycleState;
-    if (state != AppLifecycleState.hidden && state != AppLifecycleState.paused &&
-        state != AppLifecycleState.detached) return;
-    _releaseBanner();
-    if (mounted) setState(() {});
+  void _permissionChanged() {
+    if (!permission.value) {
+      _invalidate();
+      _releaseBanner();
+    } else {
+      unawaited(_schedule());
+    }
+    _publish();
+  }
+
+  void _invalidate() {
+    _generation++;
+    _attempted = false;
+    _retry?.cancel();
+    _retry = null;
+  }
+
+  void lifecycleChanged(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) {
+      _invalidate();
+      // Inactive can be an overlay; no new requests then. A detached
+      // cached ad, or any ad on actual backgrounding, is released.
+      if (_owner == null || state == AppLifecycleState.hidden ||
+          state == AppLifecycleState.paused || state == AppLifecycleState.detached) {
+        _releaseBanner();
+      }
+    } else {
+      _attempted = false;
+      unawaited(_schedule());
+    }
+    _publish();
+  }
+
+  void memoryPressure() {
+    if (!_eligible || !_loaded || _banner?.isMounted != true) {
+      _invalidate();
+      _releaseBanner();
+    }
   }
 
   void _releaseBanner() {
+    _idle?.cancel();
+    _idle = null;
     _loadTimeout?.cancel();
     _loadTimeout = null;
     final banner = _banner;
@@ -4464,76 +4535,82 @@ class _PadEditorBannerState extends State<_PadEditorBanner> with WidgetsBindingO
     _banner = null;
     _loaded = false;
     if (banner == null) return;
-    if (!wasLoaded) {
-      unawaited(banner.dispose().catchError((Object _) {}));
-      return;
-    }
-    // Remove AdWidget before disposal when a frame is available. A hidden
-    // Flutter view may stop drawing, so also release after a short fallback
-    // rather than keeping the native ad alive for the entire background stay.
-    BannerAd? retired = banner;
+    _retiring = true;
+    _publish();
+    // Wait for the widget to leave the tree before disposing a loaded ad.
+    // A backgrounded Flutter view may not produce a frame.
+    bool started = false;
     Timer? fallback;
-    void release() {
-      final ad = retired;
-      if (ad == null) return;
-      retired = null;
+    Future<void> release() async {
+      if (started) return;
+      started = true;
       fallback?.cancel();
-      unawaited(ad.dispose().catchError((Object _) {}));
+      try { await banner.dispose(); } catch (_) {}
+      _retiring = false;
+      if (!_disposed) {
+        _publish();
+        unawaited(_schedule());
+      }
     }
-    fallback = Timer(const Duration(milliseconds: 250), release);
-    WidgetsBinding.instance.addPostFrameCallback((_) => release());
+    if (!wasLoaded || !banner.isMounted) {
+      unawaited(release());
+    } else {
+      fallback = Timer(const Duration(milliseconds: 250), () => unawaited(release()));
+      // _publish's post-frame notification triggers a rebuild on the next
+      // frame. Wait one more frame before disposing the native view.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(release()));
+        WidgetsBinding.instance.ensureVisualUpdate();
+      });
+      WidgetsBinding.instance.ensureVisualUpdate();
+    }
   }
 
   Future<void> _schedule() async {
-    if (!_eligible || _loaded || _banner != null || _attemptedThisVisit ||
-        _scheduling || _retry != null) return;
+    if (!_eligible || _banner != null || _attempted || _scheduling ||
+        _retry != null || _retiring || _handoff) return;
     _scheduling = true;
+    final generation = _generation;
+    bool valid() => _eligible && generation == _generation && !_retiring;
     try {
       final wait = await AdDelivery.banner.waitMs();
-      if (!_eligible || wait == null) return;
+      if (!valid() || wait == null) return;
       if (wait > 0) {
         _retry = Timer(Duration(milliseconds: wait), () {
           _retry = null;
-          if (_eligible) unawaited(_schedule());
+          if (valid()) unawaited(_schedule());
         });
         return;
       }
-      _attemptedThisVisit = true;
-      await _load();
+      _attempted = true;
+      await _load(valid);
     } finally {
       _scheduling = false;
-      if (_resumePending) {
-        _resumePending = false;
-        if (_eligible && _banner == null) unawaited(_schedule());
-      }
+      if (generation != _generation && _eligible) unawaited(_schedule());
     }
   }
 
-  void _failed(BannerAd? banner, Object error) {
-    if (!mounted || (banner != null && !identical(_banner, banner))) return;
+  void _failed(BannerAd banner, Object error) {
+    if (_disposed || !identical(_banner, banner)) return;
     debugPrint('Soundboard banner load failed: $error');
     _loadTimeout?.cancel();
     _loadTimeout = null;
-    unawaited(AdDelivery.banner.failed());
-    // If a displayed banner's own SDK refresh fails, leave that banner
-    // alone. Its automatic refresh is configured in AdMob, not in Dart.
+    // Visible SDK-managed refresh failures keep the existing creative.
+    if (_eligible) unawaited(AdDelivery.banner.failed());
     if (_loaded) return;
-    _banner = null;
-    if (banner != null) unawaited(banner.dispose());
-    // No manual retry loop while the same editor is open. A later editor
-    // entry/resume can request again only after the persistent cooldown.
-    setState(() => _loaded = false);
+    _releaseBanner();
+    // No new manual retry in the same editor visit.
   }
 
-  Future<void> _load() async {
-    if (!_eligible || _banner != null) return;
+  Future<void> _load(bool Function() valid) async {
+    if (!valid() || _banner != null) return;
     bool requested = false;
     BannerAd? requestedBanner;
     try {
-      if (!await ConsentInformation.instance.canRequestAds() || !_eligible) return;
-      if (!await AdDelivery.initialize() || !_eligible) return;
-      if (!await ConsentInformation.instance.canRequestAds() || !_eligible) return;
-      if (!await AdDelivery.banner.reserve() || !_eligible) return;
+      if (!await ConsentInformation.instance.canRequestAds() || !valid()) return;
+      if (!await AdDelivery.initialize() || !valid()) return;
+      if (!await ConsentInformation.instance.canRequestAds() || !valid()) return;
+      if (!await AdDelivery.banner.reserve() || !valid()) return;
       requested = true;
       final banner = BannerAd(
         adUnitId: _productionBannerId.isNotEmpty ? _productionBannerId : _testBannerId,
@@ -4541,33 +4618,31 @@ class _PadEditorBannerState extends State<_PadEditorBanner> with WidgetsBindingO
         request: const AdRequest(),
         listener: BannerAdListener(
           onAdLoaded: (ad) {
-            if (!mounted || !identical(_banner, ad)) return;
+            if (_disposed || !identical(_banner, ad)) return;
             _loadTimeout?.cancel();
             _loadTimeout = null;
-            // A later editor entry may not request again immediately after
-            // this initial load or after a subsequent SDK-managed refresh.
+            // Real SDK loads/refreshes extend the request gate, never reuse.
             unawaited(AdDelivery.banner.succeeded(extendFromDisplay: true));
-            setState(() => _loaded = true);
+            _loaded = true;
+            _publish();
           },
           onAdFailedToLoad: (ad, error) {
-            if (identical(_banner, ad)) _failed(_banner, error);
+            if (identical(_banner, ad)) _failed(_banner!, error);
           },
         ),
       );
       requestedBanner = banner;
       _banner = banner;
       _loadTimeout = Timer(const Duration(seconds: 15), () {
-        if (mounted && identical(_banner, banner) && !_loaded) {
+        if (identical(_banner, banner) && !_loaded) {
           _failed(banner, 'Banner load timeout');
         }
       });
       await banner.load().timeout(const Duration(seconds: 15));
     } catch (error) {
-      // Ignore callbacks from an ad intentionally released on backgrounding.
-      // A cancelled load must not damage the persisted request cooldown.
-      if (mounted && requestedBanner != null && identical(_banner, requestedBanner)) {
+      if (requestedBanner != null && identical(_banner, requestedBanner)) {
         _failed(requestedBanner, error);
-      } else if (requested && requestedBanner == null && mounted) {
+      } else if (requested && requestedBanner == null && valid()) {
         unawaited(AdDelivery.banner.failed());
       }
     }
@@ -4575,19 +4650,56 @@ class _PadEditorBannerState extends State<_PadEditorBanner> with WidgetsBindingO
 
   @override
   void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    _retry?.cancel();
-    _resumePending = false;
+    permission.removeListener(_permissionChanged);
+    _disposed = true;
+    _owner = null;
+    _allowed = null;
+    _invalidate();
     _releaseBanner();
+    super.dispose();
+  }
+}
+
+class _PadEditorBanner extends StatefulWidget {
+  const _PadEditorBanner({required this.cache, required this.allowed, required this.visible});
+  final _PadBannerCache cache;
+  final bool Function() allowed, visible;
+  @override
+  State<_PadEditorBanner> createState() => _PadEditorBannerState();
+}
+
+class _PadEditorBannerState extends State<_PadEditorBanner> {
+  final Object _owner = Object();
+
+  @override
+  void initState() {
+    super.initState();
+    widget.cache.addListener(_changed);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _changed();
+    });
+  }
+
+  void _changed() {
+    if (!mounted) return;
+    widget.cache.attach(_owner, () => mounted && widget.allowed());
+    setState(() {});
+  }
+
+  @override
+  void dispose() {
+    widget.cache.removeListener(_changed);
+    widget.cache.detach(_owner);
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final banner = _banner;
+    final banner = widget.cache.bannerFor(_owner);
     return SizedBox(height: _PadEditorBannerHeader.adHeight, child: Center(
-      child: _eligible && widget.visible() && _loaded && banner != null
-        ? SizedBox(width: 320, height: _PadEditorBannerHeader.adHeight, child: AdWidget(key: ObjectKey(banner), ad: banner))
+      child: widget.visible() && banner != null
+        ? SizedBox(width: 320, height: _PadEditorBannerHeader.adHeight,
+            child: AdWidget(key: ObjectKey(banner), ad: banner))
         : const SizedBox.shrink(),
     ));
   }
