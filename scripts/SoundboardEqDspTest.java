@@ -156,8 +156,8 @@ public final class SoundboardEqDspTest {
     }
 
     // With all faders up, an overload must only saturate the individual
-    // sample. The other channel gives us a scaled, unclipped reference even
-    // immediately after a loud transient. No automatic gain or release tail.
+    // sample when non-bass bands alone exceed headroom. The other channel
+    // gives a scaled reference; the added-bass protection is stereo linked.
     private static void checkDirectOutput(int rate) {
         SoundboardEqDsp dsp = new SoundboardEqDsp();
         SoundboardEqDsp.Target all = new SoundboardEqDsp.Target(9,9,9,9,9,9,9);
@@ -358,7 +358,50 @@ public final class SoundboardEqDspTest {
         }
     }
 
+    // Strong bass still gets louder than the source, but the extra boost
+    // must fit PCM headroom. A simultaneous vocal-range channel must not duck.
+    private static void checkBassOnlyProtection(int rate, int mode) {
+        SoundboardEqDsp dsp = new SoundboardEqDsp();
+        SoundboardEqDsp.Target target = mode == 2 ? bothBass() : band(mode, 9);
+        double hz = mode == 1 ? 125 : 63;
+        dsp.configure(rate, 2, target);
+        double inPower = 0, outPower = 0, vocalPower = 0, vocalOut = 0;
+        int[] blocks = {97, 257, 1024, 513, 2048};
+        int pos = 0, block = 0;
+        while (pos < rate * 2) {
+            int n = Math.min(blocks[block++ % blocks.length], rate * 2 - pos);
+            ByteBuffer in = bytes(n * 4), out = bytes(n * 4);
+            for (int i = 0; i < n; i++) {
+                double t = (pos + i) / (double)rate;
+                int low = (int)Math.round(mode == 2
+                    ? 11000 * Math.sin(2*Math.PI*63*t) + 8500*Math.sin(2*Math.PI*125*t)
+                    : 20000 * Math.sin(2*Math.PI*hz*t));
+                int voice = (int)Math.round(13000 * Math.sin(2*Math.PI*1500*t));
+                in.putShort((short)low).putShort((short)voice);
+                if (pos + i >= rate) { inPower += (double)low*low; vocalPower += (double)voice*voice; }
+            }
+            in.flip();
+            dsp.process(in, out, target);
+            check(!in.hasRemaining() && out.position() == n*4, "bass protection changed frames");
+            out.flip();
+            for (int i = 0; i < n; i++) {
+                int low = out.getShort(), voice = out.getShort();
+                check(Math.abs(low) < 32767, "bass boost clipped PCM");
+                if (pos + i >= rate) { outPower += (double)low*low; vocalOut += (double)voice*voice; }
+            }
+            pos += n;
+        }
+        double bassRatio = Math.sqrt(outPower / inPower);
+        double voiceRatio = Math.sqrt(vocalOut / vocalPower);
+        check(bassRatio > 1.15, "bass protection removed useful bass boost");
+        check(voiceRatio > .995 && voiceRatio < 1.03, "bass protection ducked voice");
+        System.out.printf(Locale.ROOT, "%d Hz rate, bass mode %d: RMS boost %.2f dB, vocal %.2f dB%n",
+            rate, mode, 20*Math.log10(bassRatio), 20*Math.log10(voiceRatio));
+    }
+
     public static void main(String[] args) {
+        for (int rate : new int[]{44100, 48000, 96000})
+            for (int mode = 0; mode < 3; mode++) checkBassOnlyProtection(rate, mode);
         for (int rate : new int[]{44100, 48000, 96000}) checkCleanHeadroom(rate);
         for (int rate : new int[]{44100, 48000, 96000})
             for (int i = 0; i < COUNT; i++) checkLiveFader(rate, i);

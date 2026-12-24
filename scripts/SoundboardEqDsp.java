@@ -36,6 +36,14 @@ final class SoundboardEqDsp {
     // Keep the exact centre gains and direct PCM output unchanged.
     private static final double BAND_Q = 1.2;
     private final Filter[] filters = new Filter[BAND_COUNT];
+    // A parallel reference retains the original bass, bass cuts and all
+    // five other EQ bands. Only the difference due to positive 63/125 Hz
+    // boosts can be reduced; the reference is never multiplied by a limiter.
+    private final Filter[] referenceFilters = new Filter[BAND_COUNT];
+    private static final int MAX_BLOCK_FRAMES = 2048;
+    private static final double BASS_CEILING = 32766.0 / 32768.0;
+    private double[] wetBlock, referenceBlock, boostLimits;
+    private double bassGain = 1, bassAttackStep, bassReleaseStep;
     private final GainRamp[] ramps = new GainRamp[BAND_COUNT];
     private final double[] bandCosine = new double[BAND_COUNT];
     private final double[] bandAlpha = new double[BAND_COUNT];
@@ -44,6 +52,7 @@ final class SoundboardEqDsp {
     SoundboardEqDsp() {
         for (int i = 0; i < BAND_COUNT; i++) {
             filters[i] = new Filter();
+            referenceFilters[i] = new Filter();
             ramps[i] = new GainRamp();
         }
     }
@@ -63,6 +72,13 @@ final class SoundboardEqDsp {
         rate = sampleRate;
         channels = channelCount;
         for (Filter filter : filters) filter.reset(channelCount);
+        for (Filter filter : referenceFilters) filter.reset(channelCount);
+        wetBlock = new double[MAX_BLOCK_FRAMES * channelCount];
+        referenceBlock = new double[MAX_BLOCK_FRAMES * channelCount];
+        boostLimits = new double[MAX_BLOCK_FRAMES];
+        bassGain = 1;
+        bassAttackStep = 1.0 / Math.max(1, sampleRate * 8 / 1000);
+        bassReleaseStep = -Math.expm1(-1.0 / Math.max(1.0, sampleRate * .08));
         target = settings;
         for (int i = 0; i < BAND_COUNT; i++) {
             // A source below the band's Nyquist frequency does not contain
@@ -113,6 +129,13 @@ final class SoundboardEqDsp {
     }
 
     private void updateBand(int band, double gain, int frames, boolean enabled) {
+        updateFilter(filters[band], band, gain, frames, enabled);
+        double referenceGain = band < 2 ? Math.min(gain, 0) : gain;
+        updateFilter(referenceFilters[band], band, referenceGain, frames,
+            enabled && (band >= 2 || referenceGain < 0));
+    }
+
+    private void updateFilter(Filter filter, int band, double gain, int frames, boolean enabled) {
         // RBJ peaking EQ, gain in dB. Matched poles and zeros at 0 dB
         // retain a stable transition away from bypass. No coefficient
         // allocation or frequency remapping on the audio thread.
@@ -129,7 +152,7 @@ final class SoundboardEqDsp {
             coefficients[3] = coefficients[1];
             coefficients[4] = (1 - alpha/a)/a0;
         }
-        filters[band].update(coefficients, frames, enabled && bandSupported[band]);
+        filter.update(coefficients, frames, enabled && bandSupported[band]);
     }
 
     private static final class GainRamp {
@@ -167,23 +190,74 @@ final class SoundboardEqDsp {
         input.order(ByteOrder.nativeOrder());
         output.order(ByteOrder.nativeOrder());
         if (!requestedActive && bypass()) {
+            bassGain = 1;
             rememberFlatTail(input);
             output.put(input); // bit-exact bypass: no volume change whatsoever
             return;
         }
         int frameBytes = channels * 2;
-        // Independent channel processing. No peak envelope or automatic gain.
+        // Look ahead only inside the PCM block already supplied by Media3:
+        // no extra audio delay, no frame loss, no full-signal attenuation.
         while (input.remaining() >= frameBytes) {
-            advanceControls();
-            for (Filter f : filters) f.advance();
-            for (int ch = 0; ch < channels; ch++) {
-                double v = input.getShort() / 32768.0;
-                for (Filter f : filters) v = f.sample(v, ch);
-                output.putShort(toPcm(v));
+            int frames = Math.min(MAX_BLOCK_FRAMES, input.remaining() / frameBytes);
+            for (int i = 0; i < frames; i++) {
+                advanceControls();
+                for (Filter f : filters) f.advance();
+                for (Filter f : referenceFilters) f.advance();
+                boolean protect = ramps[0].current > 0 || ramps[0].goal > 0
+                    || ramps[1].current > 0 || ramps[1].goal > 0;
+                double limit = 1;
+                int offset = i * channels;
+                for (int ch = 0; ch < channels; ch++) {
+                    double dry = input.getShort() / 32768.0;
+                    double wet = dry, reference = dry;
+                    for (Filter f : filters) wet = f.sample(wet, ch);
+                    for (Filter f : referenceFilters) reference = f.sample(reference, ch);
+                    wetBlock[offset + ch] = wet;
+                    referenceBlock[offset + ch] = reference;
+                    if (protect) limit = Math.min(limit, permittedBoost(reference, wet));
+                }
+                boostLimits[i] = protect ? limit : -1;
+            }
+            // Stereo-linked smoothing affects only the added bass signal.
+            // Pre-attenuate toward peaks within this block, recover gradually
+            // so a low-frequency cycle cannot repeatedly switch the boost.
+            double next = 1;
+            for (int i = frames - 1; i >= 0; i--) {
+                if (boostLimits[i] < 0) { next = 1; continue; }
+                next = Math.min(boostLimits[i], next + bassAttackStep);
+                boostLimits[i] = next;
+            }
+            for (int i = 0; i < frames; i++) {
+                double limit = boostLimits[i];
+                if (limit < 0) bassGain = 1;
+                else if (limit < bassGain) bassGain = limit;
+                else {
+                    bassGain += (limit - bassGain) * bassReleaseStep;
+                    if (limit == 1 && bassGain > .99999) bassGain = 1;
+                }
+                int offset = i * channels;
+                for (int ch = 0; ch < channels; ch++) {
+                    double wet = wetBlock[offset + ch];
+                    double reference = referenceBlock[offset + ch];
+                    output.putShort(toPcm(bassGain == 1 ? wet
+                        : reference + bassGain * (wet - reference)));
+                }
             }
         }
         // Media3 normally supplies complete sample frames; never drop bytes.
         output.put(input);
+    }
+
+    private static double permittedBoost(double reference, double wet) {
+        double added = wet - reference;
+        // If the original/other-band signal already exceeds PCM headroom,
+        // do not attenuate it. Merely avoid adding to that overload.
+        if (wet > BASS_CEILING && added > 0)
+            return Math.max(0, Math.min(1, (BASS_CEILING - reference) / added));
+        if (wet < -BASS_CEILING && added < 0)
+            return Math.max(0, Math.min(1, (-BASS_CEILING - reference) / added));
+        return 1;
     }
 
     private void rememberFlatTail(ByteBuffer input) {
@@ -195,14 +269,20 @@ final class SoundboardEqDsp {
         int last = input.position() + (frames - 1) * frameBytes;
         for (int ch = 0; ch < channels; ch++) {
             double x = input.getShort(last + ch * 2) / 32768.0;
-            for (Filter filter : filters) {
-                double prev = frames > 1
-                    ? input.getShort(last - frameBytes + ch * 2) / 32768.0
-                    : filter.x1[ch];
-                filter.x2[ch] = filter.y2[ch] = prev;
-                filter.x1[ch] = filter.y1[ch] = x;
+            for (int band = 0; band < BAND_COUNT; band++) {
+                rememberTail(filters[band], input, frames, last, frameBytes, ch, x);
+                rememberTail(referenceFilters[band], input, frames, last, frameBytes, ch, x);
             }
         }
+    }
+
+    private static void rememberTail(Filter filter, ByteBuffer input, int frames,
+            int last, int frameBytes, int ch, double x) {
+        double prev = frames > 1
+            ? input.getShort(last - frameBytes + ch * 2) / 32768.0
+            : filter.x1[ch];
+        filter.x2[ch] = filter.y2[ch] = prev;
+        filter.x1[ch] = filter.y1[ch] = x;
     }
 
     private static short toPcm(double v) {

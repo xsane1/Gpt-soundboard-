@@ -1,1 +1,1 @@
-APK: Soundboard X 1.0.21+32 signed universal APK for Q 1.2 EQ bandwidth trial (d92e8c4). Phone testing only; no AAB or Play upload.
+APK: Soundboard X 1.0.21+32 signed universal APK for selective 63/125 Hz boost protection with Q 1.2. Phone testing only; no AAB or Play upload.
