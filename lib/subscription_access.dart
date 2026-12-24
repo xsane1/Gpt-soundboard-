@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:purchases_flutter/purchases_flutter.dart';
 import 'orchid_ui.dart';
 import 'subscription_lease.dart';
+import 'complimentary_access.dart';
 
 // Paid access is distinct from the rewarded-ad timer. The Google Play
 // purchase callback itself does not grant Premium.
@@ -34,6 +35,8 @@ class SubscriptionAccess extends ChangeNotifier {
   // Android PUBLIC SDK key only. Never embed a RevenueCat secret API key.
   static const _apiKey = String.fromEnvironment('REVENUECAT_ANDROID_API_KEY');
   static const _refreshInterval = Duration(minutes: 10);
+  final review = ComplimentaryAccess(_apiKey);
+  SubscriptionAccess() { review.addListener(_emit); }
   final _lease = SubscriptionLease();
   final _clock = Stopwatch()..start();
   final plans = <String, SubscriptionPlan>{};
@@ -55,7 +58,7 @@ class SubscriptionAccess extends ChangeNotifier {
   bool get active => _membership != null && _lease.active(_nowMs);
   PremiumMembership? get membership => active ? _membership : null;
   // Startup waits at most four seconds, never the whole network timeout.
-  bool get adFree => active || _initialChecking;
+  bool get adFree => active || review.active || _initialChecking;
 
   void _emit() {
     if (_disposed) return;
@@ -177,6 +180,7 @@ class SubscriptionAccess extends ChangeNotifier {
   }
 
   void tick() {
+    review.tick(foreground: WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed);
     final wasActive = _lastActive;
     final isActive = active;
     if (wasActive && !isActive) {
@@ -372,6 +376,8 @@ class SubscriptionAccess extends ChangeNotifier {
     _periodic?.cancel();
     _initialTimeout?.cancel();
     if (_sdkReady) Purchases.removeCustomerInfoUpdateListener(_customerInfoUpdated);
+    review.removeListener(_emit);
+    review.dispose();
     super.dispose();
   }
 }

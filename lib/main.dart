@@ -552,7 +552,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   }
 
   bool get rewardTimeValid => PremiumClock.available && PremiumClock.nowMs < premiumUntil;
-  bool get premiumTimeValid => subscription.active || rewardTimeValid;
+  bool get premiumTimeValid => subscription.active || subscription.review.active || rewardTimeValid;
   bool get audioIdle => active.isEmpty && pending.isEmpty && !stopping &&
       !players.values.any((p) => p.playing);
   // Expiry blocks new premium playback without stopping a song already playing.
@@ -859,16 +859,18 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     }
     await playbackQueue.catchError((Object _) {});
     if (!mounted || !premiumTimeValid || stopping) return;
-    final subscribed = subscription.active;
+    final complimentary = !subscription.active && subscription.review.active;
+    final subscribed = subscription.active || complimentary;
     if (!subscribed && premiumRewardCount < PremiumReward.maxAds) unawaited(PremiumReward.preload(_canPreloadPremium));
     final result = await showOrchidPage<PremiumAppearance>(context: context,
       builder: (_) => PremiumAppearanceDialog(initial: PremiumAppearance(premiumSkin),
         expires: DateTime.fromMillisecondsSinceEpoch(premiumUntil),
         rewardCount: premiumRewardCount, onExtend: extendPremium,
-        subscribed: subscribed, paidActive: () => subscription.active,
+        subscribed: subscribed, complimentary: complimentary,
+        paidActive: () => complimentary ? subscription.review.active : subscription.active,
         paidPlan: () => subscription.membership?.planName,
         paidExpiry: () => subscription.membership?.expiryLocal,
-        onManage: () {
+        onManage: complimentary ? null : () {
           unawaited(openSupportLink('manage-subscription'));
         }));
     if (!mounted || result == null || !premiumTimeValid || stopping) return;
@@ -1026,6 +1028,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         if (premiumRestorePending || premiumAnchorPending) unawaited(restorePremiumTimer());
       }));
       unawaited(subscription.refresh(silent: true));
+      unawaited(subscription.review.refresh());
       _warmAdSdk();
       _scheduleWarm(soloPad);
     }
@@ -1189,6 +1192,15 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         onTools: () => Navigator.pop(sheetContext, 'premium-tools'),
         onDetails: () => Navigator.pop(sheetContext, 'subscription'));
     }
+    if (subscription.review.active) {
+      return OrchidPanel(child: ListTile(
+        leading: const Icon(Icons.workspace_premium_rounded),
+        title: const Text('Complimentary Premium Active'),
+        subtitle: const Text('Ad-free · Open Premium Tools'),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () => Navigator.pop(sheetContext, 'premium-tools'),
+      ));
+    }
     final unlocked = rewardTimeValid;
     final restoring = !unlocked && premiumRestorePending;
     final available = !restoring && !_premiumRestoreInFlight &&
@@ -1274,6 +1286,27 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       !premiumRestorePending && !_premiumRestoreInFlight &&
       (!premiumTimeValid || premiumRewardCount < PremiumReward.maxAds) && WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
 
+  Future<void> redeemComplimentaryAccess() async {
+    if (!mounted || stopping || subscription.active || subscription.review.busy) return;
+    var input = '';
+    final code = await showOrchidDialog<String>(context: context, builder: (dialogContext) => AlertDialog(
+      title: const Text('Redeem access code'),
+      content: TextField(autofocus: true, obscureText: true, autocorrect: false,
+        enableSuggestions: false, maxLength: 42,
+        decoration: const InputDecoration(labelText: 'Complimentary access code'),
+        onChanged: (value) => input = value),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(dialogContext, input), child: const Text('Activate')),
+      ],
+    ));
+    if (!mounted || stopping || code == null) return;
+    message('Verifying complimentary access…');
+    final error = await subscription.review.activate(code);
+    if (!mounted) return;
+    message(error ?? 'Complimentary Premium unlocked. Open Settings to access Premium Tools.');
+  }
+
   Future<void> openSetup() async {
     if (!ready || editing || stopping) return;
     _clearPrepared();
@@ -1306,7 +1339,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                   StreamBuilder<int>(stream: premiumTicks, builder: (_, __) =>
                     AnimatedBuilder(animation: subscription, builder: (_, __) => Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                        if (!subscription.active) ...[
+                        if (!subscription.active && !subscription.review.active) ...[
                           SettingsSubscriptionPlans(subscription: subscription,
                             onManage: () => unawaited(openSupportLink('manage-subscription'))),
                           const SizedBox(height: 10),
@@ -1397,6 +1430,10 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                   connectRow(Icons.camera_alt_outlined, 'Instagram', '@audio_xpert', const Color(0xffbc376e), 'instagram'),
                   connectRow(Icons.ondemand_video, 'YouTube', '@audioxpertt', const Color(0xffc83b42), 'youtube'),
                   connectRow(Icons.mail_outline, 'Email', 'audioxpert123@gmail.com', const Color(0xff365fba), 'email'),
+                  if (Platform.isAndroid && subscription.configured && (!subscription.active || subscription.review.active))
+                    setupRow(sheetContext, Icons.key_outlined, const Color(0xff65768b),
+                      subscription.review.active ? 'End complimentary access' : 'Redeem access code',
+                      null, subscription.review.active ? 'review-end' : 'review-redeem'),
                   const Divider(height: 14),
                   if (privacyRequired)
                     setupRow(sheetContext, Icons.tune, const Color(0xff65768b),
@@ -1433,6 +1470,11 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         await chooseFreeTheme();
       } else if (action == 'premium-tools') {
         await openPremium();
+      } else if (action == 'review-redeem') {
+        await redeemComplimentaryAccess();
+      } else if (action == 'review-end') {
+        subscription.review.end();
+        message('Complimentary access ended.');
       } else if (action == 'subscription') {
         await openMembershipDetails();
       } else if (action == 'bulk-import') {
@@ -4093,7 +4135,9 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
             ],
             if (premiumSession || subscription.active)
               PremiumAccessStatus(expires: DateTime.fromMillisecondsSinceEpoch(premiumUntil),
-                metal: metal || flight || studio || percussion, subscribed: subscription.active),
+                metal: metal || flight || studio || percussion,
+                subscribed: subscription.active || subscription.review.active,
+                complimentary: !subscription.active && subscription.review.active),
           ])),
           ),
         ),

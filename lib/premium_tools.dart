@@ -339,9 +339,9 @@ String premiumRemaining(DateTime expires) {
 }
 
 class PremiumAccessStatus extends StatefulWidget {
-  const PremiumAccessStatus({super.key, required this.expires, required this.metal, this.subscribed = false});
+  const PremiumAccessStatus({super.key, required this.expires, required this.metal, this.subscribed = false, this.complimentary = false});
   final DateTime expires;
-  final bool metal, subscribed;
+  final bool metal, subscribed, complimentary;
   @override State<PremiumAccessStatus> createState() => _PremiumAccessStatusState();
 }
 class _PremiumAccessStatusState extends State<PremiumAccessStatus> {
@@ -365,7 +365,7 @@ class _PremiumAccessStatusState extends State<PremiumAccessStatus> {
           Icon(Icons.workspace_premium_rounded, color: color, size: 14),
           const SizedBox(width: 4),
         ],
-        Flexible(child: Text(widget.subscribed ? 'Premium Member · Ad-free'
+        Flexible(child: Text(widget.subscribed ? (widget.complimentary ? 'Complimentary Premium · Ad-free' : 'Premium Member · Ad-free')
             : 'Premium Access · ${premiumRemaining(widget.expires)}',
           maxLines: 1, overflow: TextOverflow.ellipsis,
           style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: color))),
@@ -516,13 +516,13 @@ class _PremiumThemeThumbnail extends StatelessWidget {
 class PremiumAppearanceDialog extends StatefulWidget {
   const PremiumAppearanceDialog({super.key, required this.initial, required this.expires,
     required this.rewardCount, required this.onExtend,
-    this.subscribed = false, this.paidActive, this.paidPlan,
+    this.subscribed = false, this.complimentary = false, this.paidActive, this.paidPlan,
     this.paidExpiry, this.onManage});
   final PremiumAppearance initial;
   final DateTime expires;
   final int rewardCount;
   final Future<DateTime?> Function() onExtend;
-  final bool subscribed;
+  final bool subscribed, complimentary;
   final bool Function()? paidActive;
   final String? Function()? paidPlan;
   final DateTime? Function()? paidExpiry;
@@ -591,9 +591,9 @@ class _PremiumAppearanceDialogState extends State<PremiumAppearanceDialog> {
     final remaining = expires.difference(PremiumClock.now());
     final fraction = (remaining.inSeconds / (PremiumReward.maxHours * 3600))
       .clamp(0.0, 1.0).toDouble();
-    final remainingLabel = paid ? 'Premium Member' : active ? premiumRemaining(expires).replaceFirst(' remaining', '') : 'Expired';
+    final remainingLabel = paid ? (widget.complimentary ? 'Complimentary Premium' : 'Premium Member') : active ? premiumRemaining(expires).replaceFirst(' remaining', '') : 'Expired';
     final periodEnd = widget.paidExpiry?.call();
-    final paidDetail = periodEnd == null ? 'Subscription active · Ad-free'
+    final paidDetail = widget.complimentary ? 'Complimentary access · Ad-free' : periodEnd == null ? 'Subscription active · Ad-free'
       : '${widget.paidPlan?.call() ?? 'Subscription'} · Period ends ${MaterialLocalizations.of(context).formatMediumDate(periodEnd)}';
     return PopScope(canPop: !loading, child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
@@ -685,7 +685,7 @@ class _PremiumAppearanceDialogState extends State<PremiumAppearanceDialog> {
                     colors: [_palette.panelAlt, _palette.panel, _palette.surface])),
                   child: Padding(padding: const EdgeInsets.all(16), child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Text(paid ? '● SUBSCRIPTION ACTIVE' : active ? '● PREMIUM ACTIVE' : 'PREMIUM EXPIRED',
+                        Text(paid ? (widget.complimentary ? '● COMPLIMENTARY ACCESS' : '● SUBSCRIPTION ACTIVE') : active ? '● PREMIUM ACTIVE' : 'PREMIUM EXPIRED',
                           style: TextStyle(color: _accent, fontSize: 10,
                             letterSpacing: 1.3, fontWeight: FontWeight.w800)),
                         const SizedBox(height: 6),
@@ -696,7 +696,7 @@ class _PremiumAppearanceDialogState extends State<PremiumAppearanceDialog> {
                         if (!paid) ClipRRect(borderRadius: BorderRadius.circular(4), child: LinearProgressIndicator(
                           value: fraction, minHeight: 4, color: _accent,
                           backgroundColor: _palette.line)),
-                        if (paid) TextButton(onPressed: widget.onManage,
+                        if (paid && !widget.complimentary) TextButton(onPressed: widget.onManage,
                           child: Text('Manage subscription', style: TextStyle(color: _accent))),
                         const SizedBox(height: 9),
                         Wrap(spacing: 12, runSpacing: 4, children: [
