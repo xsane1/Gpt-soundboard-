@@ -39,11 +39,13 @@ class StudioDeckHeader extends StatelessWidget {
         onTap: onBank, onLongPress: onBank,
         child: GestureDetector(behavior: HitTestBehavior.opaque,
           onTap: onBank, onLongPress: onBank,
-          child: SizedBox(height: 66, width: double.infinity,
+          child: SizedBox(height: 110, width: double.infinity,
             child: DecoratedBox(
               decoration: BoxDecoration(
-                color: const Color(0xff131a1d),
-                borderRadius: BorderRadius.circular(7),
+                gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
+                  colors: [Color(0xff77838f), Color(0xff343d46), Color(0xff12191e), Color(0xff697580)],
+                  stops: [0, .22, .72, 1]),
+                borderRadius: BorderRadius.circular(10),
                 border: Border.all(color: const Color(0xff5e6873), width: .7),
                 boxShadow: const [BoxShadow(color: Color(0x6611221a),
                   offset: Offset(0, 2), blurRadius: 3)]),
@@ -52,10 +54,13 @@ class StudioDeckHeader extends StatelessWidget {
                   child: Stack(fit: StackFit.expand, children: [
                     const DecoratedBox(decoration: BoxDecoration(
                       gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
-                        colors: [Color(0xff152129), Color(0xff0b141a)]))),
+                        colors: [Color(0xff142e3c), Color(0xff080f16)]))),
                     Positioned.fill(child: RepaintBoundary(child: _StudioSignalTrace(
                       bankId: bankId, playing: playingHere, signal: signal))),
-                    Padding(padding: const EdgeInsets.fromLTRB(12, 0, 12, 18),
+                    LayoutBuilder(builder: (context, bounds) {
+                      final chamber = math.min(28.0, math.max(0.0, (bounds.maxWidth - 120) / 4));
+                      final side = chamber >= 13 ? chamber * 2 + 6 : 8.0;
+                      return Padding(padding: EdgeInsets.fromLTRB(side, 0, side, 30),
                       child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
                         Text('BANK ${bankPosition.toString().padLeft(2, '0')}/${bankCount.toString().padLeft(2, '0')} · 50 PADS',
                           textAlign: TextAlign.center, maxLines: 1, overflow: TextOverflow.ellipsis,
@@ -67,7 +72,17 @@ class StudioDeckHeader extends StatelessWidget {
                           maxLines: 1, overflow: TextOverflow.ellipsis, textScaler: TextScaler.noScaling,
                           style: const TextStyle(fontFamily: 'Roboto', fontWeight: FontWeight.w800,
                             letterSpacing: .7, fontSize: 15, height: 1.1, color: Color(0xffedf5fb))),
-                      ])),
+                        const SizedBox(height: 7),
+                        Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                          Container(width: 4, height: 4, decoration: BoxDecoration(shape: BoxShape.circle,
+                            color: playingHere ? const Color(0xff72eabb) : const Color(0xff627783))),
+                          const SizedBox(width: 4),
+                          Flexible(child: Text(playingHere ? 'SIGNAL ACTIVE' : 'STANDBY',
+                            maxLines: 1, overflow: TextOverflow.ellipsis, textScaler: TextScaler.noScaling,
+                            style: const TextStyle(fontSize: 8, letterSpacing: .8, color: Color(0xff8ca8ba)))),
+                        ]),
+                      ]));
+                    }),
                   ])),
               ),
             ),
@@ -81,8 +96,8 @@ class StudioDeckHeader extends StatelessWidget {
         decoration: BoxDecoration(
           gradient: const LinearGradient(
             begin: Alignment.topLeft, end: Alignment.bottomRight,
-            colors: [Color(0xff6a737a), Color(0xff434b51),
-              Color(0xff22292f), Color(0xff171e24), Color(0xff48525b)],
+            colors: [Color(0xff8e979d), Color(0xff41494e),
+              Color(0xff262e35), Color(0xff171d23), Color(0xff717b84)],
             stops: [0, .1, .46, .90, 1]),
           border: Border.all(color: const Color(0xff10171d)),
           borderRadius: BorderRadius.circular(11),
@@ -110,7 +125,7 @@ class StudioDeckHeader extends StatelessWidget {
               final gap = compact ? 3.0 : 5.0;
               final sideFlex = compact ? 2 : 1;
               final stopFlex = compact ? 3 : 2;
-              return SizedBox(height: 46, child: Row(children: [
+              return SizedBox(height: 62, child: Row(children: [
                 Expanded(flex: sideFlex, child: _StudioControl(
                   label: playingBefore ? 'Previous bank. Audio playing in earlier banks' : 'Previous bank',
                   onTap: onPrevious, keepFaceEnabled: keepFaceEnabled,
@@ -145,7 +160,7 @@ class StudioDeckHeader extends StatelessWidget {
                 Expanded(flex: sideFlex, child: _StudioControl(
                   label: playingAfter ? 'Next bank. Audio playing in later banks' : 'Next bank',
                   onTap: onNext, keepFaceEnabled: keepFaceEnabled,
-                  kind: _StudioControlKind.navigation,
+                  kind: _StudioControlKind.navigation, next: true,
                   child: Icon(Icons.chevron_right, color: playingAfter
                     ? const Color(0xff7cfcc1) : const Color(0xfff0f3f4), size: 23))),
               ]));
@@ -161,12 +176,12 @@ enum _StudioControlKind { navigation, silver, stop }
 
 class _StudioControl extends StatefulWidget {
   const _StudioControl({required this.label, this.onTap, required this.child,
-    required this.kind, this.keepFaceEnabled = false});
+    required this.kind, this.keepFaceEnabled = false, this.next = false});
   final String label;
   final VoidCallback? onTap;
   final Widget child;
   final _StudioControlKind kind;
-  final bool keepFaceEnabled;
+  final bool keepFaceEnabled, next;
 
   @override
   State<_StudioControl> createState() => _StudioControlState();
@@ -190,23 +205,30 @@ class _StudioControlState extends State<_StudioControl> {
     final enabled = widget.onTap != null;
     final stop = widget.kind == _StudioControlKind.stop;
     final silver = widget.kind == _StudioControlKind.silver;
-    final shape = stop ? BoxShape.rectangle : BoxShape.circle;
-    final outerRadius = stop ? BorderRadius.circular(10) : null;
-    final faceRadius = stop ? BorderRadius.circular(7) : null;
+    const shape = BoxShape.rectangle;
+    final nav = !stop && !silver;
+    final large = Radius.circular(23);
+    const small = Radius.circular(7);
+    final outerRadius = nav
+      ? BorderRadius.horizontal(left: widget.next ? small : large, right: widget.next ? large : small)
+      : BorderRadius.circular(stop ? 13 : 8);
+    final faceRadius = nav
+      ? BorderRadius.horizontal(left: Radius.circular(widget.next ? 4 : 20), right: Radius.circular(widget.next ? 20 : 4))
+      : BorderRadius.circular(stop ? 9 : 5);
     final rimColors = stop
-      ? const [Color(0xff82888a), Color(0xff303a40), Color(0xff151c23), Color(0xff656d72)]
-      : silver
-        ? const [Color(0xff61696c), Color(0xff141a1d), Color(0xff454b50)]
-        : const [Color(0xff92989b), Color(0xff363e44), Color(0xff10191f), Color(0xff66717a)];
+      ? const [Color(0xffd5b598), Color(0xff746458), Color(0xff201c1c), Color(0xff9a8372)]
+      : const [Color(0xffc2c9cc), Color(0xff59646c), Color(0xff151c23), Color(0xff7b878e)];
     final faceColors = stop
-      ? const [Color(0xffc96358), Color(0xffb34b42), Color(0xff8a302d)]
+      ? const [Color(0xff683f3a), Color(0xff352023), Color(0xff1d1418)]
       : silver
-        ? const [Color(0xffe3e5dd), Color(0xffc4c7bd), Color(0xffadafa5)]
-        : const [Color(0xff474f54), Color(0xff2b343a), Color(0xff1e272e)];
-    final faceBorder = stop ? const Color(0xff7a332c)
-      : silver ? const Color(0xffb4b8af) : const Color(0xff111b24);
+        ? const [Color(0xfff1f3f2), Color(0xffaab4ba), Color(0xffdce2e4), Color(0xff84929c)]
+        : const [Color(0xff343e47), Color(0xff151c23), Color(0xff202931)];
+    final faceBorder = stop ? const Color(0xffbd8d78)
+      : silver ? const Color(0xffd3dde0) : const Color(0xff5d6c77);
     final highlight = stop ? const Color(0xffe8a69a)
       : silver ? const Color(0xfffafbf5) : const Color(0x446e7981);
+    final light = stop ? const Color(0xffff8065)
+      : silver ? const Color(0xff3e555f) : const Color(0xffa1e4fa);
 
     return Semantics(button: true, enabled: enabled, label: widget.label,
       excludeSemantics: true, onTap: widget.onTap,
@@ -216,9 +238,8 @@ class _StudioControlState extends State<_StudioControl> {
         onTapUp: enabled ? (_) => _press(false) : null,
         onTapCancel: enabled ? () => _press(false) : null,
         child: LayoutBuilder(builder: (context, size) {
-          final diameter = math.min(42.0, size.maxWidth);
-          final width = stop ? size.maxWidth : diameter;
-          final height = stop ? 42.0 : diameter;
+          final width = size.maxWidth;
+          final height = stop ? 62.0 : 56.0;
           // Animate only this actuator. The shared enclosure and its
           // siblings never move or flash on unrelated player-state changes.
           return Center(child: AnimatedContainer(
@@ -251,7 +272,12 @@ class _StudioControlState extends State<_StudioControl> {
                   BoxShadow(color: highlight, offset: const Offset(0, -.5), blurRadius: .5),
                 ]),
               child: Opacity(opacity: enabled || widget.keepFaceEnabled ? 1 : .52,
-                child: FittedBox(fit: BoxFit.scaleDown, child: widget.child)),
+                child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                  Flexible(child: FittedBox(fit: BoxFit.scaleDown, child: widget.child)),
+                  const SizedBox(height: 5),
+                  Container(width: stop ? 24 : 13, height: 2,
+                    decoration: BoxDecoration(color: light, borderRadius: BorderRadius.circular(2))),
+                ])),
             ),
           ));
         }),
@@ -441,6 +467,9 @@ class _StudioTracePainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     if (size.width < 30 || size.height < 20) return;
+    // Same measured source history drives the decorative rings. No new
+    // listener, ticker, decoder, stereo inference or invented signal.
+    _paintChambers(canvas, size);
     final left = size.width * .10;
     final right = size.width * .90;
     final bottom = size.height - 4;
@@ -475,6 +504,44 @@ class _StudioTracePainter extends CustomPainter {
           stops: [0, .08, .92, 1]).createShader(band));
     }
     canvas.restore();
+  }
+
+  void _paintChambers(Canvas canvas, Size size) {
+    final r = math.min(28.0, math.max(0.0, (size.width - 120) / 4));
+    if (r < 13) return;
+    final level = playing ? history.at(_StudioTraceHistory.capacity - 1) : 0.0;
+    final lit = (level * 24).round().clamp(0, 24);
+    final y = (size.height - 30) / 2;
+    final p = Paint();
+    for (final c in [Offset(r + 3, y), Offset(size.width - r - 3, y)]) {
+      final rect = Rect.fromCircle(center: c, radius: r);
+      canvas.drawCircle(c, r, p..color = const Color(0xff050a0f));
+      canvas.drawCircle(c, r - .5, p..style = PaintingStyle.stroke..strokeWidth = .8..color = const Color(0xff42515f));
+      p.style = PaintingStyle.fill;
+      canvas.drawCircle(c, r * .88, p..shader = const LinearGradient(
+        begin: Alignment.topLeft, end: Alignment.bottomRight,
+        colors: [Color(0xff657683), Color(0xff293743), Color(0xff111c24), Color(0xff53636f)]).createShader(rect));
+      p.shader = null;
+      canvas.drawCircle(c, r * .80, p..color = const Color(0xff101b24));
+      canvas.drawCircle(c, r * .54, p..color = const Color(0xff53636f));
+      canvas.drawCircle(c, r * .47, p..color = const Color(0xff0c151e));
+      p.strokeWidth = math.max(1.4, r * .096);
+      p.strokeCap = StrokeCap.round;
+      for (var i = 0; i < 24; i++) {
+        final angle = (i * 15 - 90) * math.pi / 180;
+        final dir = Offset(math.cos(angle), math.sin(angle));
+        p.color = i >= lit ? const Color(0xff314857) : i < 14
+          ? const Color(0xff63e6ff) : i < 20 ? const Color(0xff92f3db) : const Color(0xffffd183);
+        canvas.drawLine(c + dir * (r * .66), c + dir * (r * .78), p);
+      }
+      final glyph = Path()..moveTo(c.dx - r * .28, c.dy)
+        ..lineTo(c.dx - r * .13, c.dy)..lineTo(c.dx - r * .04, c.dy - r * .21)
+        ..lineTo(c.dx + r * .10, c.dy + r * .21)..lineTo(c.dx + r * .20, c.dy)
+        ..lineTo(c.dx + r * .28, c.dy);
+      canvas.drawPath(glyph, p..style = PaintingStyle.stroke..strokeWidth = 1.1
+        ..color = const Color(0xff80c6dc));
+      p.style = PaintingStyle.fill;
+    }
   }
 
   @override
