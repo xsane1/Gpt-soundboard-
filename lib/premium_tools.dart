@@ -708,13 +708,19 @@ class _PremiumAppearanceDialogState extends State<PremiumAppearanceDialog> {
                 const SizedBox(height: 8),
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                  decoration: _palette.panelDecoration(radius: 10),
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      begin: Alignment.topLeft, end: Alignment.bottomRight,
+                      colors: [Color(0xff234943), Color(0xff1a3633), Color(0xff192e2d)],
+                      stops: [0, .55, 1]),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: const Color(0xff4c9c91))),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
-                      Icon(Icons.tune_rounded, color: _accent, size: 18),
+                      const Icon(Icons.tune_rounded, color: Color(0xffa2ead9), size: 18),
                       const SizedBox(width: 6),
                       Expanded(child: Text('To Access Premium Audio Tools',
-                        style: TextStyle(color: _accent, fontSize: 14,
+                        style: TextStyle(color: const Color(0xffa2ead9), fontSize: 14,
                           fontWeight: FontWeight.w700, fontStyle: FontStyle.normal))),
                     ]),
                     const SizedBox(height: 4),
@@ -724,21 +730,32 @@ class _PremiumAppearanceDialogState extends State<PremiumAppearanceDialog> {
                         TextSpan(text: 'Pitch, Speed & EQ.',
                           style: TextStyle(fontWeight: FontWeight.w700)),
                       ],
-                    ), style: TextStyle(color: _ink, fontSize: 13, height: 1.3,
+                    ), style: const TextStyle(color: Color(0xffe2f0ed), fontSize: 13, height: 1.3,
                       fontStyle: FontStyle.normal)),
                   ]),
                 ),
                 const SizedBox(height: 15),
-                Row(children: [
-                  Expanded(child: Text('Choose your theme', style: TextStyle(color: _ink,
-                    fontSize: 14, fontWeight: FontWeight.w700))),
-                  Text('4 styles', style: TextStyle(color: _muted, fontSize: 11)),
-                ]),
-                const SizedBox(height: 9),
-                for (final value in PremiumAppearance.exclusiveSkins) themeTile(value, active),
-                Padding(padding: const EdgeInsets.symmetric(vertical: 5),
-                  child: Text('All 50 pads, sounds and banks stay unchanged.',
-                    style: TextStyle(color: _muted, fontSize: 11))),
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft, end: Alignment.bottomRight,
+                      colors: [_palette.panel, _palette.surface]),
+                    borderRadius: BorderRadius.circular(14),
+                    border: const OrchidCopperBorder()),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    Row(children: [
+                      Expanded(child: Text('Choose your theme', style: TextStyle(color: _ink,
+                        fontSize: 14, fontWeight: FontWeight.w700))),
+                      Text('4 styles', style: TextStyle(color: _muted, fontSize: 11)),
+                    ]),
+                    const SizedBox(height: 9),
+                    for (final value in PremiumAppearance.exclusiveSkins) themeTile(value, active),
+                    Padding(padding: const EdgeInsets.symmetric(vertical: 5),
+                      child: Text('All 50 pads, sounds and banks stay unchanged.',
+                        style: TextStyle(color: _muted, fontSize: 11))),
+                  ]),
+                ),
 
               ]))),
               const SizedBox(height: 12),
