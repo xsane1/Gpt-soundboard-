@@ -404,21 +404,41 @@ class PremiumMembershipCard extends StatelessWidget {
     final time = localizations.formatTimeOfDay(TimeOfDay.fromDateTime(expiry),
         alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context));
 
+    final toolsButton = Container(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: const Color(0xffffdc22), width: .8),
+          gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
+            colors: [Color(0xfffff6a9), Color(0xffffd700), Color(0xffb8860b), Color(0xffffeb4d), Color(0xffe4b400)],
+            stops: [0, .28, .55, .76, 1]),
+          boxShadow: const [BoxShadow(color: Color(0x45d4a900), blurRadius: 9, offset: Offset(0, 2))]),
+        child: FilledButton.icon(
+          style: FilledButton.styleFrom(backgroundColor: Colors.transparent, foregroundColor: const Color(0xff0a0a0a),
+            shadowColor: Colors.transparent, elevation: 0,
+            minimumSize: const Size(0, 48), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800)),
+          onPressed: onTools, icon: const Icon(Icons.tune_rounded, size: 19),
+          label: const Text('Open Premium Tools')));
+
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       _MembershipPlate(member: member, compact: compact),
       SizedBox(height: compact ? 10 : 16),
       if (!compact) ...[
+        toolsButton,
+        const SizedBox(height: 18),
         const Text('Included with your membership', style: TextStyle(color: _ink,
           fontSize: 15, fontWeight: FontWeight.w700)),
         const SizedBox(height: 10),
         LayoutBuilder(builder: (context, constraints) {
-          final w = constraints.maxWidth < 260 ? constraints.maxWidth : (constraints.maxWidth - 9) / 2;
+          final largeText = MediaQuery.textScalerOf(context).scale(12) > 15;
+          final w = constraints.maxWidth < 290 || largeText
+              ? constraints.maxWidth : (constraints.maxWidth - 9) / 2;
           return Wrap(spacing: 9, runSpacing: 9, children: [
             for (final item in const [
-              (Icons.block_rounded, 'Ad-free', 'No ads'),
-              (Icons.palette_outlined, 'Premium themes', 'All designs'),
-              (Icons.tune_rounded, 'Equalizer', 'Live audio control'),
-              (Icons.graphic_eq_rounded, 'Pitch & speed', 'Unlocked'),
+              (_BenefitGlyph.adFree, 'Ad-free', 'No ads'),
+              (_BenefitGlyph.themes, 'Premium themes', 'All designs'),
+              (_BenefitGlyph.equalizer, 'Equalizer', 'Live audio control'),
+              (_BenefitGlyph.pitchSpeed, 'Pitch & speed', 'Unlocked'),
             ])
               SizedBox(width: w, child: _MembershipBenefitTile(icon: item.$1,
                 title: item.$2, description: item.$3)),
@@ -452,25 +472,11 @@ class PremiumMembershipCard extends StatelessWidget {
               style: TextStyle(color: Color(0xffffbf47), fontSize: 12, height: 1.4))),
         ]),
       ),
-      SizedBox(height: compact ? 11 : 17),
-      // Static metallic reflection, not a running animation; a real Material
-      // button retains its focus, ripple and accessibility behavior.
-      Container(
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: const Color(0xffffdc22), width: .8),
-          gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
-            colors: [Color(0xfffff6a9), Color(0xffffd700), Color(0xffb8860b), Color(0xffffeb4d), Color(0xffe4b400)],
-            stops: [0, .28, .55, .76, 1]),
-          boxShadow: const [BoxShadow(color: Color(0x45d4a900), blurRadius: 9, offset: Offset(0, 2))]),
-        child: FilledButton.icon(
-          style: FilledButton.styleFrom(backgroundColor: Colors.transparent, foregroundColor: const Color(0xff0a0a0a),
-            shadowColor: Colors.transparent, elevation: 0,
-            minimumSize: const Size(0, 48), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-            textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800)),
-          onPressed: onTools, icon: const Icon(Icons.tune_rounded, size: 19),
-          label: const Text('Open Premium Tools'))),
-      const SizedBox(height: 8),
+      if (compact) ...[
+        const SizedBox(height: 11),
+        toolsButton,
+        const SizedBox(height: 8),
+      ] else const SizedBox(height: 12),
       OutlinedButton.icon(
         style: OutlinedButton.styleFrom(foregroundColor: _ink, side: const BorderSide(color: Color(0xffd4a900)),
           backgroundColor: _panel, minimumSize: const Size(0, 46),
@@ -500,7 +506,7 @@ class _MembershipPlate extends StatelessWidget {
         boxShadow: const [BoxShadow(color: Color(0x42000000), offset: Offset(0, 5), blurRadius: 12)]),
       padding: const EdgeInsets.all(1.1),
       child: ClipRRect(borderRadius: BorderRadius.circular(20), child: Stack(children: [
-        const Positioned.fill(child: RepaintBoundary(child: CustomPaint(painter: _MembershipMetalPainter()))),
+        const Positioned.fill(child: _MembershipSweep()),
         Padding(padding: EdgeInsets.all(compact ? 14 : 18), child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center,
@@ -549,9 +555,61 @@ class _MembershipPlate extends StatelessWidget {
   }
 }
 
-// A quiet brushed surface; no animation, large image, or repeated visual asset.
+// Only the card background repaints. No texture lines, image or blur.
+class _MembershipSweep extends StatefulWidget {
+  const _MembershipSweep();
+  @override State<_MembershipSweep> createState() => _MembershipSweepState();
+}
+
+class _MembershipSweepState extends State<_MembershipSweep>
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+  late final AnimationController _sweep = AnimationController(
+    vsync: this, duration: const Duration(seconds: 7));
+  bool _routeVisible = false;
+  bool _foreground = true;
+
+  @override void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    _foreground = lifecycle == null || lifecycle == AppLifecycleState.resumed;
+  }
+
+  @override void didChangeDependencies() {
+    super.didChangeDependencies();
+    _routeVisible = TickerMode.of(context) &&
+        (ModalRoute.of(context)?.isCurrent ?? true) &&
+        !MediaQuery.of(context).disableAnimations;
+    _syncAnimation();
+  }
+
+  @override void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    _syncAnimation();
+  }
+
+  void _syncAnimation() {
+    if (_routeVisible && _foreground) {
+      if (!_sweep.isAnimating) _sweep.repeat();
+    } else if (_sweep.isAnimating) {
+      _sweep.stop();
+    }
+  }
+
+  @override void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _sweep.dispose();
+    super.dispose();
+  }
+
+  @override Widget build(BuildContext context) => RepaintBoundary(
+    child: CustomPaint(painter: _MembershipMetalPainter(_sweep)),
+  );
+}
+
 class _MembershipMetalPainter extends CustomPainter {
-  const _MembershipMetalPainter();
+  _MembershipMetalPainter(this.sweep) : super(repaint: sweep);
+  final Animation<double> sweep;
   @override void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
     final rect = Offset.zero & size;
@@ -559,17 +617,19 @@ class _MembershipMetalPainter extends CustomPainter {
       colors: [Color(0xff222225), Color(0xff121214), Color(0xff080809), Color(0xff161618)],
       stops: [0, .35, .65, 1]).createShader(rect);
     canvas.drawRect(rect, Paint()..shader = base);
-    final brush = Paint()..strokeWidth = .5;
-    for (double y = 0; y < size.height; y += 2.7) {
-      final alpha = 3 + (y.toInt() % 4);
-      brush.color = const Color(0xffffffff).withAlpha(alpha);
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), brush);
-    }
-    final sheen = const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
-      colors: [Color(0x20fff5cd), Color(0x00fff5cd)], stops: [0, .78]).createShader(rect);
-    canvas.drawRect(rect, Paint()..shader = sheen);
+    final center = size.width * (-1.5 + 4 * sweep.value);
+    final reflection = Rect.fromLTWH(center - size.width * .55, 0,
+        size.width * 1.1, size.height);
+    final gold = const LinearGradient(
+      begin: Alignment.topLeft, end: Alignment.bottomRight,
+      colors: [Color(0x008d6018), Color(0x298d6018), Color(0x4aedc45d),
+        Color(0x20a57322), Color(0x00a57322)],
+      stops: [0, .28, .5, .72, 1],
+    ).createShader(reflection);
+    canvas.drawRect(rect, Paint()..shader = gold);
   }
-  @override bool shouldRepaint(covariant _MembershipMetalPainter oldDelegate) => false;
+  @override bool shouldRepaint(covariant _MembershipMetalPainter oldDelegate) =>
+      oldDelegate.sweep != sweep;
 }
 
 class _MembershipMedallion extends StatelessWidget {
@@ -587,32 +647,121 @@ class _MembershipMedallion extends StatelessWidget {
       padding: const EdgeInsets.all(5),
       child: Container(decoration: BoxDecoration(shape: BoxShape.circle,
         border: Border.all(color: const Color(0xffffd700), width: .8)),
-        child: ShaderMask(
-          blendMode: BlendMode.srcIn,
-          shaderCallback: (bounds) => const LinearGradient(
-            begin: Alignment.topCenter, end: Alignment.bottomCenter,
-            colors: [Color(0xfffff8bb), Color(0xffffd700), Color(0xffb8860b), Color(0xffffe23b)],
-            stops: [0, .38, .67, 1]).createShader(bounds),
-          child: Icon(Icons.workspace_premium_rounded, size: size * .50, color: Colors.white)))));
+        child: Center(child: SizedBox.square(dimension: size * .69,
+          child: const CustomPaint(painter: _MembershipCrownPainter()))))));
+}
+
+// Static metallic crown, inside the unchanged circular medallion.
+class _MembershipCrownPainter extends CustomPainter {
+  const _MembershipCrownPainter();
+  @override void paint(Canvas canvas, Size size) {
+    canvas.save();
+    canvas.scale(size.width / 64, size.height / 64);
+    final gold = const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
+      colors: [Color(0xfffff5b3), Color(0xffffd700), Color(0xffb8860b), Color(0xffffe76a)],
+      stops: [0, .3, .65, 1]).createShader(const Rect.fromLTWH(0, 0, 64, 64));
+    final fill = Paint()..shader = gold;
+    final crown = Path()..moveTo(5, 18)..lineTo(19, 31)..lineTo(32, 9)
+      ..lineTo(45, 31)..lineTo(59, 18)..lineTo(51, 48)..lineTo(13, 48)..close();
+    canvas.drawPath(crown, fill);
+    canvas.drawPath(crown, Paint()..color = const Color(0xffffe685)
+      ..style = PaintingStyle.stroke..strokeWidth = .7..strokeJoin = StrokeJoin.round);
+    canvas.drawRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(13, 52, 38, 5),
+      const Radius.circular(2)), fill);
+    for (final point in const [Offset(5, 16), Offset(32, 7), Offset(59, 16)]) {
+      canvas.drawCircle(point, 3.5, fill);
+    }
+    canvas.drawPath(Path()..moveTo(32, 31)..lineTo(37, 38)..lineTo(32, 45)
+      ..lineTo(27, 38)..close(), Paint()..color = const Color(0xff382700));
+    canvas.restore();
+  }
+  @override bool shouldRepaint(covariant _MembershipCrownPainter oldDelegate) => false;
+}
+
+enum _BenefitGlyph { adFree, themes, equalizer, pitchSpeed }
+
+class _MembershipBenefitPainter extends CustomPainter {
+  const _MembershipBenefitPainter(this.glyph);
+  final _BenefitGlyph glyph;
+  @override void paint(Canvas canvas, Size size) {
+    canvas.save();
+    canvas.scale(size.width / 28, size.height / 28);
+    final stroke = Paint()..color = const Color(0xffffd700)
+      ..style = PaintingStyle.stroke..strokeWidth = 1.7
+      ..strokeCap = StrokeCap.round..strokeJoin = StrokeJoin.round;
+    final fill = Paint()..color = const Color(0xffffd700);
+    void line(double x1, double y1, double x2, double y2) =>
+      canvas.drawLine(Offset(x1, y1), Offset(x2, y2), stroke);
+    void rounded(double x, double y, double w, double h, double r, Paint paint) =>
+      canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(x, y, w, h),
+        Radius.circular(r)), paint);
+    switch (glyph) {
+      case _BenefitGlyph.adFree:
+        canvas.drawPath(Path()..moveTo(14, 2.5)..lineTo(24, 6)..lineTo(24, 14)
+          ..cubicTo(24, 19.7, 18.8, 23.2, 14, 25.5)
+          ..cubicTo(9.2, 23.2, 4, 19.7, 4, 14)..lineTo(4, 6)..close(), stroke);
+        rounded(7.5, 10, 13, 8, 1.5, stroke);
+        line(10, 15, 11.5, 12); line(11.5, 12, 13, 15); line(10.7, 14, 12.3, 14);
+        canvas.drawPath(Path()..moveTo(15, 12)..lineTo(15, 15)..lineTo(16.5, 15)
+          ..quadraticBezierTo(20, 13.5, 16.5, 12)..close(), stroke);
+        stroke.strokeWidth = 2.4;
+        line(6, 22, 23, 5);
+        break;
+      case _BenefitGlyph.themes:
+        rounded(3.5, 3.5, 21, 21, 4, stroke);
+        const shades = [Color(0xffffda65), Color(0xffd5a832),
+          Color(0xff9e7623), Color(0xfff4c94d)];
+        for (var i = 0; i < 4; i++) {
+          fill.color = shades[i];
+          rounded(7.0 + (i % 2) * 8, 7.0 + (i ~/ 2) * 8, 6, 6, 1.5, fill);
+        }
+        break;
+      case _BenefitGlyph.equalizer:
+        for (final x in [6.0, 14.0, 22.0]) { line(x, 3, x, 25); }
+        rounded(2.5, 8, 7, 5, 1.3, fill);
+        rounded(10.5, 16, 7, 5, 1.3, fill);
+        rounded(18.5, 5, 7, 5, 1.3, fill);
+        break;
+      case _BenefitGlyph.pitchSpeed:
+        canvas.drawArc(const Rect.fromLTWH(3, 3, 22, 22),
+          math.pi * .83, math.pi * 1.34, false, stroke);
+        line(14, 6, 14, 8); line(5.5, 12, 7.5, 13); line(22.5, 12, 20.5, 13);
+        line(14, 18, 20, 11);
+        canvas.drawCircle(const Offset(14, 18), 2, fill);
+        line(8, 24, 20, 24); line(3, 24, 5, 24); line(23, 24, 25, 24);
+        break;
+    }
+    canvas.restore();
+  }
+  @override bool shouldRepaint(covariant _MembershipBenefitPainter oldDelegate) =>
+      oldDelegate.glyph != glyph;
 }
 
 class _MembershipBenefitTile extends StatelessWidget {
   const _MembershipBenefitTile({required this.icon, required this.title, required this.description});
-  final IconData icon;
+  final _BenefitGlyph icon;
   final String title, description;
   @override Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.all(11),
-    decoration: OrchidPalette.of(context).panelDecoration(radius: 13),
-    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Container(width: 34, height: 34, decoration: BoxDecoration(
-        color: const Color(0xff292100), borderRadius: BorderRadius.circular(10)),
-        child: Icon(icon, size: 19, color: PremiumMembershipCard._gold)),
-      const SizedBox(height: 9),
-      Text(title, style: const TextStyle(color: PremiumMembershipCard._ink,
-        fontSize: 13, fontWeight: FontWeight.w700, height: 1.2)),
-      const SizedBox(height: 3),
-      Text(description, style: const TextStyle(color: PremiumMembershipCard._muted,
-        fontSize: 11, height: 1.3)),
+    constraints: const BoxConstraints(minHeight: 66),
+    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 10),
+    decoration: OrchidPalette.of(context).panelDecoration(radius: 12),
+    child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+      Container(width: 36, height: 36, decoration: BoxDecoration(
+        gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
+          colors: [Color(0xff41330c), Color(0xff211c0e)]),
+        border: Border.all(color: const Color(0x50aa8506)),
+        borderRadius: BorderRadius.circular(9)),
+        child: Center(child: SizedBox.square(dimension: 25,
+          child: CustomPaint(painter: _MembershipBenefitPainter(icon))))),
+      const SizedBox(width: 9),
+      Expanded(child: Column(mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(title, style: const TextStyle(color: PremiumMembershipCard._ink,
+            fontSize: 12, fontWeight: FontWeight.w700, height: 1.2)),
+          const SizedBox(height: 4),
+          Text(description, style: const TextStyle(color: PremiumMembershipCard._muted,
+            fontSize: 10, height: 1.25)),
+        ])),
     ]),
   );
 }
