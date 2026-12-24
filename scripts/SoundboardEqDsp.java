@@ -31,10 +31,10 @@ final class SoundboardEqDsp {
     }
     static final Target FLAT = new Target(new double[BAND_COUNT]);
 
-    // One reciprocal peaking biquad per band. Moderately focused bandwidth
-    // keeps bass energy out of vocal and presence bands; neighbouring bands
-    // overlap smoothly rather than behaving like artificial brick-wall bins.
-    private static final double BAND_Q = 1.8;
+    // One reciprocal peaking biquad per band. Trial wider bandwidth for a
+    // more audible musical boost/cut; adjacent bands overlap smoothly.
+    // Keep the exact centre gains and direct PCM output unchanged.
+    private static final double BAND_Q = 1.2;
     private final Filter[] filters = new Filter[BAND_COUNT];
     private final GainRamp[] ramps = new GainRamp[BAND_COUNT];
     private final double[] bandCosine = new double[BAND_COUNT];

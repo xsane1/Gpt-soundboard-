@@ -69,10 +69,14 @@ public final class SoundboardEqDspTest {
                         if (j==b) continue;
                         // Adjacent band centres overlap by design. A boost must
                         // not attenuate the rest of the spectrum, or vice versa.
-                        double tol = Math.abs(b-j)==1 ? 1.6 : .5;
+                        double tol = Math.abs(b-j)==1 ? 2.5 : .55;
                         check(Math.abs(actual[j])<tol && actual[j]*gain>-.15,
                             "band leaked or reversed sign: "+rate+" "+b+" "+Arrays.toString(actual));
                     }
+                    // Verify the wider musical bandwidth, not just the centre gain.
+                    if (gain==9 && b==1 && rate==RATE)
+                        check(actual[0]>2.0 && actual[2]>2.0,
+                            "125 Hz boost did not reach adjacent frequencies");
                     if (gain==9 && rate==RATE)
                         System.out.printf(Locale.ROOT, "Band %.0f Hz: %s dB%n",
                             SoundboardEqDsp.centerHz(b), Arrays.toString(actual));
@@ -80,7 +84,7 @@ public final class SoundboardEqDspTest {
             }
             double[] low = mixedResponse(rate, bothBass());
             check(low[0]>9 && low[1]>9, "combined bass boost lost gain");
-            check(Math.abs(low[3])<.4 && Math.abs(low[4])<.10
+            check(Math.abs(low[3])<.70 && Math.abs(low[4])<.10
                 && Math.abs(low[5])<.10 && Math.abs(low[6])<.10,
                 "bass affected vocal/presence: "+Arrays.toString(low));
             System.out.printf(Locale.ROOT, "Both bass bands %d Hz: %s dB%n",rate,Arrays.toString(low));
