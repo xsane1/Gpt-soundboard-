@@ -173,7 +173,31 @@ object SoundboardWaveform {
                             require(rate > 0 && channels > 0)
                             val frameBytes = channels * bytes
                             var frame = 0L
-                            while (buffer.remaining() >= frameBytes) {
+                            if (!meter && encoding == AudioFormat.ENCODING_PCM_16BIT &&
+                                info.presentationTimeUs >= 0L) {
+                                // Process consecutive frames in their exact envelope bin.
+                                // Integer maxima avoid per-frame float conversion and division.
+                                val samples = buffer.asShortBuffer()
+                                val frames = (samples.remaining() / channels).toLong()
+                                val pts = info.presentationTimeUs
+                                while (frame < frames) {
+                                    val time = pts + frame * 1_000_000L / rate
+                                    if (time >= until) break
+                                    val bin = (time / binUs).toInt()
+                                    if (bin !in peaks.indices) break
+                                    val boundary = minOf(until, (bin.toLong() + 1L) * binUs)
+                                    val next = minOf(frames, max(frame + 1L,
+                                        ((boundary - pts) * rate + 999_999L) / 1_000_000L))
+                                    var magnitude = 0
+                                    repeat(((next - frame) * channels).toInt()) {
+                                        magnitude = max(magnitude, abs(samples.get().toInt()))
+                                    }
+                                    peaks[bin] = max(peaks[bin], magnitude / 32768.0)
+                                    covered?.set(bin, true)
+                                    decoded = true
+                                    frame = next
+                                }
+                            } else while (buffer.remaining() >= frameBytes) {
                                 var peak = 0.0
                                 var square = 0.0
                                 repeat(channels) {
