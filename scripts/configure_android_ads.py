@@ -399,6 +399,11 @@ class MainActivity : FlutterActivity() {
                             runOnUiThread { result.success(saved) }
                         }.start()
                     }
+                    "refreshRemoteAds" -> {
+                        val service = remoteAds
+                        if (service == null) result.success(false)
+                        else service.refresh { ok -> runOnUiThread { result.success(ok) } }
+                    }
                     "hasValidatedInternet" -> {
                         val connected = try {
                             val cm = getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager

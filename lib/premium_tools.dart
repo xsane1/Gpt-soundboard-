@@ -338,6 +338,10 @@ class PremiumReward {
       if (pending != null) await pending;
       if (!await _awaitInternet(valid)) { if (valid()) _offline(); return false; }
       offlineFailure = false;
+      // A real load failure observed during this explicit tap is already
+      // eligible for the separate courtesy check. Don't erase its reason by
+      // attempting a second request during a mandatory failure backoff.
+      if (!_fresh && technicalFailure && valid() && _foreground()) return false;
       if (!_fresh && valid() && _foreground()) {
         final wait = await AdDelivery.reward.waitMs();
         if (wait != null && wait > 0 && wait <= 30000) {

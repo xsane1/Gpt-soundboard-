@@ -22,6 +22,7 @@ class SoundboardRemoteAds(private val context: Context) : EventChannel.StreamHan
     private var registration: ConfigUpdateListenerRegistration? = null
     private var generation = 0
     private var fetching = false
+    private val refreshWaiters = mutableListOf<(Boolean) -> Unit>()
     private var initialized = false
     private var lastValue = true
     private var lastRewarded = true
@@ -88,20 +89,32 @@ class SoundboardRemoteAds(private val context: Context) : EventChannel.StreamHan
         sink?.success(values())
     }
 
-    fun refresh() {
-        val config = remote ?: return
-        if (!initialized || fetching || sink == null) return
+    private fun finishRefresh(ok: Boolean) {
+        fetching = false
+        val waiters = refreshWaiters.toList()
+        refreshWaiters.clear()
+        waiters.forEach { it(ok) }
+    }
+
+    fun refresh(onComplete: ((Boolean) -> Unit)? = null) {
+        val config = remote
+        if (config == null || !initialized || sink == null) {
+            onComplete?.invoke(false)
+            return
+        }
+        if (onComplete != null) refreshWaiters.add(onComplete)
+        if (fetching) return
         val ticket = generation
         fetching = true
         try {
             config.fetchAndActivate().addOnCompleteListener {
                 if (ticket == generation) {
-                    fetching = false
                     publish(config)
+                    finishRefresh(it.isSuccessful)
                 }
             }
         } catch (_: Exception) {
-            fetching = false
+            finishRefresh(false)
         }
     }
 
@@ -109,6 +122,7 @@ class SoundboardRemoteAds(private val context: Context) : EventChannel.StreamHan
 
     fun close() {
         generation++
+        finishRefresh(false)
         registration?.remove()
         registration = null
         sink = null

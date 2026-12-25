@@ -49,6 +49,7 @@ class SubscriptionAccess extends ChangeNotifier {
   bool _lastActive = false, _initialChecking = false, _again = false;
   bool _backgroundRefresh = false;
   bool loadingPlans = false, checkingOwned = false, purchasing = false;
+  bool get plansIncomplete => configured && (!plans.containsKey(monthly) || !plans.containsKey(yearly));
   // Keep the verification lock, but don't show progress for routine checks.
   bool get checkingOwnedVisibly => checkingOwned && !_backgroundRefresh;
   String? status;
@@ -103,7 +104,15 @@ class SubscriptionAccess extends ChangeNotifier {
 
   Future<bool> _ensureSdk() {
     if (!configured || _disposed) return Future.value(false);
-    return _setup ??= _configure();
+    if (_sdkReady) return Future.value(true);
+    final pending = _setup;
+    if (pending != null) return pending;
+    late final Future<bool> task;
+    task = _configure().then((ready) {
+      if (!ready && identical(_setup, task)) _setup = null;
+      return ready;
+    });
+    return _setup = task;
   }
 
   Future<bool> _configure() async {
@@ -118,7 +127,7 @@ class SubscriptionAccess extends ChangeNotifier {
       Purchases.addCustomerInfoUpdateListener(_customerInfoUpdated);
       return true;
     } catch (_) {
-      status = 'Subscription service unavailable. Reopen the app to try again.';
+      status = 'Subscription service unavailable. Reconnect and try again.';
       return false;
     }
   }
@@ -249,7 +258,7 @@ class SubscriptionAccess extends ChangeNotifier {
   }
 
   Future<void> loadPlans() async {
-    if (!configured || loadingPlans || _disposed) return;
+    if (!configured || loadingPlans || _disposed || purchasing || active) return;
     loadingPlans = true;
     _emit();
     try {

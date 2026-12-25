@@ -906,6 +906,107 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     try { await save(); } catch (_) { _rollbackBoard(); message('Could not save premium appearance.'); }
   }
   StreamSubscription<dynamic>? _remoteAdsSubscription;
+  Timer? _networkMonitor;
+  bool? _internetConnected;
+  bool _networkChecking = false, _networkRecovering = false;
+  bool _settingsOpen = false, _privacyFormOpen = false;
+  bool _consentRefreshOk = false;
+  Future<void>? _consentRefreshTask;
+  int _networkEpoch = 0, _recoveryAttempts = 0, _recoverAfter = 0;
+  final _networkClock = Stopwatch()..start();
+  final _adAvailability = ValueNotifier<int>(0);
+  VoidCallback? _warmOpenPadReward;
+  bool get _onlineForReward => _internetConnected != false;
+
+  void _notifyAdAvailability() {
+    if (mounted) _adAvailability.value++;
+  }
+
+  bool get _networkForeground => mounted && Platform.isAndroid &&
+      WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+
+  void _requestNetworkRecovery() {
+    _recoveryAttempts = 0;
+    _recoverAfter = _networkClock.elapsedMilliseconds;
+  }
+
+  Future<void> _checkNetwork() async {
+    if (!_networkForeground || _networkChecking) return;
+    _networkChecking = true;
+    try {
+      final connected = await AdDelivery.validatedInternet();
+      if (!_networkForeground) return;
+      final previous = _internetConnected;
+      if (previous != connected) {
+        _internetConnected = connected;
+        _networkEpoch++;
+        _notifyAdAvailability();
+        if (!connected) {
+          // Keep genuine rewarded callbacks alive; drop only unused cached ads.
+          PremiumReward.clear();
+          _consentRefreshOk = false;
+        } else {
+          _requestNetworkRecovery();
+        }
+      }
+      if (connected && !_networkRecovering && !_privacyFormOpen &&
+          !premiumRewardBusy && !subscription.purchasing &&
+          _recoveryAttempts < 3 && _networkClock.elapsedMilliseconds >= _recoverAfter) {
+        unawaited(_recoverNetwork(_networkEpoch));
+      }
+    } finally { _networkChecking = false; }
+  }
+
+  Future<void> _recoverNetwork(int epoch) async {
+    if (_networkRecovering || !_networkForeground || _internetConnected != true) return;
+    _networkRecovering = true;
+    final attempt = ++_recoveryAttempts;
+    bool current() => _networkForeground && _internetConnected == true && epoch == _networkEpoch;
+    bool remoteOk = false;
+    try {
+      // Independent operations: Play billing is not a gate on consent or ads.
+      final remoteWork = _supportChannel.invokeMethod<bool>('refreshRemoteAds')
+          .timeout(const Duration(seconds: 15)).then<void>((ok) { remoteOk = ok == true; })
+          .catchError((Object _) {});
+      final billingWork = () async {
+        await subscription.refresh(again: true, silent: true);
+        if (current() && _settingsOpen && !subscription.active &&
+            !subscription.purchasing && subscription.plansIncomplete) {
+          await subscription.loadPlans();
+        }
+      }();
+      final consentWork = () async {
+        if (!_consentRefreshOk && current() && !_privacyFormOpen && !premiumRewardBusy) {
+          await refreshAdConsent();
+        } else if (current() && !_privacyFormOpen && !premiumRewardBusy) {
+          await readAdConsent();
+        }
+      }();
+      await Future.wait<void>([remoteWork, billingWork, consentWork]);
+      if (current()) {
+        if (premiumRestorePending || premiumAnchorPending) {
+          unawaited(restorePremiumTimer(force: true));
+        }
+        if (adsAllowed && rewardedEnabled && !subscription.adFree) {
+          _warmAdSdk();
+          _warmOpenPadReward?.call();
+        }
+        _notifyAdAvailability();
+        if (remoteOk && _consentRefreshOk &&
+            (!_settingsOpen || subscription.active || !subscription.plansIncomplete)) {
+          _recoveryAttempts = 3;
+        }
+      }
+    } catch (_) {
+      // A bounded retry below handles transient network/service failures.
+    } finally {
+      _networkRecovering = false;
+      if (epoch == _networkEpoch) {
+        _recoverAfter = _networkClock.elapsedMilliseconds + (attempt == 1 ? 15000 : 30000);
+      }
+    }
+  }
+
   bool privacyRequired = false;
   int stopEpoch = 0;
   Future<void> saveQueue = Future<void>.value();
@@ -1024,13 +1125,17 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
           if (!rewardedEnabled) PremiumReward.clear();
         }
         _syncPadBannerPermission();
+        _notifyAdAvailability();
         _warmAdSdk();
       }, onError: (Object _) {
         // Keep the last known decision, including OFF, if the channel fails.
       });
 
+      _networkMonitor = Timer.periodic(const Duration(seconds: 3), (_) {
+        unawaited(_checkNetwork());
+      });
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) unawaited(refreshAdConsent());
+        if (mounted) unawaited(_checkNetwork());
       });
     }
   }
@@ -1050,6 +1155,8 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       _clearPrepared();
       _releaseIdlePlayers();
     } else if (state == AppLifecycleState.resumed) {
+      if (!_consentRefreshOk || !adsAllowed || _internetConnected != true) _requestNetworkRecovery();
+      unawaited(_checkNetwork());
       unawaited(PremiumClock.sync().then((_) {
         if (!mounted) return;
         refreshPremium();
@@ -1094,19 +1201,33 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         adsAllowed = allowed;
         privacyRequired = required;
       });
-      if (mounted) _syncPadBannerPermission();
+      if (mounted) { _syncPadBannerPermission(); _notifyAdAvailability(); }
       if (!allowed) PremiumReward.clear();
       else _warmAdSdk();
     } catch (_) {
       if (mounted) {
         setState(() => adsAllowed = false);
         _syncPadBannerPermission();
+        _notifyAdAvailability();
       }
       PremiumReward.clear();
     }
   }
 
-  Future<void> refreshAdConsent() async {
+  Future<void> refreshAdConsent() {
+    if (!_networkForeground || _privacyFormOpen || premiumRewardBusy) return Future.value();
+    final pending = _consentRefreshTask;
+    if (pending != null) return pending;
+    late final Future<void> task;
+    task = _refreshAdConsentOnce().whenComplete(() {
+      if (identical(_consentRefreshTask, task)) _consentRefreshTask = null;
+    });
+    return _consentRefreshTask = task;
+  }
+
+  Future<void> _refreshAdConsentOnce() async {
+    _consentRefreshOk = false;
+    final epoch = _networkEpoch;
     try {
       final updated = Completer<bool>();
       ConsentInformation.instance.requestConsentInfoUpdate(
@@ -1119,12 +1240,15 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       if (!mounted) return;
       if (ok) {
         await readAdConsent();
-        if (!mounted) return;
+        if (!_networkForeground || _privacyFormOpen || premiumRewardBusy || epoch != _networkEpoch) return;
         final dismissed = Completer<void>();
+        var formOk = true;
         await ConsentForm.loadAndShowConsentFormIfRequired((error) {
+          formOk = error == null;
           if (!dismissed.isCompleted) dismissed.complete();
         });
         await dismissed.future;
+        _consentRefreshOk = formOk && epoch == _networkEpoch;
       }
       await readAdConsent();
     } catch (_) {
@@ -1231,7 +1355,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     }
     final unlocked = rewardTimeValid;
     final restoring = !unlocked && premiumRestorePending;
-    final available = !restoring && !_premiumRestoreInFlight &&
+    final available = !restoring && !_premiumRestoreInFlight && _onlineForReward &&
         rewardedEnabled && adsAllowed && !subscription.adFree &&
         PremiumReward.available && !premiumRewardBusy;
     final p = OrchidPalette.of(sheetContext);
@@ -1281,7 +1405,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
             style: TextStyle(color: muted, fontSize: 11.5)),
         ] else if (!unlocked && !restoring && !available) ...[
           const SizedBox(height: 7),
-          Text('Rewarded ads are currently unavailable.',
+          Text(_internetConnected == false ? 'Connect to the internet to watch an ad.' : _networkRecovering ? 'Checking rewarded ad availability…' : 'Rewarded ads are currently unavailable.',
             style: TextStyle(color: muted, fontSize: 12)),
         ],
         const SizedBox(height: 10),
@@ -1338,6 +1462,9 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     try {
       Future<String?> showSettingsSheet() async {
         final premiumTicks = Stream<int>.periodic(const Duration(seconds: 5), (tick) => tick);
+        _settingsOpen = true;
+        if (subscription.plansIncomplete || !adsAllowed) _requestNetworkRecovery();
+        unawaited(_checkNetwork());
         // Apply the two performance preferences inside this sheet. Never pop
         // and reopen the route just to toggle a switch, or reset its scroll.
         var displayedMix = mix;
@@ -1360,7 +1487,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                       style: TextStyle(fontSize: 23, fontWeight: FontWeight.w800,
                         color: const OrchidPalette().ink)))),
                   StreamBuilder<int>(stream: premiumTicks, builder: (_, __) =>
-                    AnimatedBuilder(animation: subscription, builder: (_, __) => Column(
+                    AnimatedBuilder(animation: Listenable.merge([subscription, _adAvailability]), builder: (_, __) => Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                         if (!subscription.active && !subscription.review.active) ...[
                           SettingsSubscriptionPlans(subscription: subscription,
@@ -1479,6 +1606,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       String? action;
       while (mounted && !stopping) {
         action = await showSettingsSheet();
+        _settingsOpen = false;
         if (!mounted || stopping) return;
         if (action != 'premium-reward') break;
         final unlocked = await unlockPremiumReward();
@@ -1510,20 +1638,27 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         await showPrivacyPolicy();
       } else if (action == 'choices') {
         if (!Platform.isAndroid) return;
-        setState(() => adsAllowed = false);
-        _syncPadBannerPermission();
-        PremiumReward.clear();
-        final dismissed = Completer<void>();
-        await ConsentForm.showPrivacyOptionsForm((error) {
-          if (!dismissed.isCompleted) dismissed.complete();
-        });
-        await dismissed.future;
-        await readAdConsent();
+        final pendingConsent = _consentRefreshTask;
+        if (pendingConsent != null) await pendingConsent;
+        if (!mounted) return;
+        _privacyFormOpen = true;
+        try {
+          setState(() => adsAllowed = false);
+          _syncPadBannerPermission();
+          PremiumReward.clear();
+          final dismissed = Completer<void>();
+          await ConsentForm.showPrivacyOptionsForm((error) {
+            if (!dismissed.isCompleted) dismissed.complete();
+          });
+          await dismissed.future;
+          await readAdConsent();
+        } finally { _privacyFormOpen = false; }
       }
     } catch (_) {
       message('Could not open settings.');
       await readAdConsent();
     } finally {
+      _settingsOpen = false;
       // Reuse a fresh explicitly requested ad across Settings reopens. It is
       // cleared on consent revocation, remote disable, paid access or disposal.
       if (mounted) { setState(() => editing = false); _scheduleWarm(soloPad); }
@@ -3171,14 +3306,14 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     var openingTrim = false, openingEffects = false;
     var loadingPadReward = false;
     String? padRewardFailure;
-    bool canOfferPadReward() => !premiumTimeValid && !premiumRestorePending &&
+    bool canOfferPadReward() => _onlineForReward && !premiumTimeValid && !premiumRestorePending &&
         !_premiumRestoreInFlight && !premiumRewardBusy && rewardedEnabled &&
         adsAllowed && !subscription.adFree && PremiumReward.available;
     // One warm session per populated pad editor. Loading and secure
     // time preparation run in parallel; never show without consent and tap.
     bool rewardEditorOpen = true;
     Future<int?>? preparedRewardTime;
-    bool canWarmPadReward() => rewardEditorOpen && mounted && editing &&
+    bool canWarmPadReward() => _onlineForReward && rewardEditorOpen && mounted && editing &&
         !stopping && pad.file != null && !premiumTimeValid &&
         !premiumRestorePending && !_premiumRestoreInFlight &&
         rewardedEnabled && adsAllowed && !subscription.adFree &&
@@ -3198,6 +3333,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       preparedRewardTime ??= preparePadRewardTime();
       unawaited(PremiumReward.preload(canWarmPadReward));
     }
+    _warmOpenPadReward = warmPadReward;
     warmPadReward();
     // Reserve only for a free, consented editor session. A late ad response
     // or permission change must not insert space above a tapped control.
@@ -3470,6 +3606,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       if (mounted) message('Could not open pad settings.');
     }
     rewardEditorOpen = false;
+    _warmOpenPadReward = null;
     final name = controller.text.trim();
     controller.dispose();
     pendingEffects = null;
@@ -3966,6 +4103,9 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     _mediaMuteTimer?.cancel();
     _mediaGuarded.clear();
     premiumTimer?.cancel();
+    _networkMonitor?.cancel();
+    _warmOpenPadReward = null;
+    _adAvailability.dispose();
     subscription.removeListener(_subscriptionChanged);
     _padBannerCache.dispose();
     _padBannerPermission.dispose();
