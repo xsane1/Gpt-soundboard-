@@ -781,6 +781,12 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     }
     premiumRewardBusy = true;
     try {
+      // The connection may have been lost after the confirmation dialog.
+      if (!await AdDelivery.validatedInternet()) {
+        if (!entryActive()) return null;
+        return fail('Connect to the internet to watch an ad.');
+      }
+      if (!entryActive()) return null;
       if (!await PremiumClock.sync() || !mounted) {
         return fail('Could not verify Premium time. Please try again.');
       }
@@ -3307,7 +3313,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     var openingTrim = false, openingEffects = false;
     var loadingPadReward = false;
     String? padRewardFailure;
-    bool canOfferPadReward() => _onlineForReward && !premiumTimeValid && !premiumRestorePending &&
+    bool canOfferPadReward() => !premiumTimeValid && !premiumRestorePending &&
         !_premiumRestoreInFlight && !premiumRewardBusy && rewardedEnabled &&
         adsAllowed && !subscription.adFree && PremiumReward.available;
     // One warm session per populated pad editor. Loading and secure
@@ -3462,16 +3468,22 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                            editorRoute?.isCurrent == true;
                        update(() { openingEffects = true; padRewardFailure = null; });
                        try {
-                         final offerReward = canOfferPadReward();
+                         // Check the current connection on tap rather than relying on
+                         // the periodic monitor, which may still have its old value.
+                         final offline = Platform.isAndroid && !await AdDelivery.validatedInternet();
+                         if (!editorOpen()) return;
+                         final offerReward = !offline && canOfferPadReward();
                          // Reuse the editor warmup; start now if consent became available.
                          if (offerReward) warmPadReward();
                          final watch = await showOrchidDialog<bool>(context: context,
                            builder: (dialogContext) => AlertDialog(
-                             icon: const Icon(Icons.lock_outline),
-                             title: const Text('Unlock Premium Tools'),
-                             content: Text(offerReward
-                               ? 'Unlock Pitch, Speed & EQ for $premiumHours hours by watching one ad, or subscribe in Settings. Free features remain available without watching an ad.'
-                               : 'Open Settings to view available options for unlocking Pitch, Speed & EQ. You can continue using free features.'),
+                             icon: Icon(offline ? Icons.wifi_off_rounded : Icons.lock_outline),
+                             title: Text(offline ? 'No Internet Connection' : 'Unlock Premium Tools'),
+                             content: Text(offline
+                               ? 'Connect to the internet to watch an ad and unlock Pitch, Speed & EQ.'
+                               : offerReward
+                                 ? 'Unlock Pitch, Speed & EQ for $premiumHours hours by watching one ad, or subscribe in Settings. Free features remain available without watching an ad.'
+                                 : 'Open Settings to view available options for unlocking Pitch, Speed & EQ. You can continue using free features.'),
                              actions: [
                                if (offerReward) ...[
                                  TextButton(onPressed: () => Navigator.pop(dialogContext, false),
