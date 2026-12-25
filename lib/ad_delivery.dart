@@ -82,6 +82,15 @@ class AdRequestGate {
 }
 
 class AdDelivery {
+  static const _networkChannel = MethodChannel('audioxpert/soundboard_support');
+  // A radio reconnect is not necessarily usable internet yet.
+  static Future<bool> validatedInternet() async {
+    try {
+      return await _networkChannel.invokeMethod<bool>('hasValidatedInternet')
+          .timeout(const Duration(seconds: 2)) == true;
+    } catch (_) { return false; }
+  }
+
   // SDK manages refresh of an already visible banner. These limits apply
   // only to fresh requests/reopening an editor, not SDK-managed refreshes.
   static final banner = AdRequestGate('banner', 60000, const [60000, 120000, 240000, 300000]);

@@ -399,6 +399,15 @@ class MainActivity : FlutterActivity() {
                             runOnUiThread { result.success(saved) }
                         }.start()
                     }
+                    "hasValidatedInternet" -> {
+                        val connected = try {
+                            val cm = getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+                            val caps = cm.getNetworkCapabilities(cm.activeNetwork)
+                            caps != null && caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                                caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                        } catch (_: Exception) { false }
+                        result.success(connected)
+                    }
                     "grantPremiumFallback" -> {
                         val boot = call.argument<Number>("boot")?.toInt()
                         if (boot == null) result.success(null)

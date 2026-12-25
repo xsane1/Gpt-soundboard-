@@ -152,6 +152,23 @@ class PremiumReward {
   static String? lastFailure;
   // Set only for an actual SDK load/show failure during an explicit watch.
   static bool technicalFailure = false;
+  static bool offlineFailure = false;
+  static void _offline() {
+    offlineFailure = true;
+    technicalFailure = false;
+    _failure('Internet unavailable. Reconnect and try again.', 'No validated internet');
+  }
+
+  // Only wait briefly for an explicit tap, never issue SDK requests offline.
+  static Future<bool> _awaitInternet(bool Function() allowed) async {
+    final clock = Stopwatch()..start();
+    while (allowed() && _foreground()) {
+      if (await AdDelivery.validatedInternet()) return allowed() && _foreground();
+      if (clock.elapsedMilliseconds >= 6000) return false;
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+    }
+    return false;
+  }
   static void _failure(String message, String detail) {
     lastFailure = message;
     debugPrint('[Rewarded ad] $detail');
@@ -208,9 +225,12 @@ class PremiumReward {
   static Future<void> _load(bool Function() allowed, int generation) async {
     bool valid() => generation == _generation && allowed() && _foreground();
     bool requested = false;
+    bool networkFailure = false;
     RewardedAd? candidate;
     try {
       if (!await ConsentInformation.instance.canRequestAds() || !valid()) return;
+      if (!await AdDelivery.validatedInternet()) { if (valid()) _offline(); return; }
+      if (!valid()) return;
       final remaining = await AdDelivery.reward.waitMs();
       if (!valid()) return;
       if (remaining == null || remaining > 0) {
@@ -222,8 +242,10 @@ class PremiumReward {
         return;
       }
       if (!await ConsentInformation.instance.canRequestAds() || !valid()) return;
-      if (!await AdDelivery.reward.reserve() || !valid()) return;
+      if (!await AdDelivery.validatedInternet()) { if (valid()) _offline(); return; }
+      if (!valid() || !await AdDelivery.reward.reserve() || !valid()) return;
       requested = true;
+      offlineFailure = false;
       technicalFailure = false;
       final loaded = Completer<RewardedAd?>();
       final loadClock = Stopwatch()..start();
@@ -241,7 +263,8 @@ class PremiumReward {
           onAdFailedToLoad: (error) {
             if (!loaded.isCompleted) {
               // Network-error code is excluded; native grant also requires validated internet.
-              if (_watching && valid() && error.code != 2) technicalFailure = true;
+              networkFailure = error.code == 2;
+              if (_watching && valid() && !networkFailure) technicalFailure = true;
               _logResponse(error.responseInfo, loadClock.elapsedMilliseconds, 'SDK load failed');
               _failure('Ad unavailable (${error.code}).', 'Load error ${error.domain}/${error.code}');
               loaded.complete(null);
@@ -261,7 +284,16 @@ class PremiumReward {
         }
         return null;
       });
-      if (candidate == null) { await AdDelivery.reward.failed(); return; }
+      if (candidate == null) {
+        // A disconnected radio is not a failed ad auction. Keep the
+        // already persisted 15s reservation, but do not add a 30–300s backoff.
+        if (networkFailure || !await AdDelivery.validatedInternet()) {
+          _offline();
+        } else {
+          await AdDelivery.reward.failed();
+        }
+        return;
+      }
       await AdDelivery.reward.succeeded();
       requested = false;
       if (!valid() || !await ConsentInformation.instance.canRequestAds() || !valid()) return;
@@ -272,7 +304,10 @@ class PremiumReward {
       _cacheExpiry?.cancel();
       _cacheExpiry = Timer(const Duration(minutes: 45), clear);
     } catch (_) {
-      if (requested) await AdDelivery.reward.failed();
+      if (requested) {
+        if (!await AdDelivery.validatedInternet()) _offline();
+        else await AdDelivery.reward.failed();
+      }
     } finally {
       if (candidate != null) await candidate.dispose();
     }
@@ -282,6 +317,7 @@ class PremiumReward {
       required Future<bool> Function() onEarned}) async {
     lastFailure = null;
     technicalFailure = false;
+    offlineFailure = false;
     if (!available || !canShow() || _watching || _showing || !_foreground()) {
       _failure('Ad temporarily unavailable.', 'Watch entry gate rejected');
       return false;
@@ -300,6 +336,8 @@ class PremiumReward {
       // session; long backoffs are still reported without new requests.
       final pending = _loading;
       if (pending != null) await pending;
+      if (!await _awaitInternet(valid)) { if (valid()) _offline(); return false; }
+      offlineFailure = false;
       if (!_fresh && valid() && _foreground()) {
         final wait = await AdDelivery.reward.waitMs();
         if (wait != null && wait > 0 && wait <= 30000) {
@@ -321,9 +359,13 @@ class PremiumReward {
         return false;
       }
       if (!await ConsentInformation.instance.canRequestAds() || !valid() || !_fresh || _showing || !_foreground()) return false;
+      if (!await AdDelivery.validatedInternet()) { if (valid()) _offline(); return false; }
+      if (!valid()) return false;
       if (beforeShow != null && !await beforeShow()) return false;
       if (!valid() || !_fresh || _showing || !_foreground()) return false;
       if (!await ConsentInformation.instance.canRequestAds() || !valid() || !_fresh || _showing || !_foreground()) return false;
+      if (!await AdDelivery.validatedInternet()) { if (valid()) _offline(); return false; }
+      if (!valid() || !_fresh || !_foreground()) return false;
       ad = _cached;
       _cached = null;
       _cachedAt = null;
@@ -349,7 +391,6 @@ class PremiumReward {
           _failure('Ad could not open (${error.code}).', 'Show error ${error.domain}/${error.code}');
           failedToShow = true;
           technicalFailure = !displayed && grant == null && valid();
-          unawaited(AdDelivery.reward.failed());
           if (!dismissed.isCompleted) dismissed.complete();
         },
       );
@@ -361,6 +402,10 @@ class PremiumReward {
         if (!rewardArrived.isCompleted) rewardArrived.complete();
       });
       await dismissed.future;
+      if (failedToShow) {
+        if (!await AdDelivery.validatedInternet()) _offline();
+        else await AdDelivery.reward.failed();
+      }
       // Some mediated SDKs deliver the reward just after dismissal.
       if (grant == null && !failedToShow) {
         await rewardArrived.future.timeout(const Duration(seconds: 3), onTimeout: () {});
@@ -372,7 +417,10 @@ class PremiumReward {
       return granted;
     } catch (_) {
       if (grant != null) return await grant!;
-      if (ad != null && !failedToShow) unawaited(AdDelivery.reward.failed());
+      if (ad != null && !failedToShow) {
+        if (!await AdDelivery.validatedInternet()) _offline();
+        else await AdDelivery.reward.failed();
+      }
       return false;
     } finally {
       if (!valid() || !_foreground() || displayed || grant != null) technicalFailure = false;

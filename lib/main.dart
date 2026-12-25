@@ -829,7 +829,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         }
         final wait = await PremiumReward.retryAfterMs();
         final reason = PremiumReward.lastFailure ?? 'Ad not completed or unavailable.';
-        return fail(wait != null && wait > 0
+        return fail(!PremiumReward.offlineFailure && wait != null && wait > 0
           ? '$reason Retry in ${(wait / 1000).ceil()}s.' : reason);
       }
       return true;
