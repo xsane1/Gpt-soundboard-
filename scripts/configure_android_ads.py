@@ -219,7 +219,9 @@ else:
 source += '\n\ndependencies {\n    implementation("androidx.core:core:1.17.0")\n    implementation(platform("com.google.firebase:firebase-bom:34.7.0"))\n    implementation("com.google.firebase:firebase-config")\n    implementation("com.google.android.gms:play-services-time:16.0.1")\n}\n'
 # AdMob mediation: only the two approved networks. Android SDK adapters are
 # sufficient for this Android-only app; keep the existing Flutter GMA API.
-# Pin versions tested with google_mobile_ads 9.2.0 (Unity and Liftoff).
+# Retain the existing Unity and Liftoff adapter pins with GMA 9.3.0.
+# Unity 4.22.0.0 is documented for Next-Gen 1.7.0; Liftoff 7.8.0.0
+# was tested with 1.6.0. Validate both adapters on device before rollout.
 source += """
 dependencies {
     implementation("com.unity3d.ads:unity-ads:4.22.0")

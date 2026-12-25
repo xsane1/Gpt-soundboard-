@@ -12,7 +12,7 @@ dependencies:
   file_picker: 10.3.10
   path_provider: 2.1.5
   shared_preferences: 2.5.3
-  google_mobile_ads: 9.2.0
+  google_mobile_ads: 9.3.0
   purchases_flutter: 11.0.4
   # Constrain the AdMob transitive WebView packages to its compatible baseline.
   webview_flutter: 4.14.1
