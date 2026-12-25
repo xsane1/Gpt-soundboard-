@@ -755,11 +755,12 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     });
   }
 
-  // A rewarded unlock is entered only from the explicit Settings watch
-  // button. It never opens the paid plan chooser or bypasses ad consent.
-  // Null means the user cancelled the playing-song confirmation.
-  Future<bool?> unlockPremiumReward() async {
-    if (!mounted || stopping) return false;
+  // A rewarded unlock requires an explicit Watch Ad choice in Settings or
+  // the locked pad tools dialog. It never bypasses ad consent.
+  // Null means the user cancelled the playing-song confirmation or left the editor.
+  Future<bool?> unlockPremiumReward({bool Function()? stillAllowed}) async {
+    bool entryActive() => mounted && !stopping && (stillAllowed?.call() ?? true);
+    if (!entryActive()) return null;
     if (premiumTimeValid) return true;
     if (premiumRestorePending || _premiumRestoreInFlight) {
       message('Your previous Premium access is being restored. No ad is needed.');
@@ -777,6 +778,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         if (mounted) message('Could not read the local premium timer.');
         return false;
       }
+      if (!entryActive()) return null;
       if (premiumTimeValid) return true;
       // Secure a trusted expiry anchor before showing an ad. A network
       // outage during/after the ad cannot prevent the time calculation.
@@ -784,10 +786,11 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         if (mounted) message('Premium time could not be verified. Please try again when connected.');
         return false;
       }
-      if (!mounted) return false;
+      if (!entryActive()) return null;
       if (premiumTimeValid) return true;
-      bool allowed() => mounted && editing && !stopping && !rewardTimeValid &&
-          !premiumRestorePending && rewardedEnabled && adsAllowed && !subscription.adFree;
+      bool allowed() => entryActive() && editing && !rewardTimeValid &&
+          !premiumRestorePending && !_premiumRestoreInFlight &&
+          rewardedEnabled && adsAllowed && !subscription.adFree;
       final earned = await _watchPremiumReward(allowed, showLoading: true, onEarned: () async {
         if (!await PremiumClock.sync()) return false;
         final until = PremiumClock.nowMs + Duration(hours: premiumHours).inMilliseconds;
@@ -795,7 +798,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       });
       if (!mounted) return false;
       if (premiumTimeValid) return true;
-      if (earned == null) return null;
+      if (!entryActive() || earned == null) return null;
       if (!earned) {
         final wait = await PremiumReward.retryAfterMs();
         if (mounted) message(wait != null && wait > 0
@@ -3146,6 +3149,10 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     }
 
     var openingTrim = false, openingEffects = false;
+    var loadingPadReward = false, padRewardFailed = false;
+    bool canOfferPadReward() => !premiumTimeValid && !premiumRestorePending &&
+        !_premiumRestoreInFlight && !premiumRewardBusy && rewardedEnabled &&
+        adsAllowed && !subscription.adFree && PremiumReward.available;
     // Reserve only for a free, consented editor session. A late ad response
     // or permission change must not insert space above a tapped control.
     final reserveEditorBanner = _padBannerPermission.value;
@@ -3259,23 +3266,56 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                  OrchidPanel(child: ListTile(contentPadding: const EdgeInsets.symmetric(horizontal: 12),
                    leading: Icon(premiumTimeValid ? Icons.tune : Icons.lock_outline),
                    title: const Text('Pitch, Speed & EQ'),
-                   subtitle: Text(premiumTimeValid ? (canPreview() ? 'Live adjustments · hear changes now' : 'Premium audio settings') : 'Subscribe or watch an ad in Settings'),
+                   subtitle: Text(premiumTimeValid
+                     ? (canPreview() ? 'Live adjustments · hear changes now' : 'Premium audio settings')
+                     : loadingPadReward ? 'Loading rewarded ad…'
+                     : padRewardFailed ? 'Ad unavailable or not earned · tap to retry'
+                     : 'Subscribe in Settings or watch an ad to unlock'),
                    trailing: const Icon(Icons.chevron_right),
                    onTap: () async {
+                     if (openingEffects || openingTrim) return;
                      if (!premiumTimeValid) {
-                       await showOrchidDialog<void>(context: context, builder: (dialogContext) => AlertDialog(
-                         icon: const Icon(Icons.lock_outline),
-                         title: const Text('Unlock Premium Tools'),
-                         content: Text('To use Pitch, Speed & EQ, open Settings (SET) and subscribe or choose Watch Ad & Unlock for $premiumHours hours of temporary access. You can continue using the free features without watching an ad.'),
-                         actions: [
-                           FilledButton(onPressed: () => Navigator.pop(dialogContext),
-                             child: const Text('OK')),
-                         ],
-                       ));
-                       if (context.mounted) update(() {});
-                       return;
+                       final editorRoute = ModalRoute.of(context);
+                       bool editorOpen() => mounted && context.mounted &&
+                           editorRoute?.isCurrent == true;
+                       update(() { openingEffects = true; padRewardFailed = false; });
+                       try {
+                         final offerReward = canOfferPadReward();
+                         final watch = await showOrchidDialog<bool>(context: context,
+                           builder: (dialogContext) => AlertDialog(
+                             icon: const Icon(Icons.lock_outline),
+                             title: const Text('Unlock Premium Tools'),
+                             content: Text(offerReward
+                               ? 'Watch an ad to unlock Pitch, Speed & EQ for $premiumHours hours, or subscribe in Settings (SET). You can continue using the free features without watching an ad.'
+                               : 'To use Pitch, Speed & EQ, subscribe or check rewarded ad availability in Settings (SET). You can continue using the free features without watching an ad.'),
+                             actions: [
+                               if (offerReward) ...[
+                                 TextButton(onPressed: () => Navigator.pop(dialogContext, false),
+                                   child: const Text('Not now')),
+                                 FilledButton(onPressed: () => Navigator.pop(dialogContext, true),
+                                   child: Text('Watch Ad & Unlock ${premiumHours}h')),
+                               ] else
+                                 FilledButton(onPressed: () => Navigator.pop(dialogContext, false),
+                                   child: const Text('OK')),
+                             ],
+                           ));
+                         if (watch != true || !editorOpen()) return;
+                         update(() => loadingPadReward = true);
+                         final unlocked = await unlockPremiumReward(stillAllowed: editorOpen);
+                         if (!editorOpen()) return;
+                         if (!premiumTimeValid) {
+                           if (unlocked == false) padRewardFailed = true;
+                           return;
+                         }
+                         // Continue directly to the same pad's effects editor.
+                       } finally {
+                         openingEffects = false;
+                         loadingPadReward = false;
+                         if (context.mounted) update(() {});
+                       }
                      }
-                     if (openingEffects) return;
+                     if (!context.mounted || !mounted || stopping || !premiumTimeValid ||
+                         ModalRoute.of(context)?.isCurrent != true) return;
                      update(() => openingEffects = true);
                      final preview = _EffectPreviewSession(index, stopEpoch);
                      previewEpoch = stopEpoch;
@@ -3330,7 +3370,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                     : '${trimTime(trim.startMs)} – ${trim.endMs == null ? "Original end" : trimTime(trim.endMs!)}'),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () async {
-                    if (openingTrim) return;
+                    if (openingTrim || openingEffects) return;
                     update(() => openingTrim = true);
                     try {
                       final file = pad.file;
