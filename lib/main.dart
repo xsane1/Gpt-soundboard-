@@ -3269,8 +3269,8 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                    subtitle: Text(premiumTimeValid
                      ? (canPreview() ? 'Live adjustments · hear changes now' : 'Premium audio settings')
                      : loadingPadReward ? 'Loading rewarded ad…'
-                     : padRewardFailed ? 'Ad unavailable or not earned · tap to retry'
-                     : 'Subscribe in Settings or watch an ad to unlock'),
+                     : padRewardFailed ? 'Unlock unsuccessful · Tap to retry'
+                     : 'Premium · Watch an ad or subscribe'),
                    trailing: const Icon(Icons.chevron_right),
                    onTap: () async {
                      if (openingEffects || openingTrim) return;
@@ -3286,14 +3286,14 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                              icon: const Icon(Icons.lock_outline),
                              title: const Text('Unlock Premium Tools'),
                              content: Text(offerReward
-                               ? 'Watch an ad to unlock Pitch, Speed & EQ for $premiumHours hours, or subscribe in Settings (SET). You can continue using the free features without watching an ad.'
-                               : 'To use Pitch, Speed & EQ, subscribe or check rewarded ad availability in Settings (SET). You can continue using the free features without watching an ad.'),
+                               ? 'Watch an ad for $premiumHours hours of access to Pitch, Speed & EQ, or subscribe in Settings. Free features remain available without watching an ad.'
+                               : 'Open Settings to view available options for unlocking Pitch, Speed & EQ. You can continue using free features.'),
                              actions: [
                                if (offerReward) ...[
                                  TextButton(onPressed: () => Navigator.pop(dialogContext, false),
-                                   child: const Text('Not now')),
+                                   child: const Text('Not Now')),
                                  FilledButton(onPressed: () => Navigator.pop(dialogContext, true),
-                                   child: Text('Watch Ad & Unlock ${premiumHours}h')),
+                                   child: const Text('Watch Ad & Unlock')),
                                ] else
                                  FilledButton(onPressed: () => Navigator.pop(dialogContext, false),
                                    child: const Text('OK')),
