@@ -3286,7 +3286,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                              icon: const Icon(Icons.lock_outline),
                              title: const Text('Unlock Premium Tools'),
                              content: Text(offerReward
-                               ? 'Watch an ad for $premiumHours hours of access to Pitch, Speed & EQ, or subscribe in Settings. Free features remain available without watching an ad.'
+                               ? 'Unlock Pitch, Speed & EQ for $premiumHours hours by watching one ad, or subscribe in Settings. Free features remain available without watching an ad.'
                                : 'Open Settings to view available options for unlocking Pitch, Speed & EQ. You can continue using free features.'),
                              actions: [
                                if (offerReward) ...[
