@@ -1,1 +1,1 @@
-AAB: signed release version 1.0.39 code 39; early rewarded ad loading, parallel secure time preparation, and 25-minute technical-failure courtesy access
+AAB: signed release version 1.0.40 code 40; validated internet recovery for rewarded and banners, subscription and consent retry, GMA 9.3.0, 35-second mediation initialization, 25-minute technical-failure courtesy access
