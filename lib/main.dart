@@ -939,6 +939,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       final previous = _internetConnected;
       if (previous != connected) {
         _internetConnected = connected;
+        _padBannerCache.networkChanged(connected);
         _networkEpoch++;
         _notifyAdAvailability();
         if (!connected) {
@@ -4727,7 +4728,10 @@ class _PadBannerCache extends ChangeNotifier {
   BannerAd? _banner;
   Object? _owner;
   bool Function()? _allowed;
-  bool _loaded = false, _scheduling = false, _attempted = false;
+  bool _loaded = false, _scheduling = false, _handlingFailure = false;
+  bool _online = true;
+  int _attempts = 0;
+  static const _maxAttempts = 3;
   bool _handoff = false, _retiring = false, _disposed = false, _notificationPending = false;
   int _generation = 0;
   Timer? _retry, _loadTimeout, _idle;
@@ -4760,7 +4764,7 @@ class _PadBannerCache extends ChangeNotifier {
     _allowed = allowed;
     _idle?.cancel();
     _idle = null;
-    _attempted = false;
+    _attempts = 0;
     _generation++;
     _publish();
     unawaited(_schedule());
@@ -4774,7 +4778,7 @@ class _PadBannerCache extends ChangeNotifier {
     _owner = null;
     _allowed = null;
     _generation++;
-    _attempted = false;
+    _attempts = 0;
     _retry?.cancel();
     _retry = null;
     // Do not transfer ownership until the previous AdWidget has unmounted.
@@ -4809,9 +4813,25 @@ class _PadBannerCache extends ChangeNotifier {
 
   void _invalidate() {
     _generation++;
-    _attempted = false;
+    _attempts = 0;
     _retry?.cancel();
     _retry = null;
+  }
+
+  // Called by the board's foreground connectivity monitor. An offline
+  // SDK request must not create an escalating auction-failure backoff.
+  void networkChanged(bool online) {
+    if (_disposed || _online == online) return;
+    _online = online;
+    _invalidate();
+    if (!online) {
+      // Keep an existing creative under SDK refresh control. Dispose only
+      // an unfinished request; never manually refresh a displayed banner.
+      if (!_loaded) _releaseBanner();
+    } else {
+      unawaited(_schedule());
+    }
+    _publish();
   }
 
   void lifecycleChanged(AppLifecycleState state) {
@@ -4824,7 +4844,7 @@ class _PadBannerCache extends ChangeNotifier {
         _releaseBanner();
       }
     } else {
-      _attempted = false;
+      _attempts = 0;
       unawaited(_schedule());
     }
     _publish();
@@ -4878,40 +4898,74 @@ class _PadBannerCache extends ChangeNotifier {
     }
   }
 
+  bool get _canLoad => _eligible && _online && !_handlingFailure;
+
+  void _retryLater(int milliseconds, int generation) {
+    if (!_canLoad || generation != _generation || _retry != null ||
+        _attempts >= _maxAttempts || _banner != null) return;
+    _retry = Timer(Duration(milliseconds: milliseconds), () {
+      _retry = null;
+      if (_canLoad && generation == _generation) unawaited(_schedule());
+    });
+  }
+
   Future<void> _schedule() async {
-    if (!_eligible || _banner != null || _attempted || _scheduling ||
+    if (!_canLoad || _banner != null || _attempts >= _maxAttempts || _scheduling ||
         _retry != null || _retiring || _handoff) return;
     _scheduling = true;
     final generation = _generation;
-    bool valid() => _eligible && generation == _generation && !_retiring;
+    bool valid() => _canLoad && generation == _generation && !_retiring;
     try {
       final wait = await AdDelivery.banner.waitMs();
-      if (!valid() || wait == null) return;
-      if (wait > 0) {
-        _retry = Timer(Duration(milliseconds: wait), () {
-          _retry = null;
-          if (valid()) unawaited(_schedule());
-        });
+      if (!valid()) return;
+      if (wait == null) {
+        _attempts++;
+        _retryLater(15000, generation);
         return;
       }
-      _attempted = true;
+      if (wait > 0) {
+        _retryLater(wait, generation);
+        return;
+      }
+      _attempts++;
       await _load(valid);
+      // A preflight failure (consent/SDK/network) has no SDK callback.
+      // Retry only within this visible visit and within the same budget.
+      if (valid() && _banner == null) _retryLater(15000, generation);
     } finally {
       _scheduling = false;
-      if (generation != _generation && _eligible) unawaited(_schedule());
+      if (generation != _generation && _canLoad) unawaited(_schedule());
     }
   }
 
   void _failed(BannerAd banner, Object error) {
-    if (_disposed || !identical(_banner, banner)) return;
+    if (_disposed || !identical(_banner, banner) || _handlingFailure) return;
     debugPrint('Soundboard banner load failed: $error');
     _loadTimeout?.cancel();
     _loadTimeout = null;
-    // Visible SDK-managed refresh failures keep the existing creative.
-    if (_eligible) unawaited(AdDelivery.banner.failed());
-    if (_loaded) return;
-    _releaseBanner();
-    // No new manual retry in the same editor visit.
+    _handlingFailure = true;
+    unawaited(() async {
+      try {
+        final connected = await AdDelivery.validatedInternet();
+        final networkError = error is LoadAdError && error.code == 2;
+        if (_disposed || !identical(_banner, banner)) return;
+        // Only genuine online ad errors increase the failure delay.
+        // The original 60-second reservation still applies on network errors.
+        if (_eligible && _online && connected && !networkError) {
+          await AdDelivery.banner.failed();
+        }
+        if (_disposed || !identical(_banner, banner)) return;
+        // Visible SDK-managed refresh failures retain the existing creative.
+        if (!_loaded) _releaseBanner();
+      } finally {
+        _handlingFailure = false;
+        if (!_disposed && _canLoad && _banner == null) {
+          // Wait on the persisted gate before the next SDK request.
+          // A small local delay also lets native view disposal finish.
+          _retryLater(1000, _generation);
+        }
+      }
+    }());
   }
 
   Future<void> _load(bool Function() valid) async {
@@ -4919,9 +4973,11 @@ class _PadBannerCache extends ChangeNotifier {
     bool requested = false;
     BannerAd? requestedBanner;
     try {
+      if (!await AdDelivery.validatedInternet() || !valid()) return;
       if (!await ConsentInformation.instance.canRequestAds() || !valid()) return;
       if (!await AdDelivery.initialize() || !valid()) return;
       if (!await ConsentInformation.instance.canRequestAds() || !valid()) return;
+      if (!await AdDelivery.validatedInternet() || !valid()) return;
       if (!await AdDelivery.banner.reserve() || !valid()) return;
       requested = true;
       final banner = BannerAd(
@@ -4955,7 +5011,9 @@ class _PadBannerCache extends ChangeNotifier {
       if (requestedBanner != null && identical(_banner, requestedBanner)) {
         _failed(requestedBanner, error);
       } else if (requested && requestedBanner == null && valid()) {
-        unawaited(AdDelivery.banner.failed());
+        if (await AdDelivery.validatedInternet() && valid()) {
+          await AdDelivery.banner.failed();
+        }
       }
     }
   }
