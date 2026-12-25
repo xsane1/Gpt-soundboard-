@@ -68,6 +68,13 @@ class PremiumAccessStore {
     } catch (_) { return false; }
   }
 
+  static Future<int?> grantFallback(int boot) async {
+    try {
+      return await _channel.invokeMethod<int>('grantPremiumFallback', {'boot': boot})
+          .timeout(const Duration(seconds: 5));
+    } catch (_) { return null; }
+  }
+
   static Future<bool> save(int until, int rewardCount, int boot) async {
     try {
       return await _channel.invokeMethod<bool>('savePremiumAccess', {
@@ -143,6 +150,8 @@ class PremiumReward {
   static int _generation = 0;
   static bool _showing = false, _watching = false;
   static String? lastFailure;
+  // Set only for an actual SDK load/show failure during an explicit watch.
+  static bool technicalFailure = false;
   static void _failure(String message, String detail) {
     lastFailure = message;
     debugPrint('[Rewarded ad] $detail');
@@ -215,6 +224,7 @@ class PremiumReward {
       if (!await ConsentInformation.instance.canRequestAds() || !valid()) return;
       if (!await AdDelivery.reward.reserve() || !valid()) return;
       requested = true;
+      technicalFailure = false;
       final loaded = Completer<RewardedAd?>();
       final loadClock = Stopwatch()..start();
       // Bound the entire SDK load wait, including callback failure. Dispose
@@ -230,6 +240,8 @@ class PremiumReward {
           },
           onAdFailedToLoad: (error) {
             if (!loaded.isCompleted) {
+              // Network-error code is excluded; native grant also requires validated internet.
+              if (_watching && valid() && error.code != 2) technicalFailure = true;
               _logResponse(error.responseInfo, loadClock.elapsedMilliseconds, 'SDK load failed');
               _failure('Ad unavailable (${error.code}).', 'Load error ${error.domain}/${error.code}');
               loaded.complete(null);
@@ -242,6 +254,7 @@ class PremiumReward {
         }));
       candidate = await loaded.future.timeout(const Duration(seconds: 30), onTimeout: () {
         if (!loaded.isCompleted) {
+          if (_watching && valid()) technicalFailure = true;
           _logResponse(null, loadClock.elapsedMilliseconds, 'SDK load timed out');
           _failure('Ad loading timed out.', 'SDK load exceeded 30 seconds');
           loaded.complete(null);
@@ -268,6 +281,7 @@ class PremiumReward {
   static Future<bool> watch(bool Function() canShow, {Future<bool> Function()? beforeShow,
       required Future<bool> Function() onEarned}) async {
     lastFailure = null;
+    technicalFailure = false;
     if (!available || !canShow() || _watching || _showing || !_foreground()) {
       _failure('Ad temporarily unavailable.', 'Watch entry gate rejected');
       return false;
@@ -278,6 +292,7 @@ class PremiumReward {
     RewardedAd? ad;
     Future<bool>? grant;
     bool failedToShow = false;
+    bool displayed = false;
     try {
       if (!await ConsentInformation.instance.canRequestAds()) return false;
       // Reuse any load started from the unlock dialog. A short remaining
@@ -316,19 +331,24 @@ class PremiumReward {
       _cacheExpiry?.cancel();
       _cacheExpiry = null;
       if (ad == null) return false;
+      technicalFailure = false;
       _showing = true;
       final dismissed = Completer<void>();
       final rewardArrived = Completer<void>();
       ad.fullScreenContentCallback = FullScreenContentCallback<RewardedAd>(
         onAdShowedFullScreenContent: (_) {
+          displayed = true;
+          technicalFailure = false;
           debugPrint('[Rewarded ad] Fullscreen displayed');
         },
         onAdDismissedFullScreenContent: (_) {
+          technicalFailure = false;
           if (!dismissed.isCompleted) dismissed.complete();
         },
         onAdFailedToShowFullScreenContent: (_, error) {
           _failure('Ad could not open (${error.code}).', 'Show error ${error.domain}/${error.code}');
           failedToShow = true;
+          technicalFailure = !displayed && grant == null && valid();
           unawaited(AdDelivery.reward.failed());
           if (!dismissed.isCompleted) dismissed.complete();
         },
@@ -336,6 +356,7 @@ class PremiumReward {
       // The official reward callback alone earns time. Persist immediately
       // (once), rather than relying on dismissal order or an ad click.
       await ad.show(onUserEarnedReward: (_, reward) {
+        technicalFailure = false;
         grant ??= Future<bool>.sync(onEarned).catchError((Object _) => false);
         if (!rewardArrived.isCompleted) rewardArrived.complete();
       });
@@ -354,6 +375,7 @@ class PremiumReward {
       if (ad != null && !failedToShow) unawaited(AdDelivery.reward.failed());
       return false;
     } finally {
+      if (!valid() || !_foreground() || displayed || grant != null) technicalFailure = false;
       _watching = false;
       if (ad != null) {
         _showing = false;
@@ -682,11 +704,11 @@ class _PremiumAppearanceDialogState extends State<PremiumAppearanceDialog> {
                   child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                     Row(children: [
                       Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Text('EXTEND PREMIUM ACCESS', style: TextStyle(
+                        Text(rewardCount == 0 ? 'UNLOCK FULL PREMIUM PASS' : 'EXTEND PREMIUM ACCESS', style: TextStyle(
                           color: _accent, fontSize: 11, letterSpacing: .7,
                           fontWeight: FontWeight.w800, fontStyle: FontStyle.normal)),
                         const SizedBox(height: 4),
-                        Text(limitReached ? 'Extension limit reached' : '${PremiumReward.hoursPerAd} More Hours',
+                        Text(limitReached ? 'Extension limit reached' : rewardCount == 0 ? '${PremiumReward.hoursPerAd}-Hour Pass' : '${PremiumReward.hoursPerAd} More Hours',
                           style: TextStyle(color: _accent, fontSize: 22,
                             fontWeight: FontWeight.w800, fontStyle: FontStyle.normal)),
                       ])),
@@ -695,12 +717,12 @@ class _PremiumAppearanceDialogState extends State<PremiumAppearanceDialog> {
                     ]),
                     const SizedBox(height: 7),
                     Text(limitReached ? 'All extensions used. Enjoy your remaining access. A new cycle starts after expiry.'
-                      : 'Watch an optional rewarded ad session to extend your Premium access by ${PremiumReward.hoursPerAd} hours. May include two videos.',
+                      : rewardCount == 0 ? 'Watch an optional ad to replace your complimentary pass with ${PremiumReward.hoursPerAd} hours of Premium access.' : 'Watch an optional rewarded ad session to extend your Premium access by ${PremiumReward.hoursPerAd} hours. May include two videos.',
                       style: TextStyle(color: _ink, fontSize: 13, height: 1.4,
                         fontStyle: FontStyle.normal)),
                     if (!limitReached) ...[
                       const SizedBox(height: 6),
-                      Text('${PremiumReward.maxAds - rewardCount} ${PremiumReward.maxAds - rewardCount == 1 ? 'extension' : 'extensions'} remaining · Up to ${PremiumReward.maxHours} hours per access period. Banner ads remain.',
+                      Text(rewardCount == 0 ? 'Complimentary access · Banner ads remain.' : '${PremiumReward.maxAds - rewardCount} ${PremiumReward.maxAds - rewardCount == 1 ? 'extension' : 'extensions'} remaining · Up to ${PremiumReward.maxHours} hours per access period. Banner ads remain.',
                         style: TextStyle(color: _muted, fontSize: 12,
                           height: 1.35, fontStyle: FontStyle.normal)),
                     ],
@@ -731,7 +753,7 @@ class _PremiumAppearanceDialogState extends State<PremiumAppearanceDialog> {
                               const SizedBox(width: 8),
                               const Flexible(child: Text('Loading ad…', textAlign: TextAlign.center)),
                             ])
-                          : Text(limitReached ? 'All rewards used' : 'Watch Ad & Extend Access',
+                          : Text(limitReached ? 'All rewards used' : rewardCount == 0 ? 'Watch Ad & Unlock' : 'Watch Ad & Extend Access',
                               textAlign: TextAlign.center),
                       ),
                     ),
@@ -746,7 +768,7 @@ class _PremiumAppearanceDialogState extends State<PremiumAppearanceDialog> {
                     colors: [_palette.panelAlt, _palette.panel, _palette.surface])),
                   child: Padding(padding: const EdgeInsets.all(16), child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Text(paid ? (widget.complimentary ? '● COMPLIMENTARY ACCESS' : '● SUBSCRIPTION ACTIVE') : active ? '● PREMIUM ACTIVE' : 'PREMIUM EXPIRED',
+                        Text(paid ? (widget.complimentary ? '● COMPLIMENTARY ACCESS' : '● SUBSCRIPTION ACTIVE') : active ? (rewardCount == 0 ? '● COMPLIMENTARY ACCESS' : '● PREMIUM ACTIVE') : 'PREMIUM EXPIRED',
                           style: TextStyle(color: _accent, fontSize: 10,
                             letterSpacing: 1.3, fontWeight: FontWeight.w800)),
                         const SizedBox(height: 6),

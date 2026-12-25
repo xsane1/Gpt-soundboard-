@@ -1,6 +1,8 @@
 package com.soundboardx
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.AtomicFile
@@ -18,6 +20,7 @@ import java.util.concurrent.TimeUnit
 // No adjustable wall clock, subscription server, or audio-path network call.
 internal class SoundboardPremiumAccess(private val context: Context) {
     private val record = AtomicFile(File(context.noBackupFilesDir, "premium-access-local-v1"))
+    private val fallbackCooldown = AtomicFile(File(context.noBackupFilesDir, "premium-fallback-cooldown-v1"))
     private var timeClient: Task<TrustedTimeClient>? = null
     private var anchor: Anchor? = null
 
@@ -69,7 +72,9 @@ internal class SoundboardPremiumAccess(private val context: Context) {
                 maxOf(maxRemaining, until - SystemClock.elapsedRealtime()) else maxRemaining
             val count = if (data.has("rewardCount")) {
                 val stored = data.optInt("rewardCount", -1)
-                if (stored in 1..SoundboardPremiumTimer.MAX_REWARD_ADS) stored
+                if (stored == 0 && data.optBoolean("fallback", false) &&
+                    maxRemaining in 1..SoundboardPremiumTimer.FALLBACK_MS) 0
+                else if (stored in 1..SoundboardPremiumTimer.MAX_REWARD_ADS) stored
                 else SoundboardPremiumTimer.MAX_REWARD_ADS
             } else SoundboardPremiumTimer.legacyRewardCount(data.optBoolean("extended", false), legacyRemaining)
             Snapshot(boot, until, count, data.optLong("utcUntil", 0), maxRemaining)
@@ -78,6 +83,7 @@ internal class SoundboardPremiumAccess(private val context: Context) {
 
     private fun writeRecord(value: Snapshot): Boolean {
         val bytes = JSONObject().put("until", value.until).put("rewardCount", value.rewardCount)
+            .put("fallback", value.rewardCount == 0)
             .put("extended", value.rewardCount > 1) // older test APK compatibility
             .put("boot", value.boot).put("utcUntil", value.utcUntil)
             .put("maxRemaining", value.maxRemaining).toString().toByteArray(Charsets.UTF_8)
@@ -179,6 +185,41 @@ internal class SoundboardPremiumAccess(private val context: Context) {
             if (utcUntil == 0L) return false
             writeRecord(Snapshot(boot, until, rewardCount, utcUntil, remaining))
         } catch (_: Exception) { false }
+    }
+
+    // Separate courtesy grant: never counted as a watched ad. The cooldown
+    // is saved before access so a crash cannot produce repeat grants.
+    @Synchronized
+    fun grantFallback(expectedBoot: Int): Long? {
+        return try {
+            val boot = bootCount()
+            val now = SystemClock.elapsedRealtime()
+            if (boot < 0 || boot != expectedBoot) return null
+            val network = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val caps = network.getNetworkCapabilities(network.activeNetwork) ?: return null
+            if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) ||
+                !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) return null
+            val time = anchor?.takeIf { it.boot == boot && now >= it.elapsed } ?: return null
+            val utc = time.utc + (now - time.elapsed)
+            val last = try {
+                String(fallbackCooldown.readFully(), Charsets.UTF_8).toLongOrNull() ?: return null
+            } catch (_: FileNotFoundException) { 0L }
+            if (!SoundboardPremiumTimer.fallbackEligible(utc, last)) return null
+            val saved = readRecord()
+            if (saved != null && (if (saved.boot == boot) saved.until > now else saved.utcUntil > utc)) return null
+            val until = now + SoundboardPremiumTimer.FALLBACK_MS
+            val utcUntil = SoundboardPremiumTimer.trustedExpiry(utc, now, until)
+            if (utcUntil == 0L) return null
+            val stream = fallbackCooldown.startWrite()
+            try {
+                stream.write(utc.toString().toByteArray(Charsets.UTF_8))
+                fallbackCooldown.finishWrite(stream)
+            } catch (_: Exception) {
+                fallbackCooldown.failWrite(stream)
+                return null
+            }
+            if (writeRecord(Snapshot(boot, until, 0, utcUntil, SoundboardPremiumTimer.FALLBACK_MS))) until else null
+        } catch (_: Exception) { null }
     }
 
     @Synchronized

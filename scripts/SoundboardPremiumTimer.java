@@ -4,6 +4,14 @@ package com.soundboardx;
 final class SoundboardPremiumTimer {
     static final int MAX_REWARD_ADS = 4;
     static final long REWARD_MS = 2L * 60 * 60 * 1000;
+    static final long FALLBACK_MS = 25L * 60 * 1000;
+    static final long FALLBACK_COOLDOWN_MS = 24L * 60 * 60 * 1000;
+
+    static boolean fallbackEligible(long trustedNow, long lastGrantUtc) {
+        return validUtc(trustedNow) && (lastGrantUtc == 0 ||
+                (validUtc(lastGrantUtc) && trustedNow >= lastGrantUtc &&
+                trustedNow - lastGrantUtc >= FALLBACK_COOLDOWN_MS));
+    }
     // Keep the wider legacy restore bound; only new rewards use the 8h cap.
     static final long MAX_DURATION_MS = 48L * 60 * 60 * 1000;
     private static final long MIN_EPOCH_MS = 1577836800000L; // 2020

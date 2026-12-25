@@ -52,6 +52,13 @@ public final class SoundboardPremiumTimerTest {
         long eightHourExpiry = SoundboardPremiumTimer.trustedExpiry(UTC, elapsed, deadline);
         check(SoundboardPremiumTimer.restore(eightHourExpiry, UTC + 3 * HOUR, reboot, 8 * HOUR) ==
             reboot + 5 * HOUR, "8h reward after reboot retains 5h");
+        check(SoundboardPremiumTimer.FALLBACK_MS == 25 * 60000L, "courtesy duration");
+        check(SoundboardPremiumTimer.fallbackEligible(UTC, 0), "first courtesy grant");
+        check(!SoundboardPremiumTimer.fallbackEligible(UTC + 24 * HOUR - 1, UTC), "24h cooldown");
+        check(SoundboardPremiumTimer.fallbackEligible(UTC + 24 * HOUR, UTC), "next eligible day");
+        check(!SoundboardPremiumTimer.fallbackEligible(UTC - HOUR, UTC), "backward time rejected");
+        check(!SoundboardPremiumTimer.fallbackEligible(0, 0), "trusted time required");
+        check(!SoundboardPremiumTimer.validRewardGrant(SoundboardPremiumTimer.FALLBACK_MS, 0), "courtesy is not a rewarded grant");
         System.out.println("Premium timer and four-reward cycle arithmetic tests passed.");
     }
 }

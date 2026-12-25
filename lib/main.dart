@@ -588,7 +588,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
           premiumUntil = until;
           final count = data?['rewardCount'];
           // Fail closed on malformed eligibility; preserve earned time.
-          premiumRewardCount = count is int && count >= 1 && count <= PremiumReward.maxAds
+          premiumRewardCount = count is int && count >= 0 && count <= PremiumReward.maxAds
             ? count : PremiumReward.maxAds;
           premiumRestorePending = false;
           premiumAnchorPending = data?['needsAnchor'] == true;
@@ -712,7 +712,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       int? grantedUntil;
       final earned = await _watchPremiumReward(allowed, onEarned: () async {
         if (!await PremiumClock.sync()) return false;
-        final until = math.max(previousUntil, PremiumClock.nowMs) +
+        final until = (previousCount == 0 ? PremiumClock.nowMs : math.max(previousUntil, PremiumClock.nowMs)) +
             Duration(hours: premiumHours).inMilliseconds;
         final saved = await storePremiumAccess(until, previousCount + 1);
         if (saved) grantedUntil = until;
@@ -809,6 +809,24 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       if (premiumTimeValid) return true;
       if (!entryActive() || earned == null) return null;
       if (!earned) {
+        // A separate, rate-limited courtesy pass only after a real SDK
+        // failure. No grant on skip, cancel, consent/clock/cooldown blocks.
+        if (PremiumReward.technicalFailure && allowed() &&
+            WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
+            await ConsentInformation.instance.canRequestAds() && allowed()) {
+          final until = await PremiumAccessStore.grantFallback(PremiumClock.boot);
+          if (mounted && until != null && until > PremiumClock.nowMs) {
+            setState(() {
+              premiumUntil = until;
+              premiumRewardCount = 0;
+              premiumRestorePending = false;
+              premiumAnchorPending = false;
+              premiumSession = true;
+            });
+            message('Ad unavailable. Enjoy 25 minutes of complimentary Premium access.');
+            return true;
+          }
+        }
         final wait = await PremiumReward.retryAfterMs();
         final reason = PremiumReward.lastFailure ?? 'Ad not completed or unavailable.';
         return fail(wait != null && wait > 0
@@ -1247,7 +1265,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
               color: Colors.white, size: 25)),
           const SizedBox(width: 10),
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(unlocked ? 'Temporary Premium Active' : restoring
+            Text(unlocked ? (premiumRewardCount == 0 ? 'Complimentary Premium Active' : 'Temporary Premium Active') : restoring
               ? 'Restoring Premium Access' : 'Temporary Premium',
               style: TextStyle(color: ink, fontSize: 16, fontWeight: FontWeight.w800)),
             const SizedBox(height: 3),
@@ -1259,7 +1277,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         ]),
         if (unlocked && premiumRewardCount < PremiumReward.maxAds) ...[
           const SizedBox(height: 7),
-          Text('Extend by $premiumHours hours per optional ad. ${PremiumReward.maxAds - premiumRewardCount} extensions left.',
+          Text(premiumRewardCount == 0 ? 'Watch an optional ad for a full $premiumHours-hour Premium pass.' : 'Extend by $premiumHours hours per optional ad. ${PremiumReward.maxAds - premiumRewardCount} extensions left.',
             style: TextStyle(color: muted, fontSize: 11.5)),
         ] else if (!unlocked && !restoring && !available) ...[
           const SizedBox(height: 7),

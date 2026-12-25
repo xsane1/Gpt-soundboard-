@@ -36,6 +36,12 @@ if not any(e.get(attr("name")) == "android.permission.INTERNET"
     root.insert(0, ET.Element("uses-permission", {
         attr("name"): "android.permission.INTERNET"
     }))
+# Validate internet availability before a courtesy grant (normal permission).
+if not any(e.get(attr("name")) == "android.permission.ACCESS_NETWORK_STATE"
+           for e in root.findall("uses-permission")):
+    root.insert(0, ET.Element("uses-permission", {
+        attr("name"): "android.permission.ACCESS_NETWORK_STATE"
+    }))
 # Read shared audio only for the optional All Audio picker.
 for permission_name, max_sdk in [("android.permission.READ_MEDIA_AUDIO", None),
                                  ("android.permission.READ_EXTERNAL_STORAGE", "32")]:
@@ -391,6 +397,14 @@ class MainActivity : FlutterActivity() {
                         else Thread {
                             val saved = premiumAccess.save(until, rewardCount, boot)
                             runOnUiThread { result.success(saved) }
+                        }.start()
+                    }
+                    "grantPremiumFallback" -> {
+                        val boot = call.argument<Number>("boot")?.toInt()
+                        if (boot == null) result.success(null)
+                        else Thread {
+                            val until = premiumAccess.grantFallback(boot)
+                            runOnUiThread { result.success(until) }
                         }.start()
                     }
                     "getPremiumClock" -> {
