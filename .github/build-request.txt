@@ -1,1 +1,1 @@
-AAB: signed release version 1.0.40 code 40; validated internet recovery for rewarded and banners, subscription and consent retry, GMA 9.3.0, 35-second mediation initialization, 25-minute technical-failure courtesy access
+AAB: signed release version 1.0.41 code 41; offline dialog fix, readable unlock instructions, animated direct rewarded extension in Pitch Speed EQ editor; retain v40 ad recovery fixes

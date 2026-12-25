@@ -236,7 +236,8 @@ class _PreparedPad {
 // initiate playback. Neither a completed sound nor a slider change can do so.
 class _EffectPreviewSession {
   _EffectPreviewSession(this.index, this.epoch);
-  final int index, epoch;
+  final int index;
+  int epoch;
   AudioPlayer? player;
   int? ticket;
 }
@@ -636,9 +637,10 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   // Playback is not an ad-availability gate. Confirm the user's choice
   // first, then stop sounds only once a rewarded ad is actually ready to show.
   Future<bool?> _watchPremiumReward(bool Function() allowed, {
-    required Future<bool> Function() onEarned, bool showLoading = false}) async {
+    required Future<bool> Function() onEarned, bool showLoading = false,
+    bool direct = false, VoidCallback? onAudioStopped}) async {
     if (!mounted || !allowed()) return false;
-    if (!audioIdle) {
+    if (!direct && !audioIdle) {
       final confirmed = await showOrchidDialog<bool>(
         context: context,
         builder: (dialogContext) => AlertDialog(
@@ -681,7 +683,10 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       final earned = await PremiumReward.watch(canShow, onEarned: onEarned, beforeShow: () async {
         closeLoading();
         if (!canShow()) return false;
-        if (!audioIdle) await stopAll();
+        if (!audioIdle) {
+          await stopAll();
+          if (audioIdle) onAudioStopped?.call();
+        }
         return audioIdle && canShow();
       });
       return cancelled ? null : earned;
@@ -690,7 +695,10 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     }
   }
 
-  Future<DateTime?> extendPremium() async {
+  Future<DateTime?> extendPremium({bool Function()? stillAllowed, bool direct = false,
+      VoidCallback? onAudioStopped}) async {
+    bool entryActive() => mounted && !stopping && (stillAllowed?.call() ?? true);
+    if (!entryActive()) return null;
     if (!mounted || subscription.adFree || premiumRewardBusy || _premiumRestoreInFlight ||
         !rewardTimeValid || premiumRewardCount >= PremiumReward.maxAds) return null;
     if (!rewardedEnabled || !adsAllowed || !PremiumReward.available) {
@@ -698,19 +706,24 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     }
     premiumRewardBusy = true;
     try {
-      if (!await PremiumClock.sync() || !mounted || !rewardTimeValid || premiumRewardCount >= PremiumReward.maxAds) return null;
+      if (!await AdDelivery.validatedInternet()) {
+        if (entryActive()) message('Connect to the internet to watch an ad.');
+        return null;
+      }
+      if (!entryActive() || !await PremiumClock.sync() || !entryActive() || !rewardTimeValid || premiumRewardCount >= PremiumReward.maxAds) return null;
       if (!await PremiumAccessStore.prepare(PremiumClock.boot)) {
         if (mounted) message('Premium time could not be verified. Your existing access remains.');
         return null;
       }
-      if (!mounted || !rewardTimeValid || premiumRewardCount >= PremiumReward.maxAds) return null;
+      if (!entryActive() || !rewardTimeValid || premiumRewardCount >= PremiumReward.maxAds) return null;
       final previousUntil = premiumUntil;
       final previousCount = premiumRewardCount;
-      bool allowed() => mounted && editing && !stopping && rewardTimeValid &&
+      bool allowed() => entryActive() && editing && rewardTimeValid &&
           rewardedEnabled && adsAllowed && !subscription.adFree &&
           premiumRewardCount == previousCount && previousCount < PremiumReward.maxAds && premiumUntil == previousUntil;
       int? grantedUntil;
-      final earned = await _watchPremiumReward(allowed, onEarned: () async {
+      final earned = await _watchPremiumReward(allowed, showLoading: direct, direct: direct,
+          onAudioStopped: onAudioStopped, onEarned: () async {
         if (!await PremiumClock.sync()) return false;
         final until = (previousCount == 0 ? PremiumClock.nowMs : math.max(previousUntil, PremiumClock.nowMs)) +
             Duration(hours: premiumHours).inMilliseconds;
@@ -3538,9 +3551,39 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                        await _beginEffectPreview(preview);
                        if (!context.mounted || !premiumTimeValid) return;
                        final value = await showOrchidDialog<PadEffects>(context: context,
-                         builder: (_) => PadEffectsDialog(initial: beforeDialog, live: canPreview(),
-                           onChanged: schedulePreview,
-                           onRestart: (target) => restartPreview(preview, target)));
+                         builder: (effectsContext) {
+                           bool effectsOpen() => mounted && effectsContext.mounted &&
+                               ModalRoute.of(effectsContext)?.isCurrent == true;
+                           bool canExtend() => rewardTimeValid && !subscription.adFree &&
+                               premiumRewardCount < PremiumReward.maxAds;
+                           Future<DateTime?> extendHere() async {
+                             if (!effectsOpen() || !canExtend()) return null;
+                             int? stoppedEpoch;
+                             try {
+                               return await extendPremium(stillAllowed: effectsOpen, direct: true,
+                                 onAudioStopped: () => stoppedEpoch = stopEpoch);
+                             } finally {
+                               // stopAll invalidates the live preview. Re-arm only the
+                               // still-open editor, without restarting any sound or
+                               // touching the dialog's unsaved pitch/speed/EQ draft.
+                               if (effectsOpen() && stoppedEpoch != null &&
+                                   stopEpoch == stoppedEpoch && premiumTimeValid && !stopping) {
+                                 preview.epoch = stopEpoch;
+                                 preview.player = null;
+                                 preview.ticket = null;
+                                 previewEpoch = stopEpoch;
+                                 previewPlayer = null;
+                                 previewTicket = null;
+                                 lastPreview = null;
+                                 pendingEffects = null;
+                                 _effectPreviewSession = preview;
+                               }
+                             }
+                           }
+                           return PadEffectsDialog(initial: beforeDialog, live: canPreview(),
+                             onChanged: schedulePreview, canExtend: canExtend, onExtend: extendHere,
+                             onRestart: (target) => restartPreview(preview, target));
+                         });
                        // Closing can race an expensive preparation/seek. Revoke
                        // further play requests before waiting on the queue.
                        if (identical(_effectPreviewSession, preview)) _effectPreviewSession = null;

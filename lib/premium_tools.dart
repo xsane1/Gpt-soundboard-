@@ -912,7 +912,9 @@ class _PremiumAppearanceDialogState extends State<PremiumAppearanceDialog> {
 
 class PadEffectsDialog extends StatefulWidget {
   const PadEffectsDialog({super.key, required this.initial, this.onChanged,
-    this.live = false, this.onRestart});
+    this.live = false, this.onRestart, this.canExtend, this.onExtend});
+  final bool Function()? canExtend;
+  final Future<DateTime?> Function()? onExtend;
   final PadEffects initial;
   final ValueChanged<PadEffects>? onChanged;
   final Future<void> Function(PadEffects)? onRestart;
@@ -934,9 +936,15 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
   }
 
   void _changeBand(int band, double value) => changeEffects(() => gains[band] = value);
-  bool restarting = false;
+  bool restarting = false, extending = false;
+  Future<DateTime?> _extendAccess() async {
+    if (restarting || extending || widget.onExtend == null || !(widget.canExtend?.call() ?? false)) return null;
+    setState(() => extending = true);
+    try { return await widget.onExtend!(); }
+    finally { if (mounted) setState(() => extending = false); }
+  }
   Future<void> restart() async {
-    if (restarting || widget.onRestart == null) return;
+    if (restarting || extending || widget.onRestart == null) return;
     final draft = current;
     setState(() => restarting = true);
     try {
@@ -949,7 +957,7 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
     }
   }
   void changeEffects(VoidCallback change) {
-    if (restarting) return;
+    if (restarting || extending) return;
     setState(change);
     widget.onChanged?.call(current);
   }
@@ -1029,7 +1037,7 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
         child: Slider(
           value: value, min: min, max: max, divisions: divisions,
           semanticFormatterCallback: (v) => '$name, ${_formatted(v, unit)}',
-          onChanged: restarting ? null : change,
+          onChanged: restarting || extending ? null : change,
         ),
       ),
       Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
@@ -1051,7 +1059,7 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
         padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
         shape: OrchidCopperShape(borderRadius: BorderRadius.circular(11)),
       ),
-      onPressed: restarting ? null : restart,
+      onPressed: restarting || extending ? null : restart,
       child: Row(children: [
         Container(
           width: 34, height: 34,
@@ -1133,7 +1141,7 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
                         child: Slider(
                           value: value, min: min, max: max, divisions: divisions,
                           semanticFormatterCallback: (v) => '$label, ${_formatted(v, unit)}',
-                          onChanged: restarting ? null : change,
+                          onChanged: restarting || extending ? null : change,
                         ),
                       ),
                     ),
@@ -1204,7 +1212,7 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
                 value: value, min: -9, max: 9,
                 semanticFormatterCallback: (v) => '${_bandName(band)}, ${_formatted(v, 'dB')}',
                 // Keep half-dB steps without animating between discrete ticks.
-                onChanged: restarting ? null : (v) {
+                onChanged: restarting || extending ? null : (v) {
                   final next = (v * 2).round() / 2;
                   if (next != gains[band]) _changeBand(band, next);
                 },
@@ -1245,7 +1253,7 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
 
   Widget _preset(String name, IconData icon, VoidCallback action) =>
     OutlinedButton.icon(
-      onPressed: restarting ? null : () => changeEffects(action),
+      onPressed: restarting || extending ? null : () => changeEffects(action),
       style: OutlinedButton.styleFrom(
         foregroundColor: _accent, disabledForegroundColor: _accent,
         backgroundColor: _surface, disabledBackgroundColor: _surface,
@@ -1317,6 +1325,9 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
                   style: _type(22, weight: FontWeight.w800, height: 1.1))),
               ]),
               const SizedBox(height: 13),
+              if (widget.canExtend != null && widget.onExtend != null)
+                _EffectsExtensionStrip(eligible: widget.canExtend!, onExtend: _extendAccess,
+                  blocked: restarting),
               Flexible(child: SingleChildScrollView(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                   if (widget.onRestart != null) ...[
@@ -1351,6 +1362,145 @@ class _PadEffectsDialogState extends State<PadEffectsDialog> {
         ),
       )),
   );
+}
+
+// A single subtle teal sweep, limited to the extension button background.
+// No ad request is made by the animation or by opening the effects editor.
+class _EffectsExtensionStrip extends StatefulWidget {
+  const _EffectsExtensionStrip({required this.eligible, required this.onExtend, required this.blocked});
+  final bool Function() eligible;
+  final Future<DateTime?> Function() onExtend;
+  final bool blocked;
+  @override State<_EffectsExtensionStrip> createState() => _EffectsExtensionStripState();
+}
+class _EffectsExtensionStripState extends State<_EffectsExtensionStrip>
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+  late final AnimationController _sweep = AnimationController(vsync: this,
+    duration: const Duration(seconds: 5));
+  Timer? _poll;
+  bool _visible = false, _busy = false, _routeVisible = false, _foreground = true;
+  String? _feedback;
+  @override void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _visible = widget.eligible();
+    final state = WidgetsBinding.instance.lifecycleState;
+    _foreground = state == null || state == AppLifecycleState.resumed;
+    _poll = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted || !_foreground || _busy) return;
+      final next = widget.eligible();
+      if (next != _visible) {
+        setState(() => _visible = next);
+        _syncAnimation();
+      }
+    });
+  }
+  @override void didChangeDependencies() {
+    super.didChangeDependencies();
+    _routeVisible = TickerMode.of(context) && (ModalRoute.of(context)?.isCurrent ?? true) &&
+        !MediaQuery.of(context).disableAnimations;
+    _syncAnimation();
+  }
+  @override void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    _syncAnimation();
+  }
+  void _syncAnimation() {
+    if (_visible && !_busy && _foreground && _routeVisible) {
+      if (!_sweep.isAnimating) _sweep.repeat();
+    } else if (_sweep.isAnimating) {
+      _sweep.stop();
+    }
+  }
+  Future<void> _tap() async {
+    if (_busy || widget.blocked || !widget.eligible()) return;
+    setState(() { _busy = true; _feedback = null; });
+    _syncAnimation();
+    DateTime? result;
+    try {
+      if (!await AdDelivery.validatedInternet()) {
+        if (mounted) _feedback = 'Connect to the internet to watch an ad.';
+        return;
+      }
+      if (!mounted || !widget.eligible() || ModalRoute.of(context)?.isCurrent != true) return;
+      result = await widget.onExtend();
+      if (mounted) _feedback = result != null ? 'Premium extended.' :
+          'Extension not completed. Existing access remains.';
+    } catch (_) {
+      if (mounted) _feedback = 'Extension unavailable. Existing access remains.';
+    } finally {
+      if (mounted) {
+        setState(() { _busy = false; _visible = widget.eligible(); });
+        _syncAnimation();
+      }
+    }
+  }
+  @override void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _poll?.cancel();
+    _sweep.dispose();
+    super.dispose();
+  }
+  @override Widget build(BuildContext context) {
+    if (!_visible && !_busy) return const SizedBox.shrink();
+    const teal = Color(0xff8edbc5);
+    return Padding(padding: const EdgeInsets.only(bottom: 10), child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Material(color: const Color(0xff193632), borderRadius: BorderRadius.circular(10),
+          clipBehavior: Clip.antiAlias, child: Stack(children: [
+            Positioned.fill(child: IgnorePointer(child: RepaintBoundary(
+              child: CustomPaint(painter: _EffectsExtensionSweep(_sweep))))),
+            InkWell(onTap: _busy || widget.blocked ? null : _tap,
+              child: Container(
+                constraints: const BoxConstraints(minHeight: 54),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+                decoration: BoxDecoration(borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: const Color(0xff427b6e))),
+                child: Row(children: [
+                  if (_busy)
+                    const SizedBox(width: 21, height: 21, child: CircularProgressIndicator(
+                      strokeWidth: 2, color: teal))
+                  else const Icon(Icons.timer_outlined, size: 22, color: teal),
+                  const SizedBox(width: 9),
+                  const Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Need more time?', style: TextStyle(fontFamily: 'Roboto',
+                        fontStyle: FontStyle.normal, fontSize: 13, fontWeight: FontWeight.w600,
+                        color: Color(0xffa9e9d7), height: 1.2)),
+                      SizedBox(height: 3),
+                      Text('Extend by 2h per ad in Settings · Up to 8h',
+                        style: TextStyle(fontFamily: 'Roboto', fontStyle: FontStyle.normal,
+                          fontSize: 11, color: Color(0xffc0dcd4), height: 1.35)),
+                    ])),
+                  const SizedBox(width: 4),
+                  const Icon(Icons.chevron_right_rounded, size: 21, color: teal),
+                ]))),
+          ])),
+        if (_busy || _feedback != null)
+          Padding(padding: const EdgeInsets.only(top: 5, left: 2, right: 2),
+            child: Text(_busy ? 'Loading rewarded ad…' : _feedback!,
+              style: const TextStyle(fontFamily: 'Roboto', fontSize: 11,
+                fontStyle: FontStyle.normal, color: Color(0xffc0dcd4)))),
+      ]));
+  }
+}
+class _EffectsExtensionSweep extends CustomPainter {
+  _EffectsExtensionSweep(this.sweep) : super(repaint: sweep);
+  final Animation<double> sweep;
+  @override void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final rect = Offset.zero & size;
+    final phase = ((sweep.value - .15) / .55).clamp(0.0, 1.0).toDouble();
+    final center = size.width * (-.6 + 2.2 * Curves.easeInOut.transform(phase));
+    final reflection = Rect.fromLTWH(center - size.width * .35, 0,
+      size.width * .7, size.height);
+    final shader = const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
+      colors: [Color(0x007df0c7), Color(0x097df0c7), Color(0x247df0c7),
+        Color(0x097df0c7), Color(0x007df0c7)],
+      stops: [0, .28, .5, .72, 1]).createShader(reflection);
+    canvas.drawRect(rect, Paint()..shader = shader);
+  }
+  @override bool shouldRepaint(covariant _EffectsExtensionSweep oldDelegate) => oldDelegate.sweep != sweep;
 }
 
 // Painted as a horizontal slider thumb, then rotated with the native
