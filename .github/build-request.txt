@@ -1,1 +1,1 @@
-AAB: 2026-12-25 signed release version 1.0.38 code 38; direct rewarded unlock from pad effects with clarified one-ad reward copy
+AAB: signed release version 1.0.39 code 39; early rewarded ad loading, parallel secure time preparation, and 25-minute technical-failure courtesy access
