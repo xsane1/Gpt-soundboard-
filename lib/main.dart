@@ -663,7 +663,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       messenger.removeCurrentSnackBar();
       final notice = messenger.showSnackBar(SnackBar(
         content: const Text('Loading rewarded ad…'),
-        duration: const Duration(seconds: 55),
+        duration: const Duration(seconds: 85),
         action: SnackBarAction(label: 'Cancel', onPressed: () => cancelled = true),
       ));
       loading = notice;
@@ -3278,6 +3278,15 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                        update(() { openingEffects = true; padRewardFailure = null; });
                        try {
                          final offerReward = canOfferPadReward();
+                         // Warm only after the user enters this gated tool. The
+                         // ad is never shown before the explicit Watch Ad choice.
+                         if (offerReward) {
+                           unawaited(PremiumReward.preload(() => mounted &&
+                             context.mounted && editorRoute?.isActive == true &&
+                             openingEffects && !stopping && !premiumTimeValid &&
+                             !premiumRestorePending && !_premiumRestoreInFlight &&
+                             rewardedEnabled && adsAllowed && !subscription.adFree));
+                         }
                          final watch = await showOrchidDialog<bool>(context: context,
                            builder: (dialogContext) => AlertDialog(
                              icon: const Icon(Icons.lock_outline),

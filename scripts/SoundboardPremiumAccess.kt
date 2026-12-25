@@ -27,6 +27,16 @@ internal class SoundboardPremiumAccess(private val context: Context) {
 
     private fun bootCount(): Int = Settings.Global.getInt(context.contentResolver, "boot_count", -1)
 
+    // Start the Google time client without waiting for a signal during the
+    // initial native read. First-time unlocks can reuse this in-flight client.
+    private fun warmTimeClient() {
+        try {
+            if (timeClient == null || timeClient?.let { it.isComplete && !it.isSuccessful } == true) {
+                timeClient = TrustedTime.createClient(context.applicationContext)
+            }
+        } catch (_: Exception) { /* preflight will retry */ }
+    }
+
     // Called only from a background MethodChannel worker, on reward preflight,
     // legacy migration or actual reboot recovery. No client wall-clock fallback.
     private fun trustedAnchor(boot: Int): Anchor? {
@@ -94,7 +104,10 @@ internal class SoundboardPremiumAccess(private val context: Context) {
     @Synchronized
     fun read(): Map<String, Any> {
         return try {
-            val saved = readRecord() ?: return none()
+            val saved = readRecord() ?: run {
+                warmTimeClient()
+                return none()
+            }
             val boot = bootCount()
             if (boot < 0) return pending()
             val now = SystemClock.elapsedRealtime()

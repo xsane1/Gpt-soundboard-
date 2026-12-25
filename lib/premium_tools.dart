@@ -215,6 +215,7 @@ class PremiumReward {
           onAdLoaded: (value) {
             if (loaded.isCompleted) { unawaited(value.dispose()); }
             else {
+              debugPrint('[Rewarded ad] SDK load succeeded');
               loaded.complete(value);
             }
           },
@@ -268,8 +269,27 @@ class PremiumReward {
     bool failedToShow = false;
     try {
       if (!await ConsentInformation.instance.canRequestAds()) return false;
-      // Never bypass the failure cooldown, even after another explicit tap.
-      await preload(valid);
+      // Reuse any load started from the unlock dialog. A short remaining
+      // cooldown is awaited only during this explicit, cancellable watch
+      // session; long backoffs are still reported without new requests.
+      final pending = _loading;
+      if (pending != null) await pending;
+      if (!_fresh && valid() && _foreground()) {
+        final wait = await AdDelivery.reward.waitMs();
+        if (wait != null && wait > 0 && wait <= 30000) {
+          final deadline = Stopwatch()..start();
+          while (deadline.elapsedMilliseconds < wait) {
+            if (!valid() || !_foreground()) return false;
+            await Future<void>.delayed(Duration(milliseconds:
+              math.min(250, wait - deadline.elapsedMilliseconds).clamp(1, 250).toInt()));
+          }
+          if (!valid() || !_foreground()) return false;
+        }
+        if (valid() && _foreground()) {
+          lastFailure = null;
+          await preload(valid);
+        }
+      }
       if (!_fresh || _showing || !valid() || !_foreground()) {
         if (lastFailure == null) _failure('Ad not ready. Please try again.', 'No fresh ad or session cancelled');
         return false;
@@ -289,6 +309,9 @@ class PremiumReward {
       final dismissed = Completer<void>();
       final rewardArrived = Completer<void>();
       ad.fullScreenContentCallback = FullScreenContentCallback<RewardedAd>(
+        onAdShowedFullScreenContent: (_) {
+          debugPrint('[Rewarded ad] Fullscreen displayed');
+        },
         onAdDismissedFullScreenContent: (_) {
           if (!dismissed.isCompleted) dismissed.complete();
         },
