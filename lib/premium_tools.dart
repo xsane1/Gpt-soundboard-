@@ -152,6 +152,14 @@ class PremiumReward {
     if (!_showing) _watchGeneration++;
   }
   static bool _foreground() => WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+  static void _logResponse(ResponseInfo? info, int elapsedMs, String outcome) {
+    debugPrint('[Rewarded ad] $outcome in ${elapsedMs}ms');
+    if (info == null) return;
+    for (final adapter in info.adapterResponses ?? const <AdapterResponseInfo>[]) {
+      debugPrint('[Rewarded mediation] ${adapter.adapterClassName}: '
+          '${adapter.latencyMillis}ms, code=${adapter.adError?.code ?? "none"}');
+    }
+  }
 
   static void clear() {
     _generation++;
@@ -208,6 +216,7 @@ class PremiumReward {
       if (!await AdDelivery.reward.reserve() || !valid()) return;
       requested = true;
       final loaded = Completer<RewardedAd?>();
+      final loadClock = Stopwatch()..start();
       // Bound the entire SDK load wait, including callback failure. Dispose
       // late completions rather than letting a timed-out request show an ad.
       unawaited(RewardedAd.load(adUnitId: id, request: const AdRequest(),
@@ -215,12 +224,13 @@ class PremiumReward {
           onAdLoaded: (value) {
             if (loaded.isCompleted) { unawaited(value.dispose()); }
             else {
-              debugPrint('[Rewarded ad] SDK load succeeded');
+              _logResponse(value.responseInfo, loadClock.elapsedMilliseconds, 'SDK load succeeded');
               loaded.complete(value);
             }
           },
           onAdFailedToLoad: (error) {
             if (!loaded.isCompleted) {
+              _logResponse(error.responseInfo, loadClock.elapsedMilliseconds, 'SDK load failed');
               _failure('Ad unavailable (${error.code}).', 'Load error ${error.domain}/${error.code}');
               loaded.complete(null);
             }
@@ -232,6 +242,7 @@ class PremiumReward {
         }));
       candidate = await loaded.future.timeout(const Duration(seconds: 30), onTimeout: () {
         if (!loaded.isCompleted) {
+          _logResponse(null, loadClock.elapsedMilliseconds, 'SDK load timed out');
           _failure('Ad loading timed out.', 'SDK load exceeded 30 seconds');
           loaded.complete(null);
         }

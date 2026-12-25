@@ -758,7 +758,8 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   // A rewarded unlock requires an explicit Watch Ad choice in Settings or
   // the locked pad tools dialog. It never bypasses ad consent.
   // Null means the user cancelled the playing-song confirmation or left the editor.
-  Future<bool?> unlockPremiumReward({bool Function()? stillAllowed, void Function(String)? onFailure}) async {
+  Future<bool?> unlockPremiumReward({bool Function()? stillAllowed,
+      void Function(String)? onFailure, Future<int?>? preparedTime}) async {
     bool fail(String text) {
       debugPrint('[Rewarded unlock] $text');
       onFailure?.call(text);
@@ -787,7 +788,11 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       if (premiumTimeValid) return true;
       // Secure a trusted expiry anchor before showing an ad. A network
       // outage during/after the ad cannot prevent the time calculation.
-      if (!await PremiumAccessStore.prepare(PremiumClock.boot)) {
+      final warmedBoot = preparedTime == null ? null : await preparedTime;
+      if (!entryActive()) return null;
+      if (premiumTimeValid) return true;
+      if (warmedBoot != PremiumClock.boot &&
+          !await PremiumAccessStore.prepare(PremiumClock.boot)) {
         return fail('Premium time unavailable. Check your connection and retry.');
       }
       if (!entryActive()) return null;
@@ -3151,6 +3156,31 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     bool canOfferPadReward() => !premiumTimeValid && !premiumRestorePending &&
         !_premiumRestoreInFlight && !premiumRewardBusy && rewardedEnabled &&
         adsAllowed && !subscription.adFree && PremiumReward.available;
+    // One warm session per populated pad editor. Loading and secure
+    // time preparation run in parallel; never show without consent and tap.
+    bool rewardEditorOpen = true;
+    Future<int?>? preparedRewardTime;
+    bool canWarmPadReward() => rewardEditorOpen && mounted && editing &&
+        !stopping && pad.file != null && !premiumTimeValid &&
+        !premiumRestorePending && !_premiumRestoreInFlight &&
+        rewardedEnabled && adsAllowed && !subscription.adFree &&
+        PremiumReward.available;
+    Future<int?> preparePadRewardTime() async {
+      try {
+        if (!canWarmPadReward() || !await PremiumClock.sync() ||
+            !canWarmPadReward()) return null;
+        final boot = PremiumClock.boot;
+        return await PremiumAccessStore.prepare(boot) &&
+            PremiumClock.boot == boot ? boot : null;
+      } catch (_) { return null; }
+    }
+    void warmPadReward() {
+      if (!canWarmPadReward() ||
+          WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
+      preparedRewardTime ??= preparePadRewardTime();
+      unawaited(PremiumReward.preload(canWarmPadReward));
+    }
+    warmPadReward();
     // Reserve only for a free, consented editor session. A late ad response
     // or permission change must not insert space above a tapped control.
     final reserveEditorBanner = _padBannerPermission.value;
@@ -3278,15 +3308,8 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                        update(() { openingEffects = true; padRewardFailure = null; });
                        try {
                          final offerReward = canOfferPadReward();
-                         // Warm only after the user enters this gated tool. The
-                         // ad is never shown before the explicit Watch Ad choice.
-                         if (offerReward) {
-                           unawaited(PremiumReward.preload(() => mounted &&
-                             context.mounted && editorRoute?.isActive == true &&
-                             openingEffects && !stopping && !premiumTimeValid &&
-                             !premiumRestorePending && !_premiumRestoreInFlight &&
-                             rewardedEnabled && adsAllowed && !subscription.adFree));
-                         }
+                         // Reuse the editor warmup; start now if consent became available.
+                         if (offerReward) warmPadReward();
                          final watch = await showOrchidDialog<bool>(context: context,
                            builder: (dialogContext) => AlertDialog(
                              icon: const Icon(Icons.lock_outline),
@@ -3308,7 +3331,8 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                          if (watch != true || !editorOpen()) return;
                          update(() => loadingPadReward = true);
                          final unlocked = await unlockPremiumReward(stillAllowed: editorOpen,
-                            onFailure: (reason) => padRewardFailure = reason);
+                            onFailure: (reason) => padRewardFailure = reason,
+                            preparedTime: preparedRewardTime);
                          if (!editorOpen()) return;
                          if (!premiumTimeValid) {
                            if (unlocked == false) padRewardFailure ??= 'Ad unavailable. Tap to retry.';
@@ -3427,6 +3451,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     } catch (_) {
       if (mounted) message('Could not open pad settings.');
     }
+    rewardEditorOpen = false;
     final name = controller.text.trim();
     controller.dispose();
     pendingEffects = null;
