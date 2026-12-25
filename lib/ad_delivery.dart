@@ -103,7 +103,8 @@ class AdDelivery {
     try {
       if (!await ConsentInformation.instance.canRequestAds()) return false;
       final task = _initialization ??= MobileAds.instance.initialize();
-      await task.timeout(const Duration(seconds: 10));
+      // Mediation initialization may take up to 30 seconds; leave callback margin.
+      await task.timeout(const Duration(seconds: 35));
       return true;
     } on TimeoutException {
       // The SDK may still finish; don't restart initialization in parallel.
