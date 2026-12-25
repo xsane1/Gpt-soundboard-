@@ -64,7 +64,7 @@ class PremiumAccessStore {
   static Future<bool> prepare(int boot) async {
     try {
       return await _channel.invokeMethod<bool>('preparePremiumTime', {'boot': boot})
-          .timeout(const Duration(seconds: 6)) == true;
+          .timeout(const Duration(seconds: 9)) == true;
     } catch (_) { return false; }
   }
 
@@ -142,6 +142,11 @@ class PremiumReward {
   static Future<void>? _loading;
   static int _generation = 0;
   static bool _showing = false, _watching = false;
+  static String? lastFailure;
+  static void _failure(String message, String detail) {
+    lastFailure = message;
+    debugPrint('[Rewarded ad] $detail');
+  }
   static int _watchGeneration = 0;
   static void cancelPendingShow() {
     if (!_showing) _watchGeneration++;
@@ -189,8 +194,16 @@ class PremiumReward {
     RewardedAd? candidate;
     try {
       if (!await ConsentInformation.instance.canRequestAds() || !valid()) return;
-      if ((await AdDelivery.reward.waitMs()) != 0 || !valid()) return;
-      if (!await AdDelivery.initialize() || !valid()) return;
+      final remaining = await AdDelivery.reward.waitMs();
+      if (!valid()) return;
+      if (remaining == null || remaining > 0) {
+        _failure('Ad temporarily unavailable.', remaining == null ? 'Request budget clock unavailable' : 'Request cooldown: ${remaining}ms');
+        return;
+      }
+      if (!await AdDelivery.initialize() || !valid()) {
+        _failure('Ad service not ready. Please try again.', 'SDK initialization unavailable or cancelled');
+        return;
+      }
       if (!await ConsentInformation.instance.canRequestAds() || !valid()) return;
       if (!await AdDelivery.reward.reserve() || !valid()) return;
       requested = true;
@@ -207,6 +220,7 @@ class PremiumReward {
           },
           onAdFailedToLoad: (error) {
             if (!loaded.isCompleted) {
+              _failure('Ad unavailable (${error.code}).', 'Load error ${error.domain}/${error.code}');
               loaded.complete(null);
             }
           },
@@ -215,8 +229,9 @@ class PremiumReward {
             loaded.complete(null);
           }
         }));
-      candidate = await loaded.future.timeout(const Duration(seconds: 15), onTimeout: () {
+      candidate = await loaded.future.timeout(const Duration(seconds: 30), onTimeout: () {
         if (!loaded.isCompleted) {
+          _failure('Ad loading timed out.', 'SDK load exceeded 30 seconds');
           loaded.complete(null);
         }
         return null;
@@ -240,7 +255,11 @@ class PremiumReward {
 
   static Future<bool> watch(bool Function() canShow, {Future<bool> Function()? beforeShow,
       required Future<bool> Function() onEarned}) async {
-    if (!available || !canShow() || _watching || _showing || !_foreground()) return false;
+    lastFailure = null;
+    if (!available || !canShow() || _watching || _showing || !_foreground()) {
+      _failure('Ad temporarily unavailable.', 'Watch entry gate rejected');
+      return false;
+    }
     _watching = true;
     final generation = ++_watchGeneration;
     bool valid() => generation == _watchGeneration && canShow();
@@ -251,7 +270,10 @@ class PremiumReward {
       if (!await ConsentInformation.instance.canRequestAds()) return false;
       // Never bypass the failure cooldown, even after another explicit tap.
       await preload(valid);
-      if (!_fresh || _showing || !valid() || !_foreground()) return false;
+      if (!_fresh || _showing || !valid() || !_foreground()) {
+        if (lastFailure == null) _failure('Ad not ready. Please try again.', 'No fresh ad or session cancelled');
+        return false;
+      }
       if (!await ConsentInformation.instance.canRequestAds() || !valid() || !_fresh || _showing || !_foreground()) return false;
       if (beforeShow != null && !await beforeShow()) return false;
       if (!valid() || !_fresh || _showing || !_foreground()) return false;
@@ -271,6 +293,7 @@ class PremiumReward {
           if (!dismissed.isCompleted) dismissed.complete();
         },
         onAdFailedToShowFullScreenContent: (_, error) {
+          _failure('Ad could not open (${error.code}).', 'Show error ${error.domain}/${error.code}');
           failedToShow = true;
           unawaited(AdDelivery.reward.failed());
           if (!dismissed.isCompleted) dismissed.complete();
@@ -287,7 +310,11 @@ class PremiumReward {
       if (grant == null && !failedToShow) {
         await rewardArrived.future.timeout(const Duration(seconds: 3), onTimeout: () {});
       }
-      return await (grant ?? Future<bool>.value(false));
+      final granted = await (grant ?? Future<bool>.value(false));
+      if (!granted && lastFailure == null) {
+        _failure(grant == null ? 'Ad not completed.' : 'Premium reward could not be saved.', grant == null ? 'Reward callback missing' : 'Reward persistence rejected');
+      }
+      return granted;
     } catch (_) {
       if (grant != null) return await grant!;
       if (ad != null && !failedToShow) unawaited(AdDelivery.reward.failed());

@@ -33,15 +33,15 @@ internal class SoundboardPremiumAccess(private val context: Context) {
         return try {
             val task = timeClient?.takeUnless { it.isComplete && !it.isSuccessful }
                 ?: TrustedTime.createClient(context.applicationContext).also { timeClient = it }
-            val client = Tasks.await(task, 1500, TimeUnit.MILLISECONDS)
-            repeat(5) { attempt ->
+            val client = Tasks.await(task, 3000, TimeUnit.MILLISECONDS)
+            repeat(9) { attempt ->
                 val utc = client.computeCurrentUnixEpochMillis()
                 if (utc != null && SoundboardPremiumTimer.validUtc(utc)) {
                     val elapsed = SystemClock.elapsedRealtime()
                     if (bootCount() != boot) return null
                     return Anchor(boot, elapsed, utc)
                 }
-                if (attempt < 4) Thread.sleep(250)
+                if (attempt < 8) Thread.sleep(250)
             }
             null
         } catch (_: Exception) { null }

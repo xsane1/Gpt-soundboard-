@@ -663,7 +663,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       messenger.removeCurrentSnackBar();
       final notice = messenger.showSnackBar(SnackBar(
         content: const Text('Loading rewarded ad…'),
-        duration: const Duration(seconds: 35),
+        duration: const Duration(seconds: 55),
         action: SnackBarAction(label: 'Cancel', onPressed: () => cancelled = true),
       ));
       loading = notice;
@@ -758,7 +758,13 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   // A rewarded unlock requires an explicit Watch Ad choice in Settings or
   // the locked pad tools dialog. It never bypasses ad consent.
   // Null means the user cancelled the playing-song confirmation or left the editor.
-  Future<bool?> unlockPremiumReward({bool Function()? stillAllowed}) async {
+  Future<bool?> unlockPremiumReward({bool Function()? stillAllowed, void Function(String)? onFailure}) async {
+    bool fail(String text) {
+      debugPrint('[Rewarded unlock] $text');
+      onFailure?.call(text);
+      if (mounted) message(text);
+      return false;
+    }
     bool entryActive() => mounted && !stopping && (stillAllowed?.call() ?? true);
     if (!entryActive()) return null;
     if (premiumTimeValid) return true;
@@ -775,16 +781,14 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     premiumRewardBusy = true;
     try {
       if (!await PremiumClock.sync() || !mounted) {
-        if (mounted) message('Could not read the local premium timer.');
-        return false;
+        return fail('Could not verify Premium time. Please try again.');
       }
       if (!entryActive()) return null;
       if (premiumTimeValid) return true;
       // Secure a trusted expiry anchor before showing an ad. A network
       // outage during/after the ad cannot prevent the time calculation.
       if (!await PremiumAccessStore.prepare(PremiumClock.boot)) {
-        if (mounted) message('Premium time could not be verified. Please try again when connected.');
-        return false;
+        return fail('Premium time unavailable. Check your connection and retry.');
       }
       if (!entryActive()) return null;
       if (premiumTimeValid) return true;
@@ -801,10 +805,9 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       if (!entryActive() || earned == null) return null;
       if (!earned) {
         final wait = await PremiumReward.retryAfterMs();
-        if (mounted) message(wait != null && wait > 0
-          ? 'Reward not earned or ad unavailable. Try again in ${(wait / 1000).ceil()}s. Free tools remain available.'
-          : 'Reward not earned or ad unavailable. Free tools remain available.');
-        return false;
+        final reason = PremiumReward.lastFailure ?? 'Ad not completed or unavailable.';
+        return fail(wait != null && wait > 0
+          ? '$reason Retry in ${(wait / 1000).ceil()}s.' : reason);
       }
       return true;
     } finally {
@@ -864,7 +867,6 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     if (!mounted || !premiumTimeValid || stopping) return;
     final complimentary = !subscription.active && subscription.review.active;
     final subscribed = subscription.active || complimentary;
-    if (!subscribed && premiumRewardCount < PremiumReward.maxAds) unawaited(PremiumReward.preload(_canPreloadPremium));
     final result = await showOrchidPage<PremiumAppearance>(context: context,
       builder: (_) => PremiumAppearanceDialog(initial: PremiumAppearance(premiumSkin),
         expires: DateTime.fromMillisecondsSinceEpoch(premiumUntil),
@@ -1285,10 +1287,6 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     );
   }
 
-  bool _canPreloadPremium() => mounted && editing && !stopping && rewardedEnabled && adsAllowed && !subscription.adFree &&
-      !premiumRestorePending && !_premiumRestoreInFlight &&
-      (!premiumTimeValid || premiumRewardCount < PremiumReward.maxAds) && WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
-
   Future<void> redeemComplimentaryAccess() async {
     if (!mounted || stopping || subscription.active || subscription.review.busy) return;
     var input = '';
@@ -1314,7 +1312,6 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     if (!ready || editing || stopping) return;
     _clearPrepared();
     setState(() => editing = true);
-    unawaited(PremiumReward.preload(_canPreloadPremium));
     try {
       Future<String?> showSettingsSheet() async {
         final premiumTicks = Stream<int>.periodic(const Duration(seconds: 5), (tick) => tick);
@@ -1504,7 +1501,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       message('Could not open settings.');
       await readAdConsent();
     } finally {
-      // Reuse one fresh rewarded preload across Settings reopens. It is
+      // Reuse a fresh explicitly requested ad across Settings reopens. It is
       // cleared on consent revocation, remote disable, paid access or disposal.
       if (mounted) { setState(() => editing = false); _scheduleWarm(soloPad); }
     }
@@ -3149,7 +3146,8 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     }
 
     var openingTrim = false, openingEffects = false;
-    var loadingPadReward = false, padRewardFailed = false;
+    var loadingPadReward = false;
+    String? padRewardFailure;
     bool canOfferPadReward() => !premiumTimeValid && !premiumRestorePending &&
         !_premiumRestoreInFlight && !premiumRewardBusy && rewardedEnabled &&
         adsAllowed && !subscription.adFree && PremiumReward.available;
@@ -3269,8 +3267,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                    subtitle: Text(premiumTimeValid
                      ? (canPreview() ? 'Live adjustments · hear changes now' : 'Premium audio settings')
                      : loadingPadReward ? 'Loading rewarded ad…'
-                     : padRewardFailed ? 'Unlock unsuccessful · Tap to retry'
-                     : 'Premium · Watch an ad or subscribe'),
+                      : (padRewardFailure ?? 'Premium · Watch an ad or subscribe')),
                    trailing: const Icon(Icons.chevron_right),
                    onTap: () async {
                      if (openingEffects || openingTrim) return;
@@ -3278,7 +3275,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                        final editorRoute = ModalRoute.of(context);
                        bool editorOpen() => mounted && context.mounted &&
                            editorRoute?.isCurrent == true;
-                       update(() { openingEffects = true; padRewardFailed = false; });
+                       update(() { openingEffects = true; padRewardFailure = null; });
                        try {
                          final offerReward = canOfferPadReward();
                          final watch = await showOrchidDialog<bool>(context: context,
@@ -3301,10 +3298,11 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                            ));
                          if (watch != true || !editorOpen()) return;
                          update(() => loadingPadReward = true);
-                         final unlocked = await unlockPremiumReward(stillAllowed: editorOpen);
+                         final unlocked = await unlockPremiumReward(stillAllowed: editorOpen,
+                            onFailure: (reason) => padRewardFailure = reason);
                          if (!editorOpen()) return;
                          if (!premiumTimeValid) {
-                           if (unlocked == false) padRewardFailed = true;
+                           if (unlocked == false) padRewardFailure ??= 'Ad unavailable. Tap to retry.';
                            return;
                          }
                          // Continue directly to the same pad's effects editor.
