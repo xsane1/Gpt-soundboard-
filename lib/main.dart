@@ -3478,21 +3478,28 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                          final watch = await showOrchidDialog<bool>(context: context,
                            builder: (dialogContext) => AlertDialog(
                              icon: Icon(offline ? Icons.wifi_off_rounded : Icons.lock_outline),
+                             scrollable: true,
+                             titleTextStyle: TextStyle(fontFamily: 'Roboto', fontStyle: FontStyle.normal,
+                               color: OrchidPalette.of(dialogContext).ink, fontSize: 21, fontWeight: FontWeight.w600,
+                               height: 1.25, letterSpacing: 0),
+                             contentTextStyle: TextStyle(fontFamily: 'Roboto', fontStyle: FontStyle.normal,
+                               color: OrchidPalette.of(dialogContext).ink, fontSize: 15, fontWeight: FontWeight.w400,
+                               height: 1.45, letterSpacing: 0),
                              title: Text(offline ? 'No Internet Connection' : 'Unlock Premium Tools'),
                              content: Text(offline
                                ? 'Connect to the internet to watch an ad and unlock Pitch, Speed & EQ.'
                                : offerReward
-                                 ? 'Watch an ad to unlock Pitch, Speed & EQ for $premiumHours hours. Extend access in Settings by $premiumHours hours per additional ad session, up to ${PremiumReward.maxHours} hours. You can also subscribe in Settings. Free features remain available without watching ads.'
+                                 ? 'Watch an ad to unlock Pitch, Speed & EQ for $premiumHours hours.\n\nExtend in Settings: $premiumHours extra hours per ad session, up to ${PremiumReward.maxHours} hours.\n\nYou can also subscribe in Settings. Free tools do not require watching an ad.'
                                  : 'Open Settings to view available options for unlocking Pitch, Speed & EQ. You can continue using free features.'),
                              actions: [
                                if (offerReward) ...[
                                  TextButton(onPressed: () => Navigator.pop(dialogContext, false),
-                                   child: const Text('Not Now')),
+                                   child: const Text('Not Now', style: TextStyle(fontFamily: 'Roboto', fontStyle: FontStyle.normal, fontSize: 14, fontWeight: FontWeight.w600, letterSpacing: 0))),
                                  FilledButton(onPressed: () => Navigator.pop(dialogContext, true),
-                                   child: const Text('Watch Ad & Unlock')),
+                                   child: const Text('Watch Ad & Unlock', style: TextStyle(fontFamily: 'Roboto', fontStyle: FontStyle.normal, fontSize: 14, fontWeight: FontWeight.w600, letterSpacing: 0))),
                                ] else
                                  FilledButton(onPressed: () => Navigator.pop(dialogContext, false),
-                                   child: const Text('OK')),
+                                   child: const Text('OK', style: TextStyle(fontFamily: 'Roboto', fontStyle: FontStyle.normal, fontSize: 14, fontWeight: FontWeight.w600, letterSpacing: 0))),
                              ],
                            ));
                          if (watch != true || !editorOpen()) return;
