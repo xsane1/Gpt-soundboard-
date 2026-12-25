@@ -3482,7 +3482,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                              content: Text(offline
                                ? 'Connect to the internet to watch an ad and unlock Pitch, Speed & EQ.'
                                : offerReward
-                                 ? 'Unlock Pitch, Speed & EQ for $premiumHours hours by watching one ad, or subscribe in Settings. Free features remain available without watching an ad.'
+                                 ? 'Watch an ad to unlock Pitch, Speed & EQ for $premiumHours hours. Extend access in Settings by $premiumHours hours per additional ad session, up to ${PremiumReward.maxHours} hours. You can also subscribe in Settings. Free features remain available without watching ads.'
                                  : 'Open Settings to view available options for unlocking Pitch, Speed & EQ. You can continue using free features.'),
                              actions: [
                                if (offerReward) ...[
