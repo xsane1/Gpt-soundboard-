@@ -4434,8 +4434,8 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                 flight: true, bankId: currentBankId, onBankSignal: updateFlightBankSignal)),
               const SizedBox(width: 10),
               Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Row(children: [
-                  Expanded(child: const FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text.rich(TextSpan(text: 'SOUNDBOARD', style: TextStyle(color: Color(0xffeeeeee), fontSize: 17, fontWeight: FontWeight.w800, letterSpacing: .4), children: [TextSpan(text: ' X', style: TextStyle(color: Color(0xffff5145)))]), maxLines: 1, textScaler: TextScaler.noScaling))),
+                Row(mainAxisSize: MainAxisSize.min, children: [
+                  const Flexible(child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text.rich(TextSpan(text: 'SOUNDBOARD', style: TextStyle(color: Color(0xffeeeeee), fontSize: 17, fontWeight: FontWeight.w800, letterSpacing: .4), children: [TextSpan(text: ' X', style: TextStyle(color: Color(0xffff5145)))]), maxLines: 1, textScaler: TextScaler.noScaling))),
                   const SizedBox(width: 5),
                   PremiumCrownKey(skin: 1, height: 23, onTap: ready && !editing && !stopping ? openPremiumHub : null),
                 ]),
@@ -4454,17 +4454,18 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                 if (metal)
                   Padding(
                     padding: const EdgeInsets.only(left: 3, right: 9, bottom: 5),
-                    child: Row(children: [
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
                       const SizedBox(width: 20, height: 14, child: CustomPaint(painter: _HeaderMark(metal: true))),
                       const SizedBox(width: 5),
-                      const Expanded(child: Text.rich(
+                      const Flexible(child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text.rich(
                         TextSpan(text: 'SOUNDBOARD',
                           style: TextStyle(fontFamily: 'Roboto', color: Color(0xfff2f4f5),
                             fontSize: 12, fontWeight: FontWeight.w700, letterSpacing: .7, height: 1.1),
                           children: [TextSpan(text: ' X', style: TextStyle(
                             color: Color(0xffff594a), fontSize: 15, fontWeight: FontWeight.w900))]),
                         maxLines: 1, overflow: TextOverflow.ellipsis, textScaler: TextScaler.noScaling,
-                      )),
+                      ))),
+                      const SizedBox(width: 4),
                       PremiumCrownKey(skin: 2, height: 20, onTap: ready && !editing && !stopping ? openPremiumHub : null),
                     ]),
                   ),
@@ -4479,7 +4480,8 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                   else ...[
                 SizedBox(width: 20, height: 14, child: CustomPaint(painter: _HeaderMark(metal: metal))),
                 const SizedBox(width: 6),
-                Expanded(child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text.rich(
+                Expanded(child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Flexible(child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text.rich(
                   TextSpan(
                     text: 'SOUNDBOARD',
                     style: TextStyle(fontFamily: 'Roboto', color: (metal || dark) ? const Color(0xffe2deea) : const Color(0xff414654),
@@ -4493,6 +4495,10 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                   ),
                   maxLines: 1, softWrap: false, textScaler: TextScaler.noScaling,
                 ))),
+                  const SizedBox(width: 3),
+                  PremiumCrownKey(skin: 0, dark: dark, height: 31,
+                    onTap: ready && !editing && !stopping ? openPremiumHub : null),
+                ])),
                   ],
                 const SizedBox(width: 4),
                 SizedBox(width: keyWidth, child: _UtilityKey(
@@ -4524,11 +4530,6 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                   keepFaceEnabled: ready && !editing && stopping,
                   onTap: ready && !editing && !stopping ? openSetup : null,
                 )),
-                if (!metal) ...[
-                  const SizedBox(width: 3),
-                  PremiumCrownKey(skin: 0, dark: dark, height: 31,
-                    onTap: ready && !editing && !stopping ? openPremiumHub : null),
-                ],
                 ]);
                 }),
               ]),

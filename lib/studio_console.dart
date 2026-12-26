@@ -28,13 +28,13 @@ class StudioDeckHeader extends StatelessWidget {
       border: Border.all(color: const Color(0xff1a2028)),
       boxShadow: const [BoxShadow(color: Color(0x660b172e), offset: Offset(0, 2), blurRadius: 4)]),
     child: Column(children: [
-      Row(children: [
-        const SizedBox(width: 36),
-        const Expanded(child: FittedBox(fit: BoxFit.scaleDown, child: Text.rich(
+      Row(mainAxisSize: MainAxisSize.min, children: [
+        const Flexible(child: FittedBox(fit: BoxFit.scaleDown, child: Text.rich(
         TextSpan(text: 'SOUNDBOARD ', style: TextStyle(fontFamily: 'Roboto',
           color: Color(0xffedf1e9), fontSize: 17, height: 1.1, fontWeight: FontWeight.w900,
           letterSpacing: 1.5), children: [TextSpan(text: 'X', style: TextStyle(color: Color(0xffed624e)))]),
         maxLines: 1, textScaler: TextScaler.noScaling))),
+        const SizedBox(width: 4),
         PremiumCrownKey(skin: 3, height: 23, onTap: onPremium),
       ]),
       const SizedBox(height: 13),

@@ -863,13 +863,14 @@ class _SettingsSubscriptionPlansState extends State<SettingsSubscriptionPlans> {
     );
     final onButton = yearly ? _palette.onPrimary : const Color(0xff1c252c);
     return Container(
-      padding: const EdgeInsets.all(10),
+      padding: EdgeInsets.all(widget.hub ? 8 : 10),
       decoration: BoxDecoration(
         gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
           colors: [yearly ? const Color(0xff392d27) : const Color(0xff343b41), tint]),
         borderRadius: BorderRadius.circular(14), border: OrchidCopperBorder(side: BorderSide(color: border, width: 1.2)),
         boxShadow: [BoxShadow(color: _palette.shadow, offset: const Offset(0, 2), blurRadius: 2)]),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (!widget.hub) ...[
         Align(alignment: Alignment.centerLeft,
           child: Container(width: 40, height: 40,
             decoration: BoxDecoration(
@@ -880,13 +881,17 @@ class _SettingsSubscriptionPlansState extends State<SettingsSubscriptionPlans> {
             child: Icon(yearly ? Icons.workspace_premium_rounded : Icons.calendar_month_rounded,
               color: onButton, size: 24))),
         const SizedBox(height: 9),
-        Text(label, style: TextStyle(color: accent, fontSize: 15, fontWeight: FontWeight.w800)),
-        const SizedBox(height: 6),
+        ],
+        if (widget.hub)
+          Row(children: [Icon(yearly ? Icons.workspace_premium_rounded : Icons.calendar_month_rounded, size: 17, color: accent),
+            const SizedBox(width: 4), Expanded(child: Text(label, style: TextStyle(color: accent, fontSize: 13, fontWeight: FontWeight.w800)))])
+        else Text(label, style: TextStyle(color: accent, fontSize: 15, fontWeight: FontWeight.w800)),
+        SizedBox(height: widget.hub ? 3 : 6),
         FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft,
           child: Text(plan?.price ?? '—', maxLines: 1,
-            style: TextStyle(color: accent, fontSize: 25, fontWeight: FontWeight.w800))),
+            style: TextStyle(color: accent, fontSize: widget.hub ? 21 : 25, fontWeight: FontWeight.w800))),
         Text(tr('per $period', yearly ? 'हर साल' : 'हर महीने'), style: TextStyle(color: _muted, fontSize: 11)),
-        const SizedBox(height: 9),
+        SizedBox(height: widget.hub ? 5 : 9),
         DecoratedBox(decoration: BoxDecoration(
           gradient: enabled ? buttonGradient : null,
           color: enabled ? null : disabled,
@@ -910,7 +915,7 @@ class _SettingsSubscriptionPlansState extends State<SettingsSubscriptionPlans> {
     final s = widget.subscription;
     final working = s.loadingPlans || s.checkingOwnedVisibly || s.purchasing;
     return Container(
-      padding: const EdgeInsets.all(13),
+      padding: EdgeInsets.all(widget.hub ? 9 : 13),
       decoration: BoxDecoration(
         gradient: _palette.panelGradient,
         borderRadius: BorderRadius.circular(15),
@@ -924,16 +929,11 @@ class _SettingsSubscriptionPlansState extends State<SettingsSubscriptionPlans> {
             fontSize: 17, fontWeight: FontWeight.w800))),
         ]),
         const SizedBox(height: 6),
-        Text(tr('All premium tools · No ads', 'सभी प्रीमियम टूल्स · कोई ऐड नहीं'), style: TextStyle(color: _muted, fontSize: 12)),
-        if (widget.hub) ...[
-          const SizedBox(height: 8),
-          for (final line in [tr('All Premium themes and audio tools.', 'सभी प्रीमियम थीम और ऑडियो टूल्स।'), tr('No ads required to extend access.', 'समय बढ़ाने के लिए ऐड देखने की जरूरत नहीं।')])
-            Padding(padding: const EdgeInsets.only(bottom: 5), child: Row(children: [
-              Icon(Icons.check_rounded, size: 17, color: _accent), const SizedBox(width: 6),
-              Expanded(child: Text(line, style: TextStyle(color: _ink, fontSize: 13))),
-            ])),
-        ],
-        const SizedBox(height: 10),
+        Text(widget.hub
+          ? tr('All Premium themes & tools · No ads', 'सभी प्रीमियम थीम और टूल्स · कोई ऐड नहीं')
+          : tr('All premium tools · No ads', 'सभी प्रीमियम टूल्स · कोई ऐड नहीं'),
+          style: TextStyle(color: _muted, fontSize: 12)),
+        SizedBox(height: widget.hub ? 6 : 10),
         LayoutBuilder(builder: (context, limits) {
           final monthly = _plan(SubscriptionAccess.monthly, tr('Monthly', 'महीने का प्लान'), 'month');
           final yearly = _plan(SubscriptionAccess.yearly, tr('Yearly', 'सालाना प्लान'), 'year');
@@ -946,7 +946,7 @@ class _SettingsSubscriptionPlansState extends State<SettingsSubscriptionPlans> {
             Expanded(child: monthly), const SizedBox(width: 8), Expanded(child: yearly),
           ]);
         }),
-        const SizedBox(height: 8),
+        SizedBox(height: widget.hub ? 5 : 8),
         if (!s.configured)
           Text(tr('Paid subscriptions are not available in this test build.', 'इस बिल्ड में पेड सब्सक्रिप्शन उपलब्ध नहीं है।'),
             style: TextStyle(color: _muted, fontSize: 12))
@@ -963,12 +963,12 @@ class _SettingsSubscriptionPlansState extends State<SettingsSubscriptionPlans> {
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
                 textStyle: const TextStyle(fontSize: 11)),
               icon: const Icon(Icons.refresh_rounded, size: 15),
-              label: Text(tr('Restore purchases', 'पुराना सब्सक्रिप्शन वापस पाएं'))),
+              label: Text(widget.hub ? tr('Restore purchases', 'पुरानी खरीद वापस पाएं') : tr('Restore purchases', 'पुराना सब्सक्रिप्शन वापस पाएं'))),
             TextButton(onPressed: widget.interactionBlocked ? null : widget.onManage,
               style: TextButton.styleFrom(foregroundColor: _accent,
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
                 textStyle: const TextStyle(fontSize: 11)),
-              child: Text(tr('Manage in Google Play', 'Google Play में मैनेज करें'))),
+              child: Text(widget.hub ? tr('Manage plan', 'प्लान मैनेज करें') : tr('Manage in Google Play', 'Google Play में मैनेज करें'))),
           ]),
         ],
         if (working)

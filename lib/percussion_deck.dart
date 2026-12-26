@@ -12,8 +12,8 @@ class PercussionDeckLogo extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.fromLTRB(8, 9, 8, 8),
-    child: Row(children: [
-      const Expanded(child: FittedBox(
+    child: Row(mainAxisSize: MainAxisSize.min, children: [
+      const Flexible(child: FittedBox(
         fit: BoxFit.scaleDown, alignment: Alignment.centerLeft,
         child: Text.rich(TextSpan(text: 'SOUNDBOARD ', style: TextStyle(
           color: Color(0xffe8eae6), fontFamily: 'Roboto', fontSize: 17,
@@ -22,6 +22,7 @@ class PercussionDeckLogo extends StatelessWidget {
           children: [TextSpan(text: 'X', style: TextStyle(color: Color(0xffe0563d)))]),
           maxLines: 1, textScaler: TextScaler.noScaling),
       )),
+      const SizedBox(width: 4),
       PremiumCrownKey(skin: 4, height: 23, onTap: onPremium),
     ]),
   );
