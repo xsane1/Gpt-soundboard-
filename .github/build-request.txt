@@ -1,1 +1,1 @@
-AAB: signed release version 1.0.41 code 41; offline dialog fix, readable unlock instructions, animated direct rewarded extension in Pitch Speed EQ editor; retain v40 ad recovery fixes
+AAB: signed release version 1.0.42 code 42; Google Play flexible in-app update, opt-in Firebase rewarded ad diagnostics, Liftoff 7.8.1.0 compatibility upgrade; retain v41 behavior
