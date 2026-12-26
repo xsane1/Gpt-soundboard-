@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show ChangeNotifier, ValueListenable;
 import 'package:flutter/scheduler.dart' show Ticker;
+import 'premium_hub.dart';
 
 /// Sapphire & Graphite studio console. The physical controls share the existing board
 /// callbacks; this skin does not own playback, banks or premium entitlement.
@@ -10,13 +11,13 @@ class StudioDeckHeader extends StatelessWidget {
     required this.bankCount, required this.bankId, required this.signal,
     required this.playingHere, required this.playingBefore, required this.playingAfter,
     required this.playingAny, this.onBank, this.onPrevious, this.onNext, this.onFind,
-    this.onStop, this.onSettings, this.keepFaceEnabled = false});
+    this.onStop, this.onSettings, this.onPremium, this.keepFaceEnabled = false});
 
   final String bankName;
   final int bankPosition, bankCount, bankId;
   final ValueListenable<(int, double?)?> signal;
   final bool playingHere, playingBefore, playingAfter, playingAny, keepFaceEnabled;
-  final VoidCallback? onBank, onPrevious, onNext, onFind, onStop, onSettings;
+  final VoidCallback? onBank, onPrevious, onNext, onFind, onStop, onSettings, onPremium;
 
   @override
   Widget build(BuildContext context) => Container(
@@ -27,11 +28,15 @@ class StudioDeckHeader extends StatelessWidget {
       border: Border.all(color: const Color(0xff1a2028)),
       boxShadow: const [BoxShadow(color: Color(0x660b172e), offset: Offset(0, 2), blurRadius: 4)]),
     child: Column(children: [
-      const FittedBox(fit: BoxFit.scaleDown, child: Text.rich(
+      Row(children: [
+        const SizedBox(width: 36),
+        const Expanded(child: FittedBox(fit: BoxFit.scaleDown, child: Text.rich(
         TextSpan(text: 'SOUNDBOARD ', style: TextStyle(fontFamily: 'Roboto',
           color: Color(0xffedf1e9), fontSize: 17, height: 1.1, fontWeight: FontWeight.w900,
           letterSpacing: 1.5), children: [TextSpan(text: 'X', style: TextStyle(color: Color(0xffed624e)))]),
-        maxLines: 1, textScaler: TextScaler.noScaling)),
+        maxLines: 1, textScaler: TextScaler.noScaling))),
+        PremiumCrownKey(skin: 3, height: 23, onTap: onPremium),
+      ]),
       const SizedBox(height: 13),
       Semantics(button: true, enabled: onBank != null,
         label: 'Bank $bankPosition of $bankCount, $bankName. ${playingHere ? "Audio playing. " : ""}Manage banks',

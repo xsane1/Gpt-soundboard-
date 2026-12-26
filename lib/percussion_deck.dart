@@ -2,17 +2,18 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'sliding_label.dart';
+import 'premium_hub.dart';
 
 /// A moulded percussion surface, independent of the audio and bank logic.
 class PercussionDeckLogo extends StatelessWidget {
-  const PercussionDeckLogo({super.key});
+  const PercussionDeckLogo({super.key, this.onPremium});
+  final VoidCallback? onPremium;
 
   @override
-  Widget build(BuildContext context) => const Padding(
-    padding: EdgeInsets.fromLTRB(8, 9, 8, 8),
-    child: Align(
-      alignment: Alignment.centerLeft,
-      child: FittedBox(
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(8, 9, 8, 8),
+    child: Row(children: [
+      const Expanded(child: FittedBox(
         fit: BoxFit.scaleDown, alignment: Alignment.centerLeft,
         child: Text.rich(TextSpan(text: 'SOUNDBOARD ', style: TextStyle(
           color: Color(0xffe8eae6), fontFamily: 'Roboto', fontSize: 17,
@@ -20,8 +21,9 @@ class PercussionDeckLogo extends StatelessWidget {
           height: 1.1, letterSpacing: .4),
           children: [TextSpan(text: 'X', style: TextStyle(color: Color(0xffe0563d)))]),
           maxLines: 1, textScaler: TextScaler.noScaling),
-      ),
-    ),
+      )),
+      PremiumCrownKey(skin: 4, height: 23, onTap: onPremium),
+    ]),
   );
 }
 

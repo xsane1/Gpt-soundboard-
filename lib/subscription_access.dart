@@ -798,9 +798,11 @@ class _MembershipInfoRow extends StatelessWidget {
 // Compact paid plans for the common Settings sheet in every board theme.
 // Prices come from the queried Play base plan, never a guessed/test price.
 class SettingsSubscriptionPlans extends StatefulWidget {
-  const SettingsSubscriptionPlans({super.key, required this.subscription, required this.onManage});
+  const SettingsSubscriptionPlans({super.key, required this.subscription, required this.onManage,
+    this.hindi = false, this.hub = false, this.interactionBlocked = false});
   final SubscriptionAccess subscription;
   final VoidCallback onManage;
+  final bool hindi, hub, interactionBlocked;
   @override State<SettingsSubscriptionPlans> createState() => _SettingsSubscriptionPlansState();
 }
 
@@ -812,6 +814,7 @@ class _SettingsSubscriptionPlansState extends State<SettingsSubscriptionPlans> {
   Color get _line => _palette.line;
 
   bool _requestedPlans = false;
+  String tr(String en, String hi) => widget.hindi ? hi : en;
 
   @override void initState() {
     super.initState();
@@ -846,7 +849,7 @@ class _SettingsSubscriptionPlansState extends State<SettingsSubscriptionPlans> {
   Widget _plan(String id, String label, String period) {
     final s = widget.subscription;
     final plan = s.plans[id];
-    final enabled = s.configured && plan != null && !s.active &&
+    final enabled = !widget.interactionBlocked && s.configured && plan != null && !s.active &&
         !s.loadingPlans && !s.checkingOwnedVisibly && !s.purchasing;
     final yearly = id == SubscriptionAccess.yearly;
     // Distinguish the plans without returning to pale purple/blue panels.
@@ -882,7 +885,7 @@ class _SettingsSubscriptionPlansState extends State<SettingsSubscriptionPlans> {
         FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft,
           child: Text(plan?.price ?? '—', maxLines: 1,
             style: TextStyle(color: accent, fontSize: 25, fontWeight: FontWeight.w800))),
-        Text('per $period', style: TextStyle(color: _muted, fontSize: 11)),
+        Text(tr('per $period', yearly ? 'हर साल' : 'हर महीने'), style: TextStyle(color: _muted, fontSize: 11)),
         const SizedBox(height: 9),
         DecoratedBox(decoration: BoxDecoration(
           gradient: enabled ? buttonGradient : null,
@@ -897,7 +900,7 @@ class _SettingsSubscriptionPlansState extends State<SettingsSubscriptionPlans> {
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
               textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
             onPressed: enabled ? () => unawaited(s.buy(id)) : null,
-            child: Text(s.loadingPlans ? 'Loading…' : plan == null ? 'Unavailable' : 'Subscribe',
+            child: Text(s.loadingPlans ? tr('Loading…', 'लोड हो रहा है…') : plan == null ? tr('Unavailable', 'अभी उपलब्ध नहीं') : tr('Subscribe', 'सब्सक्राइब करें'),
               textAlign: TextAlign.center))),
       ]),
     );
@@ -917,15 +920,23 @@ class _SettingsSubscriptionPlansState extends State<SettingsSubscriptionPlans> {
         Row(children: [
           Icon(Icons.workspace_premium_outlined, color: _accent, size: 21),
           const SizedBox(width: 7),
-          Expanded(child: Text('Premium Membership', style: TextStyle(color: _ink,
+          Expanded(child: Text(widget.hub ? tr('Premium Subscription', 'प्रीमियम सब्सक्रिप्शन') : 'Premium Membership', style: TextStyle(color: _ink,
             fontSize: 17, fontWeight: FontWeight.w800))),
         ]),
         const SizedBox(height: 6),
-        Text('All premium tools · No ads', style: TextStyle(color: _muted, fontSize: 12)),
+        Text(tr('All premium tools · No ads', 'सभी प्रीमियम टूल्स · कोई ऐड नहीं'), style: TextStyle(color: _muted, fontSize: 12)),
+        if (widget.hub) ...[
+          const SizedBox(height: 8),
+          for (final line in [tr('All Premium themes and audio tools.', 'सभी प्रीमियम थीम और ऑडियो टूल्स।'), tr('No ads required to extend access.', 'समय बढ़ाने के लिए ऐड देखने की जरूरत नहीं।')])
+            Padding(padding: const EdgeInsets.only(bottom: 5), child: Row(children: [
+              Icon(Icons.check_rounded, size: 17, color: _accent), const SizedBox(width: 6),
+              Expanded(child: Text(line, style: TextStyle(color: _ink, fontSize: 13))),
+            ])),
+        ],
         const SizedBox(height: 10),
         LayoutBuilder(builder: (context, limits) {
-          final monthly = _plan(SubscriptionAccess.monthly, 'Monthly', 'month');
-          final yearly = _plan(SubscriptionAccess.yearly, 'Yearly', 'year');
+          final monthly = _plan(SubscriptionAccess.monthly, tr('Monthly', 'महीने का प्लान'), 'month');
+          final yearly = _plan(SubscriptionAccess.yearly, tr('Yearly', 'सालाना प्लान'), 'year');
           if (limits.maxWidth < 240 || MediaQuery.textScalerOf(context).scale(1) > 1.25) {
             return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               monthly, const SizedBox(height: 8), yearly,
@@ -937,13 +948,13 @@ class _SettingsSubscriptionPlansState extends State<SettingsSubscriptionPlans> {
         }),
         const SizedBox(height: 8),
         if (!s.configured)
-          Text('Paid subscriptions are not available in this test build.',
+          Text(tr('Paid subscriptions are not available in this test build.', 'इस बिल्ड में पेड सब्सक्रिप्शन उपलब्ध नहीं है।'),
             style: TextStyle(color: _muted, fontSize: 12))
         else ...[
-          Text('Auto-renews until cancelled in Google Play.',
+          Text(tr('Auto-renews until cancelled in Google Play.', 'Google Play में बंद करने तक सब्सक्रिप्शन अपने आप रिन्यू होगा।'),
             style: TextStyle(color: _muted, fontSize: 11, height: 1.35)),
           Wrap(alignment: WrapAlignment.center, spacing: 2, runSpacing: 0, children: [
-            TextButton.icon(onPressed: working ? null : () {
+            TextButton.icon(onPressed: working || widget.interactionBlocked ? null : () {
                 unawaited(s.restore().whenComplete(() {
                   if (!s.active) unawaited(s.loadPlans());
                 }));
@@ -952,12 +963,12 @@ class _SettingsSubscriptionPlansState extends State<SettingsSubscriptionPlans> {
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
                 textStyle: const TextStyle(fontSize: 11)),
               icon: const Icon(Icons.refresh_rounded, size: 15),
-              label: const Text('Restore purchases')),
-            TextButton(onPressed: widget.onManage,
+              label: Text(tr('Restore purchases', 'पुराना सब्सक्रिप्शन वापस पाएं'))),
+            TextButton(onPressed: widget.interactionBlocked ? null : widget.onManage,
               style: TextButton.styleFrom(foregroundColor: _accent,
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
                 textStyle: const TextStyle(fontSize: 11)),
-              child: const Text('Manage in Google Play')),
+              child: Text(tr('Manage in Google Play', 'Google Play में मैनेज करें'))),
           ]),
         ],
         if (working)
@@ -965,11 +976,33 @@ class _SettingsSubscriptionPlansState extends State<SettingsSubscriptionPlans> {
             child: LinearProgressIndicator(color: _accent, backgroundColor: _line)),
         if (s.configured && s.status != null)
           Padding(padding: const EdgeInsets.only(top: 4),
-            child: Text(s.status!, style: TextStyle(color: _accent, fontSize: 12, height: 1.35))),
+            child: Text(widget.hindi ? _hindiSubscriptionStatus(s.status!) : s.status!, style: TextStyle(color: _accent, fontSize: 12, height: 1.35))),
       ]),
     );
   }
 }
+
+String _hindiSubscriptionStatus(String status) => const <String, String>{
+  'Subscription service unavailable. Reconnect and try again.': 'सब्सक्रिप्शन सेवा अभी उपलब्ध नहीं है। इंटरनेट चेक करके फिर कोशिश करें।',
+  'Could not verify subscription. Please reconnect and restore purchases.': 'सब्सक्रिप्शन चेक नहीं हो पाया। इंटरनेट जोड़कर पुराना सब्सक्रिप्शन वापस पाएं।',
+  'Premium subscription active.': 'प्रीमियम सब्सक्रिप्शन चालू है।',
+  'No active subscription found.': 'कोई चालू सब्सक्रिप्शन नहीं मिला।',
+  'Premium access ended or needs re-verification.': 'प्रीमियम खत्म हो गया है या फिर से चेक करना होगा।',
+  'Subscription check unavailable. Last verified access is still active.': 'अभी सब्सक्रिप्शन चेक नहीं हो पाया। पहले से मिला एक्सेस चालू है।',
+  'Subscription check unavailable. Reconnect and try Restore purchases.': 'इंटरनेट जोड़कर पुराना सब्सक्रिप्शन वापस पाने की कोशिश करें।',
+  'Subscription plans are not available yet. Check Google Play and try again.': 'प्लान अभी उपलब्ध नहीं हैं। Google Play चेक करके फिर कोशिश करें।',
+  'Plans could not be loaded. Try again.': 'प्लान लोड नहीं हुए। फिर कोशिश करें।',
+  'Opening Google Play checkout…': 'Google Play पेमेंट खुल रहा है…',
+  'Payment received. Checking subscription…': 'पेमेंट मिल गया। सब्सक्रिप्शन चेक हो रहा है…',
+  'Payment verification pending. Please try Restore purchases. Do not pay again.': 'पेमेंट चेक होना बाकी है। पुराना सब्सक्रिप्शन वापस पाने की कोशिश करें। दोबारा पैसे न दें।',
+  'Purchase cancelled.': 'खरीद रद्द हो गई।',
+  'Payment pending. Premium starts after confirmation.': 'पेमेंट बाकी है। कन्फर्म होने पर प्रीमियम चालू होगा।',
+  'Purchase not confirmed. Try Restore purchases before paying again.': 'खरीद कन्फर्म नहीं हुई। दोबारा पैसे देने से पहले पुराना सब्सक्रिप्शन वापस पाने की कोशिश करें।',
+  'Restoring purchases…': 'पुराना सब्सक्रिप्शन चेक हो रहा है…',
+  'No verified active subscription found.': 'कोई कन्फर्म चालू सब्सक्रिप्शन नहीं मिला।',
+  'Purchases restored. Premium subscription active.': 'पुराना सब्सक्रिप्शन मिल गया। प्रीमियम चालू है।',
+  'Restore unavailable. Check your connection and Google Play account.': 'सब्सक्रिप्शन वापस नहीं मिला। इंटरनेट और Google Play अकाउंट चेक करें।',
+}[status] ?? status;
 
 // Paid membership details are separate from the direct Settings checkout.
 class SubscriptionDetailsDialog extends StatelessWidget {

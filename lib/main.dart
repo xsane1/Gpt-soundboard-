@@ -15,6 +15,7 @@ import 'privacy_policy.dart';
 import 'audio_trim.dart';
 import 'audio_library.dart';
 import 'premium_tools.dart';
+import 'premium_hub.dart';
 import 'subscription_access.dart';
 import 'metal_console.dart';
 import 'flight_case.dart';
@@ -897,6 +898,35 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   }
 
   // An already unlocked user goes straight to the tools page.
+  Future<void> openPremiumHub() async {
+    if (!mounted || !ready || editing || stopping) return;
+    _clearPrepared();
+    setState(() => editing = true);
+    try {
+      if (subscription.plansIncomplete || !adsAllowed) _requestNetworkRecovery();
+      unawaited(_checkNetwork());
+      await showOrchidPage<void>(context: context, builder: (_) => PremiumHubPage(
+        subscription: subscription, availability: _adAvailability,
+        rewardActive: () => rewardTimeValid,
+        rewardCount: () => premiumRewardCount,
+        remaining: () => rewardTimeValid
+          ? math.max(0, (premiumUntil - PremiumClock.nowMs + 59999) ~/ 60000) : 0,
+        restoring: () => premiumRestorePending || _premiumRestoreInFlight,
+        online: () => _onlineForReward,
+        canReward: () => _onlineForReward && rewardedEnabled && adsAllowed &&
+          !subscription.adFree && PremiumReward.available && !premiumRewardBusy &&
+          !_premiumRestoreInFlight && !premiumRestorePending,
+        onUnlock: (allowed) => unlockPremiumReward(stillAllowed: allowed),
+        onExtend: (allowed) => extendPremium(stillAllowed: allowed),
+        onRestoreTime: () async { await restorePremiumTimer(force: true); },
+        onTools: openPremium,
+        onManage: () { unawaited(openSupportLink('manage-subscription')); },
+      ));
+    } finally {
+      if (mounted) { setState(() => editing = false); _scheduleWarm(soloPad); }
+    }
+  }
+
   Future<void> openPremium() async {
     if (!mounted || stopping) return;
     if (!premiumTimeValid) {
@@ -4248,7 +4278,8 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         // Use the fast PCM meter engine without a duplicate master display.
         MetalLevelMeter(running: !stopping && playingHere, tracks: studioMeterTracks,
           flight: true, signalOnly: true, bankTrace: true, bankId: currentBankId, onBankSignal: updateFlightBankSignal),
-        StudioDeckHeader(bankName: currentBank.name, bankPosition: position + 1,
+        StudioDeckHeader(onPremium: enabled ? openPremiumHub : null,
+          bankName: currentBank.name, bankPosition: position + 1,
           bankCount: banks.length, bankId: currentBankId, signal: _flightBankSignal,
           playingHere: playingHere, playingBefore: playingBefore, playingAfter: playingAfter,
           playingAny: playingBanks.isNotEmpty,
@@ -4396,14 +4427,18 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
           child: CustomPaint(
             painter: flight ? const FlightChassisPainter() : metal ? const MetalChassisPainter() : null,
             child: Padding(padding: flight ? const EdgeInsets.fromLTRB(12, 15, 12, 15) : EdgeInsets.zero, child: Column(children: [
-            if (percussion) const PercussionDeckLogo()
+            if (percussion) PercussionDeckLogo(onPremium: ready && !editing && !stopping ? openPremiumHub : null)
             else if (studio) bankPanel(studio: true) else ...[
             if (flight) Padding(padding: const EdgeInsets.fromLTRB(20, 6, 12, 12), child: Row(children: [
               FlightMeterMount(child: MetalLevelMeter(running: !stopping && active.isNotEmpty, tracks: metalMeterTracks,
                 flight: true, bankId: currentBankId, onBankSignal: updateFlightBankSignal)),
               const SizedBox(width: 10),
               Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                const FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text.rich(TextSpan(text: 'SOUNDBOARD', style: TextStyle(color: Color(0xffeeeeee), fontSize: 17, fontWeight: FontWeight.w800, letterSpacing: .4), children: [TextSpan(text: ' X', style: TextStyle(color: Color(0xffff5145)))]), maxLines: 1, textScaler: TextScaler.noScaling)),
+                Row(children: [
+                  Expanded(child: const FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text.rich(TextSpan(text: 'SOUNDBOARD', style: TextStyle(color: Color(0xffeeeeee), fontSize: 17, fontWeight: FontWeight.w800, letterSpacing: .4), children: [TextSpan(text: ' X', style: TextStyle(color: Color(0xffff5145)))]), maxLines: 1, textScaler: TextScaler.noScaling))),
+                  const SizedBox(width: 5),
+                  PremiumCrownKey(skin: 1, height: 23, onTap: ready && !editing && !stopping ? openPremiumHub : null),
+                ]),
                 const SizedBox(height: 14),
                 Row(children: [
                   Expanded(flex: 4, child: _UtilityKey(text: 'FIND', label: 'Search banks and sounds', icon: Icons.search, flight: true, keepFaceEnabled: ready && !editing && stopping, onTap: ready && !editing && !stopping ? searchBoard : null)),
@@ -4419,10 +4454,10 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                 if (metal)
                   Padding(
                     padding: const EdgeInsets.only(left: 3, right: 9, bottom: 5),
-                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    child: Row(children: [
                       const SizedBox(width: 20, height: 14, child: CustomPaint(painter: _HeaderMark(metal: true))),
                       const SizedBox(width: 5),
-                      const Flexible(child: Text.rich(
+                      const Expanded(child: Text.rich(
                         TextSpan(text: 'SOUNDBOARD',
                           style: TextStyle(fontFamily: 'Roboto', color: Color(0xfff2f4f5),
                             fontSize: 12, fontWeight: FontWeight.w700, letterSpacing: .7, height: 1.1),
@@ -4430,9 +4465,12 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                             color: Color(0xffff594a), fontSize: 15, fontWeight: FontWeight.w900))]),
                         maxLines: 1, overflow: TextOverflow.ellipsis, textScaler: TextScaler.noScaling,
                       )),
+                      PremiumCrownKey(skin: 2, height: 20, onTap: ready && !editing && !stopping ? openPremiumHub : null),
                     ]),
                   ),
-                Row(children: [
+                LayoutBuilder(builder: (context, headerBounds) {
+                  final keyWidth = metal ? 54.0 : (headerBounds.maxWidth * .145).clamp(28.0, 54.0).toDouble();
+                  return Row(children: [
                   if (metal)
                     Expanded(child: MetalLevelMeter(
                       running: !stopping && active.isNotEmpty,
@@ -4457,16 +4495,16 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                 ))),
                   ],
                 const SizedBox(width: 4),
-                _UtilityKey(
+                SizedBox(width: keyWidth, child: _UtilityKey(
                   text: 'FIND',
                   metal: metal,
                   label: 'Search banks and sounds',
                   icon: Icons.search,
                   keepFaceEnabled: ready && !editing && stopping,
                   onTap: ready && !editing && !stopping ? searchBoard : null,
-                ),
+                )),
                 const SizedBox(width: 4),
-                _UtilityKey(
+                SizedBox(width: keyWidth, child: _UtilityKey(
                   text: 'STOP',
                   metal: metal,
                   label: 'Stop all sounds',
@@ -4476,17 +4514,23 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                         player?.processingState == ProcessingState.ready;
                   }),
                   onTap: ready && !stopping ? stopAll : null,
-                ),
+                )),
                 const SizedBox(width: 4),
-                _UtilityKey(
+                SizedBox(width: keyWidth, child: _UtilityKey(
                   text: 'SET',
                   metal: metal,
                   label: 'Setup',
                   icon: Icons.settings,
                   keepFaceEnabled: ready && !editing && stopping,
                   onTap: ready && !editing && !stopping ? openSetup : null,
-                ),
-                ]),
+                )),
+                if (!metal) ...[
+                  const SizedBox(width: 3),
+                  PremiumCrownKey(skin: 0, dark: dark, height: 31,
+                    onTap: ready && !editing && !stopping ? openPremiumHub : null),
+                ],
+                ]);
+                }),
               ]),
             ),
             bankPanel(metal: metal, flight: flight),
