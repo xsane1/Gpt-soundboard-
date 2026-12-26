@@ -231,14 +231,14 @@ source += '\n\ndependencies {\n    implementation("androidx.core:core:1.17.0")\n
 source += '\n\ndependencies {\n    implementation("com.google.android.play:app-update:2.1.0")\n}\n'
 # AdMob mediation: only the two approved networks. Android SDK adapters are
 # sufficient for this Android-only app; keep the existing Flutter GMA API.
-# Retain the existing Unity and Liftoff adapter pins with GMA 9.3.0.
-# Unity 4.22.0.0 is documented for Next-Gen 1.7.0; Liftoff 7.8.0.0
-# was tested with 1.6.0. Validate both adapters on device before rollout.
+# Keep Unity 4.22.0.0 and upgrade Liftoff to 7.8.1.0 with GMA 9.3.0.
+# Both adapters are documented for Next-Gen 1.7.0.
+# Validate mediated load and show callbacks on device before rollout.
 source += """
 dependencies {
     implementation("com.unity3d.ads:unity-ads:4.22.0")
     implementation("com.google.ads.mediation:unity:4.22.0.0")
-    implementation("com.google.ads.mediation:vungle:7.8.0.0")
+    implementation("com.google.ads.mediation:vungle:7.8.1.0")
 }
 
 // GMA Next-Gen provides the legacy adapter API classes. Do not also bundle
