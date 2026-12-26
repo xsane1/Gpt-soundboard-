@@ -1132,6 +1132,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       }
     });
     if (Platform.isAndroid) {
+      _startUpdateMonitor();
       _remoteAdsSubscription = const EventChannel('soundboard/remote_ads')
           .receiveBroadcastStream().listen((value) {
         if (!mounted) return;
@@ -1175,6 +1176,9 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       _clearPrepared();
       _releaseIdlePlayers();
     } else if (state == AppLifecycleState.resumed) {
+      if (_updateStatus == 'downloading' || _updateStatus == 'ready' || _updateStatus == 'unknown') {
+        _updateNextCheck = _updateClock.elapsedMilliseconds + 5000;
+      }
       if (!_consentRefreshOk || !adsAllowed || _internetConnected != true) _requestNetworkRecovery();
       unawaited(_checkNetwork());
       unawaited(PremiumClock.sync().then((_) {
@@ -1235,7 +1239,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   }
 
   Future<void> refreshAdConsent() {
-    if (!_networkForeground || _privacyFormOpen || premiumRewardBusy) return Future.value();
+    if (!_networkForeground || _privacyFormOpen || premiumRewardBusy || _updateBusy) return Future.value();
     final pending = _consentRefreshTask;
     if (pending != null) return pending;
     late final Future<void> task;
@@ -1273,6 +1277,152 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       await readAdConsent();
     } catch (_) {
       await readAdConsent();
+    }
+  }
+
+  static const _playUpdateChannel = MethodChannel('soundboard/play_updates');
+  final _updateClock = Stopwatch()..start();
+  Timer? _updateTimer;
+  bool _updateBusy = false;
+  int _updateNextCheck = 5000, _updateVersion = 0;
+  String _updateStatus = 'unknown';
+  double? _updateProgress;
+  bool get _updateForeground => mounted && Platform.isAndroid && ready &&
+      WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+  bool get _updateSafe => _updateForeground && audioIdle && !premiumRewardBusy &&
+      !subscription.purchasing && !_privacyFormOpen && _consentRefreshTask == null &&
+      ModalRoute.of(context)?.isCurrent == true;
+
+  void _startUpdateMonitor() {
+    _playUpdateChannel.setMethodCallHandler((call) async {
+      if (!mounted || call.method != 'state' || call.arguments is! Map) return;
+      final data = call.arguments as Map;
+      final status = data['status'];
+      if (status == 'ready' || status == 'downloading' || status == 'installing') {
+        _updateStatus = status as String;
+        final bytes = data['bytes'], total = data['total'];
+        _updateProgress = bytes is num && total is num && total > 0
+            ? (bytes / total).clamp(0.0, 1.0).toDouble() : null;
+      }
+      // Re-query Play on the next safe foreground tick, including after a failure.
+      _updateNextCheck = _updateClock.elapsedMilliseconds;
+    });
+    _updateTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (!_updateForeground || _updateBusy || editing || !_updateSafe) return;
+      unawaited(_checkPlayUpdate());
+    });
+  }
+
+  String get _updateReminderKey => 'play_update_prompt_v1_${_updateVersion}_${_updateStatus}';
+  bool _updateReminderDue() {
+    final last = prefs?.getInt(_updateReminderKey);
+    if (last == null) return true;
+    final elapsed = DateTime.now().millisecondsSinceEpoch - last;
+    return elapsed < 0 || elapsed >= const Duration(hours: 24).inMilliseconds;
+  }
+
+  Future<void> _checkPlayUpdate({bool manual = false}) async {
+    if (!_updateForeground || _updateBusy || (!manual && (editing || !_updateSafe))) return;
+    final now = _updateClock.elapsedMilliseconds;
+    if (!manual && now < _updateNextCheck) return;
+    _updateBusy = true;
+    bool ownsEditing = false;
+    try {
+      if (!await AdDelivery.validatedInternet()) {
+        _updateNextCheck = now + 60000;
+        if (manual && mounted) message('Connect to the internet to check for updates.');
+        return;
+      }
+      if (!_updateForeground) return;
+      final data = await _playUpdateChannel.invokeMapMethod<String, dynamic>('check')
+          .timeout(const Duration(seconds: 15));
+      if (!_updateForeground) return;
+      _updateStatus = data?['status'] as String? ?? 'unknown';
+      _updateVersion = (data?['version'] as num?)?.toInt() ?? 0;
+      final bytes = data?['bytes'], total = data?['total'];
+      _updateProgress = bytes is num && total is num && total > 0
+          ? (bytes / total).clamp(0.0, 1.0).toDouble() : null;
+      _updateNextCheck = _updateClock.elapsedMilliseconds +
+          (_updateStatus == 'downloading' || _updateStatus == 'installing' ? 15000 :
+            _updateStatus == 'ready' || _updateStatus == 'available' ? 30000 : 21600000);
+
+      if (_updateStatus == 'downloading' || _updateStatus == 'installing') {
+        if (manual) {
+          final progress = _updateProgress;
+          message(_updateStatus == 'installing' ? 'Update installation is in progress.' :
+              progress == null ? 'Update is downloading in the background.' :
+              'Update downloading: ${(progress * 100).round()}%. You can keep using the app.');
+        }
+        return;
+      }
+      if (_updateStatus != 'available' && _updateStatus != 'ready' && _updateStatus != 'store') {
+        if (manual) message(_updateStatus == 'none' ? 'You are up to date.' :
+          'Google Play could not check for an update. Please try again.');
+        return;
+      }
+      if (_updateStatus == 'store' && !manual) return;
+      if (!_updateSafe || (!manual && editing)) {
+        if (manual) message('Stop playback before updating. Your update will remain available.');
+        return;
+      }
+      if (!manual && !_updateReminderDue()) return;
+      final status = _updateStatus;
+      // Remember prompts, including dismissal by Back, per release and stage.
+      await prefs?.setInt(_updateReminderKey, DateTime.now().millisecondsSinceEpoch);
+      if (!_updateSafe || (!manual && editing)) return;
+      if (!editing) {
+        setState(() => editing = true);
+        ownsEditing = true;
+        _clearPrepared();
+      }
+      final downloaded = status == 'ready';
+      final store = status == 'store';
+      final accepted = await showOrchidDialog<bool>(context: context,
+        builder: (dialogContext) => AlertDialog(
+          scrollable: true,
+          icon: Icon(downloaded ? Icons.system_update_alt_rounded : Icons.download_rounded),
+          title: Text(downloaded ? 'Update Ready' : 'Update Available'),
+          content: Text(downloaded
+            ? 'The update has downloaded. Restart Soundboard X to install it.'
+            : store ? 'A newer version is available on Google Play.'
+            : 'A new version of Soundboard X is available. You can keep using the app while it downloads.',
+            style: const TextStyle(fontFamily: 'Roboto', fontStyle: FontStyle.normal,
+              fontSize: 15, height: 1.4)),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Later')),
+            FilledButton(onPressed: () => Navigator.pop(dialogContext, true),
+              child: Text(downloaded ? 'Restart & Update' : store ? 'Open Play Store' : 'Update Now')),
+          ],
+        ));
+      if (accepted != true || !_updateSafe) return;
+      if (store) { await openSupportLink('play-store'); return; }
+      if (downloaded) {
+        // Drain pending board persistence before explicitly allowing restart.
+        await saveQueue;
+        if (!_updateSafe) return;
+        final started = await _playUpdateChannel.invokeMethod<bool>('complete')
+            .timeout(const Duration(seconds: 15));
+        if (mounted && started != true) message('Could not install the update. Try again in Settings.');
+      } else {
+        final result = await _playUpdateChannel.invokeMethod<String>('start');
+        if (!mounted) return;
+        if (result == 'accepted') {
+          _updateStatus = 'downloading';
+          message('Update downloading. You can continue using Soundboard X.');
+        } else if (result != 'cancelled') {
+          message('Could not start the update. Try again in Settings.');
+        }
+      }
+      _updateNextCheck = _updateClock.elapsedMilliseconds + 5000;
+    } catch (_) {
+      _updateNextCheck = _updateClock.elapsedMilliseconds + 60000;
+      if (manual && mounted) message('Update unavailable. Check Google Play and try again.');
+    } finally {
+      _updateBusy = false;
+      if (mounted && ownsEditing) {
+        setState(() => editing = false);
+        _scheduleWarm(soloPad);
+      }
     }
   }
 
@@ -1610,6 +1760,9 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                       'Privacy choices', null, 'choices'),
                   setupRow(sheetContext, Icons.shield_outlined, const Color(0xff427f97),
                     'Privacy Policy', null, 'privacy'),
+                  if (Platform.isAndroid)
+                    setupRow(sheetContext, Icons.system_update_alt_rounded, const Color(0xff428b80),
+                      'Check for Updates', 'Get the latest version from Google Play', 'check-update'),
                 ]),
               ),
             ),
@@ -1654,6 +1807,8 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         await createBackup();
       } else if (action == 'backup-restore') {
         await restoreBackup();
+      } else if (action == 'check-update') {
+        await _checkPlayUpdate(manual: true);
       } else if (action == 'privacy') {
         await showPrivacyPolicy();
       } else if (action == 'choices') {
@@ -4167,6 +4322,8 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     _mediaGuarded.clear();
     premiumTimer?.cancel();
     _networkMonitor?.cancel();
+    _updateTimer?.cancel();
+    if (Platform.isAndroid) _playUpdateChannel.setMethodCallHandler(null);
     _warmOpenPadReward = null;
     _adAvailability.dispose();
     subscription.removeListener(_subscriptionChanged);

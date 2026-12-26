@@ -217,6 +217,8 @@ if firebase_json:
 else:
     print("Firebase config absent: existing consent-controlled ads remain enabled by default.")
 source += '\n\ndependencies {\n    implementation("androidx.core:core:1.17.0")\n    implementation(platform("com.google.firebase:firebase-bom:34.7.0"))\n    implementation("com.google.firebase:firebase-config")\n    implementation("com.google.android.gms:play-services-time:16.0.1")\n}\n'
+# Official Google Play flexible in-app updates; no legacy monolithic Play Core.
+source += '\n\ndependencies {\n    implementation("com.google.android.play:app-update:2.1.0")\n}\n'
 # AdMob mediation: only the two approved networks. Android SDK adapters are
 # sufficient for this Android-only app; keep the existing Flutter GMA API.
 # Retain the existing Unity and Liftoff adapter pins with GMA 9.3.0.
@@ -278,6 +280,7 @@ class MainActivity : FlutterActivity() {
     private val premiumEqs = mutableSetOf<Int>()
     private var remoteAdsChannel: EventChannel? = null
     private var remoteAds: SoundboardRemoteAds? = null
+    private var playUpdates: SoundboardPlayUpdates? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -312,6 +315,8 @@ class MainActivity : FlutterActivity() {
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         premiumEqs.forEach { com.ryanheise.just_audio.SoundboardEqBridge.clearForSession(it) }
         premiumEqs.clear()
+        playUpdates?.close()
+        playUpdates = null
         remoteAdsChannel?.setStreamHandler(null)
         remoteAds?.close()
         remoteAdsChannel = null
@@ -338,6 +343,9 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        playUpdates = try {
+            SoundboardPlayUpdates(this, MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "soundboard/play_updates"))
+        } catch (_: Exception) { null }
         val remote = SoundboardRemoteAds(applicationContext)
         remoteAds = remote
         remoteAdsChannel = EventChannel(flutterEngine.dartExecutor.binaryMessenger, "soundboard/remote_ads").also {
@@ -488,6 +496,7 @@ class MainActivity : FlutterActivity() {
                             "instagram" -> "https://www.instagram.com/audio_xpert/"
                             "youtube" -> "https://www.youtube.com/@audioxpertt"
                             "email" -> "mailto:audioxpert123@gmail.com"
+                            "play-store" -> "https://play.google.com/store/apps/details?id=com.soundboardx"
                             "manage-subscription" -> "https://play.google.com/store/account/subscriptions?sku=soundboardx_premium&package=com.soundboardx"
                             "app-privacy" -> "https://xsane1.github.io/Soundboard-x-privacy-policy-/"
                             "google-privacy" -> "https://policies.google.com/privacy"
@@ -531,6 +540,9 @@ activity.with_name("SoundboardWaveform.kt").write_text(waveform_source, encoding
 remote_ads_source = Path("scripts/SoundboardRemoteAds.kt").read_text(encoding="utf-8")
 remote_ads_source = re.sub(r"(?m)^package\s+[\w.]+", "package " + PACKAGE_NAME, remote_ads_source, count=1)
 activity.with_name("SoundboardRemoteAds.kt").write_text(remote_ads_source, encoding="utf-8")
+
+updates_source = Path("scripts/SoundboardPlayUpdates.kt").read_text(encoding="utf-8")
+activity.with_name("SoundboardPlayUpdates.kt").write_text(updates_source, encoding="utf-8")
 
 access_source = Path("scripts/SoundboardPremiumAccess.kt").read_text(encoding="utf-8")
 activity.with_name("SoundboardPremiumAccess.kt").write_text(access_source, encoding="utf-8")
