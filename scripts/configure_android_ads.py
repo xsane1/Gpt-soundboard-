@@ -90,16 +90,6 @@ ET.SubElement(share_provider, "meta-data", {
 share_paths = Path("android/app/src/main/res/xml/soundboard_bank_share_paths.xml")
 share_paths.parent.mkdir(parents=True, exist_ok=True)
 share_paths.write_text('<paths><cache-path name="bank_shares" path="shared_banks/" /></paths>\n', encoding="utf-8")
-# Analytics is explicitly opt-in. Do not collect advertising IDs or enable
-# Analytics advertising personalization; existing AdMob consent remains separate.
-for name, value in [
-    ("firebase_analytics_collection_enabled", "false"),
-    ("google_analytics_adid_collection_enabled", "false"),
-    ("google_analytics_default_allow_ad_personalization_signals", "false"),
-    ("google_analytics_default_allow_ad_user_data", "false"),
-    ("google_analytics_default_allow_ad_storage", "false"),
-]:
-    ET.SubElement(app, "meta-data", {attr("name"): name, attr("value"): value})
 ET.indent(tree, space="    ")
 tree.write(path, encoding="utf-8", xml_declaration=True)
 
@@ -226,7 +216,7 @@ if firebase_json:
         raise RuntimeError("Cannot configure app Firebase Gradle plugin")
 else:
     print("Firebase config absent: existing consent-controlled ads remain enabled by default.")
-source += '\n\ndependencies {\n    implementation("androidx.core:core:1.17.0")\n    implementation(platform("com.google.firebase:firebase-bom:34.7.0"))\n    implementation("com.google.firebase:firebase-config")\n    implementation("com.google.firebase:firebase-analytics")\n    implementation("com.google.android.gms:play-services-time:16.0.1")\n}\n'
+source += '\n\ndependencies {\n    implementation("androidx.core:core:1.17.0")\n    implementation(platform("com.google.firebase:firebase-bom:34.7.0"))\n    implementation("com.google.firebase:firebase-config")\n    implementation("com.google.android.gms:play-services-time:16.0.1")\n}\n'
 # Official Google Play flexible in-app updates; no legacy monolithic Play Core.
 source += '\n\ndependencies {\n    implementation("com.google.android.play:app-update:2.1.0")\n}\n'
 # AdMob mediation: only the two approved networks. Android SDK adapters are
@@ -291,7 +281,6 @@ class MainActivity : FlutterActivity() {
     private var remoteAdsChannel: EventChannel? = null
     private var remoteAds: SoundboardRemoteAds? = null
     private var playUpdates: SoundboardPlayUpdates? = null
-    private var rewardAnalytics: SoundboardRewardAnalytics? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -326,8 +315,6 @@ class MainActivity : FlutterActivity() {
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         premiumEqs.forEach { com.ryanheise.just_audio.SoundboardEqBridge.clearForSession(it) }
         premiumEqs.clear()
-        rewardAnalytics?.close()
-        rewardAnalytics = null
         playUpdates?.close()
         playUpdates = null
         remoteAdsChannel?.setStreamHandler(null)
@@ -356,9 +343,6 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        rewardAnalytics = try {
-            SoundboardRewardAnalytics(applicationContext, MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "soundboard/reward_analytics"))
-        } catch (_: Exception) { null }
         playUpdates = try {
             SoundboardPlayUpdates(this, MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "soundboard/play_updates"))
         } catch (_: Exception) { null }
@@ -556,9 +540,6 @@ activity.with_name("SoundboardWaveform.kt").write_text(waveform_source, encoding
 remote_ads_source = Path("scripts/SoundboardRemoteAds.kt").read_text(encoding="utf-8")
 remote_ads_source = re.sub(r"(?m)^package\s+[\w.]+", "package " + PACKAGE_NAME, remote_ads_source, count=1)
 activity.with_name("SoundboardRemoteAds.kt").write_text(remote_ads_source, encoding="utf-8")
-
-analytics_source = Path("scripts/SoundboardRewardAnalytics.kt").read_text(encoding="utf-8")
-activity.with_name("SoundboardRewardAnalytics.kt").write_text(analytics_source, encoding="utf-8")
 
 updates_source = Path("scripts/SoundboardPlayUpdates.kt").read_text(encoding="utf-8")
 activity.with_name("SoundboardPlayUpdates.kt").write_text(updates_source, encoding="utf-8")

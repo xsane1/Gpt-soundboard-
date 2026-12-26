@@ -8,7 +8,6 @@ import 'package:google_mobile_ads/google_mobile_ads.dart';
 import 'package:just_audio/just_audio.dart';
 import 'orchid_ui.dart';
 import 'ad_delivery.dart';
-import 'reward_analytics.dart';
 import 'pad_effects.dart';
 export 'pad_effects.dart';
 
@@ -250,7 +249,6 @@ class PremiumReward {
       technicalFailure = false;
       final loaded = Completer<RewardedAd?>();
       final loadClock = Stopwatch()..start();
-      final analyticsSource = _watching ? 'watch' : 'preload';
       // Bound the entire SDK load wait, including callback failure. Dispose
       // late completions rather than letting a timed-out request show an ad.
       unawaited(RewardedAd.load(adUnitId: id, request: const AdRequest(),
@@ -258,7 +256,6 @@ class PremiumReward {
           onAdLoaded: (value) {
             if (loaded.isCompleted) { unawaited(value.dispose()); }
             else {
-              RewardAnalytics.log('reward_load_ok', source: analyticsSource);
               _logResponse(value.responseInfo, loadClock.elapsedMilliseconds, 'SDK load succeeded');
               loaded.complete(value);
             }
@@ -268,7 +265,6 @@ class PremiumReward {
               // Network-error code is excluded; native grant also requires validated internet.
               networkFailure = error.code == 2;
               if (_watching && valid() && !networkFailure) technicalFailure = true;
-              RewardAnalytics.log('reward_load_fail', source: analyticsSource, code: error.code);
               _logResponse(error.responseInfo, loadClock.elapsedMilliseconds, 'SDK load failed');
               _failure('Ad unavailable (${error.code}).', 'Load error ${error.domain}/${error.code}');
               loaded.complete(null);
@@ -276,14 +272,12 @@ class PremiumReward {
           },
         )).catchError((Object error) {
           if (!loaded.isCompleted) {
-            RewardAnalytics.log('reward_load_fail', source: analyticsSource);
             loaded.complete(null);
           }
         }));
       candidate = await loaded.future.timeout(const Duration(seconds: 30), onTimeout: () {
         if (!loaded.isCompleted) {
           if (_watching && valid()) technicalFailure = true;
-          RewardAnalytics.log('reward_load_fail', source: analyticsSource, code: -1);
           _logResponse(null, loadClock.elapsedMilliseconds, 'SDK load timed out');
           _failure('Ad loading timed out.', 'SDK load exceeded 30 seconds');
           loaded.complete(null);
@@ -389,7 +383,6 @@ class PremiumReward {
       final rewardArrived = Completer<void>();
       ad.fullScreenContentCallback = FullScreenContentCallback<RewardedAd>(
         onAdShowedFullScreenContent: (_) {
-          if (!displayed) RewardAnalytics.log('reward_ad_shown');
           displayed = true;
           technicalFailure = false;
           debugPrint('[Rewarded ad] Fullscreen displayed');
@@ -399,7 +392,6 @@ class PremiumReward {
           if (!dismissed.isCompleted) dismissed.complete();
         },
         onAdFailedToShowFullScreenContent: (_, error) {
-          if (!failedToShow) RewardAnalytics.log('reward_show_fail', code: error.code);
           _failure('Ad could not open (${error.code}).', 'Show error ${error.domain}/${error.code}');
           failedToShow = true;
           technicalFailure = !displayed && grant == null && valid();
@@ -410,7 +402,6 @@ class PremiumReward {
       // (once), rather than relying on dismissal order or an ad click.
       await ad.show(onUserEarnedReward: (_, reward) {
         technicalFailure = false;
-        if (grant == null) RewardAnalytics.log('reward_earned');
         grant ??= Future<bool>.sync(onEarned).catchError((Object _) => false);
         if (!rewardArrived.isCompleted) rewardArrived.complete();
       });
@@ -424,9 +415,6 @@ class PremiumReward {
         await rewardArrived.future.timeout(const Duration(seconds: 3), onTimeout: () {});
       }
       final granted = await (grant ?? Future<bool>.value(false));
-      if (!granted && displayed && !failedToShow) {
-        RewardAnalytics.log(grant == null ? 'reward_ad_not_completed' : 'reward_save_failed');
-      }
       if (!granted && lastFailure == null) {
         _failure(grant == null ? 'Ad not completed.' : 'Premium reward could not be saved.', grant == null ? 'Reward callback missing' : 'Reward persistence rejected');
       }
@@ -434,7 +422,6 @@ class PremiumReward {
     } catch (_) {
       if (grant != null) return await grant!;
       if (ad != null && !failedToShow) {
-        RewardAnalytics.log('reward_show_fail');
         if (!await AdDelivery.validatedInternet()) _offline();
         else await AdDelivery.reward.failed();
       }

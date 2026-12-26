@@ -23,7 +23,6 @@ import 'percussion_deck.dart';
 import 'sliding_label.dart';
 import 'orchid_ui.dart';
 import 'ad_delivery.dart';
-import 'reward_analytics.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -696,21 +695,6 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
 
   Future<DateTime?> extendPremium({bool Function()? stillAllowed, bool direct = false,
       VoidCallback? onAudioStopped}) async {
-    final source = direct ? 'effects' : 'appearance';
-    RewardAnalytics.log('reward_extend_tap', source: source);
-    DateTime? result;
-    try {
-      result = await _extendPremium(stillAllowed: stillAllowed, direct: direct,
-        onAudioStopped: onAudioStopped);
-      return result;
-    } finally {
-      RewardAnalytics.log(result != null ? 'reward_extend_ok' : 'reward_extend_failed',
-        source: source);
-    }
-  }
-
-  Future<DateTime?> _extendPremium({bool Function()? stillAllowed, bool direct = false,
-      VoidCallback? onAudioStopped}) async {
     bool entryActive() => mounted && !stopping && (stillAllowed?.call() ?? true);
     if (!entryActive()) return null;
     if (!mounted || subscription.adFree || premiumRewardBusy || _premiumRestoreInFlight ||
@@ -787,21 +771,6 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   // Null means the user cancelled the playing-song confirmation or left the editor.
   Future<bool?> unlockPremiumReward({bool Function()? stillAllowed,
       void Function(String)? onFailure, Future<int?>? preparedTime}) async {
-    final source = stillAllowed == null ? 'settings' : 'pad';
-    RewardAnalytics.log('reward_unlock_tap', source: source);
-    bool? result = false;
-    try {
-      result = await _unlockPremiumReward(stillAllowed: stillAllowed, onFailure: onFailure,
-        preparedTime: preparedTime);
-      return result;
-    } finally {
-      RewardAnalytics.log(result == true ? 'reward_unlock_ok' :
-        result == null ? 'reward_unlock_cancelled' : 'reward_unlock_failed', source: source);
-    }
-  }
-
-  Future<bool?> _unlockPremiumReward({bool Function()? stillAllowed,
-      void Function(String)? onFailure, Future<int?>? preparedTime}) async {
     bool fail(String text) {
       debugPrint('[Rewarded unlock] $text');
       onFailure?.call(text);
@@ -871,7 +840,6 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
               premiumAnchorPending = false;
               premiumSession = true;
             });
-            RewardAnalytics.log('reward_fallback_ok');
             message('Ad unavailable. Enjoy 25 minutes of complimentary Premium access.');
             return true;
           }
@@ -1163,7 +1131,6 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     });
     if (Platform.isAndroid) {
       _startUpdateMonitor();
-      unawaited(RewardAnalytics.readEnabled());
       _remoteAdsSubscription = const EventChannel('soundboard/remote_ads')
           .receiveBroadcastStream().listen((value) {
         if (!mounted) return;
@@ -1309,30 +1276,6 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     } catch (_) {
       await readAdConsent();
     }
-  }
-
-  Future<void> _showUsageDiagnostics() async {
-    final enabled = await RewardAnalytics.readEnabled();
-    if (!mounted) return;
-    final choice = await showOrchidDialog<bool>(context: context, builder: (dialogContext) =>
-      AlertDialog(scrollable: true,
-        title: const Text('Usage diagnostics'),
-        content: Text('Optional analytics help us find ad loading and Premium unlock failures. '
-          'Google Analytics collects app and device usage information. '
-          'Your audio, pad names and bank contents are not sent. '
-          'You can change this choice at any time.\n\n'
-          'Current status: ${enabled ? "Enabled" : "Disabled"}',
-          style: const TextStyle(fontFamily: 'Roboto', fontStyle: FontStyle.normal,
-            fontSize: 15, height: 1.4)),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
-          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Disable')),
-          FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Enable')),
-        ]));
-    if (!mounted || choice == null) return;
-    final saved = await RewardAnalytics.setEnabled(choice);
-    if (mounted) message(saved ? (choice ? 'Usage diagnostics enabled.' : 'Usage diagnostics disabled.')
-      : 'Could not change diagnostics preference.');
   }
 
   static const _playUpdateChannel = MethodChannel('soundboard/play_updates');
@@ -1813,9 +1756,6 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
                   if (privacyRequired)
                     setupRow(sheetContext, Icons.tune, const Color(0xff65768b),
                       'Privacy choices', null, 'choices'),
-                  if (Platform.isAndroid)
-                    setupRow(sheetContext, Icons.analytics_outlined, const Color(0xff65768b),
-                      'Usage diagnostics', 'Optional ad reliability analytics', 'usage-diagnostics'),
                   setupRow(sheetContext, Icons.shield_outlined, const Color(0xff427f97),
                     'Privacy Policy', null, 'privacy'),
                   if (Platform.isAndroid)
@@ -1865,8 +1805,6 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         await createBackup();
       } else if (action == 'backup-restore') {
         await restoreBackup();
-      } else if (action == 'usage-diagnostics') {
-        await _showUsageDiagnostics();
       } else if (action == 'check-update') {
         await _checkPlayUpdate(manual: true);
       } else if (action == 'privacy') {
