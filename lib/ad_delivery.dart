@@ -38,8 +38,12 @@ class AdRequestGate {
     if (values != null && values.length == 4 && values.every((v) => v != null)) {
       final savedBoot = values[0]!, deadline = values[1]!, duration = values[2]!;
       if (savedBoot >= 0 && deadline >= 0 && duration >= 0 && duration <= 300000) {
-        remaining = ((savedBoot == boot ? deadline : duration) - now)
-            .clamp(0, duration).toInt();
+        // Shorten legacy multi-minute penalties after upgrading without
+        // bypassing the minimum fresh-request interval.
+        final cap = math.max(_gapMs, _failureDelaysMs.last);
+        final effective = math.min(duration, cap);
+        remaining = ((savedBoot == boot ? deadline - duration + effective : effective) - now)
+            .clamp(0, effective).toInt();
         failures = values[3]!.clamp(0, _failureDelaysMs.length).toInt();
       }
     }
@@ -93,8 +97,10 @@ class AdDelivery {
 
   // SDK manages refresh of an already visible banner. These limits apply
   // only to fresh requests/reopening an editor, not SDK-managed refreshes.
-  static final banner = AdRequestGate('banner', 60000, const [60000, 120000, 240000, 300000]);
-  static final reward = AdRequestGate('reward', 15000, const [30000, 60000, 120000, 300000]);
+  // Keep the recommended 60s between fresh banner requests on quick
+  // revisits. No additional failure penalty; the SDK owns visible refresh.
+  static final banner = AdRequestGate('banner', 60000, const [0]);
+  static final reward = AdRequestGate('reward', 10000, const [10000, 20000, 30000]);
   static Future<InitializationStatus>? _initialization;
 
   // Share the initialization across both ad formats. No ad load here, and

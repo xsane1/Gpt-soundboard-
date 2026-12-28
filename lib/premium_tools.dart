@@ -153,6 +153,7 @@ class PremiumReward {
   // Set only for an actual SDK load/show failure during an explicit watch.
   static bool technicalFailure = false;
   static bool offlineFailure = false;
+  static bool _retryableLoadFailure = false;
   static void _offline() {
     offlineFailure = true;
     technicalFailure = false;
@@ -185,6 +186,12 @@ class PremiumReward {
       debugPrint('[Rewarded mediation] ${adapter.adapterClassName}: '
           '${adapter.latencyMillis}ms, code=${adapter.adError?.code ?? "none"}');
     }
+  }
+
+  // Keep a fresh, single-use cached ad on brief background visits;
+  // invalidate pending loads so they cannot show after leaving.
+  static void suspendPendingLoad() {
+    _generation++;
   }
 
   static void clear() {
@@ -247,6 +254,7 @@ class PremiumReward {
       requested = true;
       offlineFailure = false;
       technicalFailure = false;
+      _retryableLoadFailure = false;
       final loaded = Completer<RewardedAd?>();
       final loadClock = Stopwatch()..start();
       // Bound the entire SDK load wait, including callback failure. Dispose
@@ -264,7 +272,12 @@ class PremiumReward {
             if (!loaded.isCompleted) {
               // Network-error code is excluded; native grant also requires validated internet.
               networkFailure = error.code == 2;
-              if (_watching && valid() && !networkFailure) technicalFailure = true;
+              if (_watching && valid() && !networkFailure) {
+                technicalFailure = true;
+                // One further attempt only for quick internal/no-fill errors.
+                _retryableLoadFailure = (error.code == 0 || error.code == 3) &&
+                    loadClock.elapsedMilliseconds <= 5000;
+              }
               _logResponse(error.responseInfo, loadClock.elapsedMilliseconds, 'SDK load failed');
               _failure('Ad unavailable (${error.code}).', 'Load error ${error.domain}/${error.code}');
               loaded.complete(null);
@@ -318,6 +331,7 @@ class PremiumReward {
     lastFailure = null;
     technicalFailure = false;
     offlineFailure = false;
+    _retryableLoadFailure = false;
     if (!available || !canShow() || _watching || _showing || !_foreground()) {
       _failure('Ad temporarily unavailable.', 'Watch entry gate rejected');
       return false;
@@ -329,6 +343,7 @@ class PremiumReward {
     Future<bool>? grant;
     bool failedToShow = false;
     bool displayed = false;
+    final watchClock = Stopwatch()..start();
     try {
       if (!await ConsentInformation.instance.canRequestAds()) return false;
       // Reuse any load started from the unlock dialog. A short remaining
@@ -338,25 +353,34 @@ class PremiumReward {
       if (pending != null) await pending;
       if (!await _awaitInternet(valid)) { if (valid()) _offline(); return false; }
       offlineFailure = false;
-      // A real load failure observed during this explicit tap is already
-      // eligible for the separate courtesy check. Don't erase its reason by
-      // attempting a second request during a mandatory failure backoff.
-      if (!_fresh && technicalFailure && valid() && _foreground()) return false;
-      if (!_fresh && valid() && _foreground()) {
+      Future<bool> loadAfterGate(int maxWaitMs) async {
         final wait = await AdDelivery.reward.waitMs();
-        if (wait != null && wait > 0 && wait <= 30000) {
-          final deadline = Stopwatch()..start();
-          while (deadline.elapsedMilliseconds < wait) {
-            if (!valid() || !_foreground()) return false;
-            await Future<void>.delayed(Duration(milliseconds:
-              math.min(250, wait - deadline.elapsedMilliseconds).clamp(1, 250).toInt()));
-          }
+        if (wait == null || wait > maxWaitMs) return false;
+        final deadline = Stopwatch()..start();
+        while (deadline.elapsedMilliseconds < wait) {
           if (!valid() || !_foreground()) return false;
+          await Future<void>.delayed(Duration(milliseconds:
+            math.min(250, wait - deadline.elapsedMilliseconds).clamp(1, 250).toInt()));
         }
-        if (valid() && _foreground()) {
-          lastFailure = null;
-          await preload(valid);
+        if (!valid() || !_foreground()) return false;
+        if (!await AdDelivery.validatedInternet()) {
+          if (valid()) _offline();
+          return false;
         }
+        if (!valid() || !_foreground()) return false;
+        await preload(valid);
+        return _fresh;
+      }
+
+      // Count a pending warm load that fails during this tap as the first
+      // attempt. Preserve the courtesy pass after genuine terminal failures.
+      if (!_fresh && !technicalFailure && valid() && _foreground()) {
+        await loadAfterGate(10000);
+      }
+      if (!_fresh && technicalFailure && _retryableLoadFailure &&
+          watchClock.elapsedMilliseconds <= 15000 && valid() && _foreground()) {
+        _retryableLoadFailure = false;
+        await loadAfterGate(10000);
       }
       if (!_fresh || _showing || !valid() || !_foreground()) {
         if (lastFailure == null) _failure('Ad not ready. Please try again.', 'No fresh ad or session cancelled');
@@ -387,6 +411,7 @@ class PremiumReward {
           technicalFailure = false;
           debugPrint('[Rewarded ad] Fullscreen displayed');
         },
+        onAdImpression: (_) => debugPrint('[Rewarded ad] Impression recorded'),
         onAdDismissedFullScreenContent: (_) {
           technicalFailure = false;
           if (!dismissed.isCompleted) dismissed.complete();

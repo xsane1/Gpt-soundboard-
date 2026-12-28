@@ -444,6 +444,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
   bool adsAllowed = false;
   // Consent and the remote switch are independent gates.
   bool remoteAdsEnabled = false;
+  bool _remoteAdsResolved = false;
   final _padBannerPermission = ValueNotifier<bool>(false);
   late final _PadBannerCache _padBannerCache = _PadBannerCache(_padBannerPermission);
   void _syncPadBannerPermission() {
@@ -1038,6 +1039,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         if (adsAllowed && rewardedEnabled && !subscription.adFree) {
           _warmAdSdk();
           _warmOpenPadReward?.call();
+          _warmSettingsReward();
         }
         _notifyAdAvailability();
         if (remoteOk && _consentRefreshOk &&
@@ -1164,6 +1166,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       _remoteAdsSubscription = const EventChannel('soundboard/remote_ads')
           .receiveBroadcastStream().listen((value) {
         if (!mounted) return;
+        if (value is bool || value is Map) _remoteAdsResolved = true;
         if (value is bool && remoteAdsEnabled != value) {
           setState(() => remoteAdsEnabled = value);
         } else if (value is Map) {
@@ -1176,6 +1179,8 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
         _syncPadBannerPermission();
         _notifyAdAvailability();
         _warmAdSdk();
+        _warmOpenPadReward?.call();
+        _warmSettingsReward();
       }, onError: (Object _) {
         // Keep the last known decision, including OFF, if the channel fails.
       });
@@ -1196,9 +1201,9 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       // A pending load must not pop up an ad after the user leaves the app.
       // An already showing ad still delivers its real reward callback.
       PremiumReward.cancelPendingShow();
-      // Only an unused cached rewarded ad is cleared. A shown ad lives in
-      // its own watch session until dismissal and still earns its reward.
-      PremiumReward.clear();
+      // Retain a fresh unused ad during a brief background visit.
+      // Pending requests cannot show after leaving; expiry still applies.
+      PremiumReward.suspendPendingLoad();
       // Release unused decoded images without affecting active audio or saved banks.
       PaintingBinding.instance.imageCache.clear();
       _clearPrepared();
@@ -1217,6 +1222,8 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       unawaited(subscription.refresh(silent: true));
       unawaited(subscription.review.refresh());
       _warmAdSdk();
+      _warmOpenPadReward?.call();
+      _warmSettingsReward();
       _scheduleWarm(soloPad);
     }
   }
@@ -1243,6 +1250,14 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     }
   }
 
+  void _warmSettingsReward() {
+    bool allowed() => mounted && editing && (_settingsOpen || premiumRewardBusy) &&
+        !stopping && _onlineForReward && rewardedEnabled && adsAllowed &&
+        !subscription.adFree && !premiumRestorePending && !_premiumRestoreInFlight &&
+        !premiumTimeValid && PremiumReward.available;
+    if (_settingsOpen && allowed()) unawaited(PremiumReward.preload(allowed));
+  }
+
   Future<void> readAdConsent() async {
     try {
       final info = ConsentInformation.instance;
@@ -1255,7 +1270,11 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       });
       if (mounted) { _syncPadBannerPermission(); _notifyAdAvailability(); }
       if (!allowed) PremiumReward.clear();
-      else _warmAdSdk();
+      else {
+        _warmAdSdk();
+        _warmOpenPadReward?.call();
+        _warmSettingsReward();
+      }
     } catch (_) {
       if (mounted) {
         setState(() => adsAllowed = false);
@@ -1661,6 +1680,7 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
       Future<String?> showSettingsSheet() async {
         final premiumTicks = Stream<int>.periodic(const Duration(seconds: 5), (tick) => tick);
         _settingsOpen = true;
+        _warmSettingsReward();
         if (subscription.plansIncomplete || !adsAllowed) _requestNetworkRecovery();
         unawaited(_checkNetwork());
         // Apply the two performance preferences inside this sheet. Never pop
@@ -3538,9 +3558,13 @@ class _BoardState extends State<Board> with WidgetsBindingObserver {
     }
     _warmOpenPadReward = warmPadReward;
     warmPadReward();
-    // Reserve only for a free, consented editor session. A late ad response
-    // or permission change must not insert space above a tapped control.
-    final reserveEditorBanner = _padBannerPermission.value;
+    // Reserve stable space while initial consent/remote config is pending.
+    // The header still requests/shows only with live permission; a known
+    // remote OFF or paid membership does not reserve a new slot.
+    final reserveEditorBanner = _padBannerPermission.value ||
+        (Platform.isAndroid && !subscription.adFree &&
+          (!_remoteAdsResolved || remoteAdsEnabled) &&
+          (!_remoteAdsResolved || !_consentRefreshOk));
     // Preserve the same TextField/focus when a keyboard or short viewport
     // moves the name between the fixed header and the compact scroll layout.
     final soundNameKey = GlobalKey();
@@ -5211,9 +5235,9 @@ class _PadBannerCache extends ChangeNotifier {
         final connected = await AdDelivery.validatedInternet();
         final networkError = error is LoadAdError && error.code == 2;
         if (_disposed || !identical(_banner, banner)) return;
-        // Only genuine online ad errors increase the failure delay.
-        // The original 60-second reservation still applies on network errors.
-        if (_eligible && _online && connected && !networkError) {
+        // Retain the existing fresh-request reservation on failure.
+        // Do not add an escalating multi-minute penalty.
+        if (!_loaded && _eligible && _online && connected && !networkError) {
           await AdDelivery.banner.failed();
         }
         if (_disposed || !identical(_banner, banner)) return;
@@ -5256,6 +5280,7 @@ class _PadBannerCache extends ChangeNotifier {
             _loaded = true;
             _publish();
           },
+          onAdImpression: (_) => debugPrint('[Banner ad] Impression recorded'),
           onAdFailedToLoad: (ad, error) {
             if (identical(_banner, ad)) _failed(_banner!, error);
           },
@@ -5263,12 +5288,13 @@ class _PadBannerCache extends ChangeNotifier {
       );
       requestedBanner = banner;
       _banner = banner;
-      _loadTimeout = Timer(const Duration(seconds: 15), () {
+      // Allow slow mediation responses rather than discarding at 15s.
+      _loadTimeout = Timer(const Duration(seconds: 30), () {
         if (identical(_banner, banner) && !_loaded) {
           _failed(banner, 'Banner load timeout');
         }
       });
-      await banner.load().timeout(const Duration(seconds: 15));
+      await banner.load().timeout(const Duration(seconds: 30));
     } catch (error) {
       if (requestedBanner != null && identical(_banner, requestedBanner)) {
         _failed(requestedBanner, error);
